@@ -1,20 +1,16 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
+<!--- Tiny Tapeout datasheet page. The Writer role keeps this true to the evidence. -->
 
 ## How it works
 
-Explain how your project works
+Modus is a programmable protocol emulator. Protocols such as UART, SPI and I2C are programs loaded
+into it, not circuits on it. The design has not started: `src/project.v` is still the Tiny Tapeout
+template adder, kept only to prove that the build flow works.
 
 ## How to test
 
-Explain how to use your project
+Set `ui_in` and `uio_in` and read their sum on `uo_out`. This page is rewritten once the real design
+lands.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+None yet.
