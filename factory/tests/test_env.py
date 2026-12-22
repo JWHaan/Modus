@@ -176,6 +176,18 @@ def test_the_linux_sandbox(tmp_path: Path) -> None:
     ]  # fmt: skip
 
 
+def test_linux_sandbox_never_mounts_on_a_symlink(tmp_path: Path) -> None:
+    tools, python = tmp_path / "tools", tmp_path / "python"
+    tools.mkdir()
+    python.write_text("")
+    inside, alone = tools / "python", tmp_path / "alone"
+    inside.symlink_to(python)
+    alone.symlink_to("python")
+    assert list(env._shown([alone, python, tools, inside])) == [
+        ("--symlink", "python", alone), ("--ro-bind", python, python), ("--ro-bind", tools, tools),
+    ]  # fmt: skip
+
+
 def test_linux_commands_start_below_the_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linux: None) -> None:
     fake = tmp_path / "bwrap"
     fake.write_text('#!/bin/sh\necho "$@"\n')

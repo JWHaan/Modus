@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,13 +139,21 @@ def _bwrap(box: Box, cwd: Path) -> list[str]:
     empty = [*box.private, *(p for p in hidden if p.is_dir())]
     mounts: list[tuple[object, ...]] = [
         *(("--tmpfs", p) for p in box.private),
-        *(("--ro-bind", p, p) for p in box.readable),
+        *_shown(box.readable),
         *(("--bind", p, p) for p in box.writable),
         *(("--tmpfs", p) if p.is_dir() else ("--ro-bind", "/dev/null", p) for p in hidden),
         *(("--remount-ro", p) for p in empty),
         ("--chdir", cwd.resolve()),
     ]
     return [BWRAP, *_BWRAP_BASE, *(str(part) for mount in mounts for part in mount)]
+
+
+def _shown(readable: list[Path]) -> Iterator[tuple[object, ...]]:
+    """Nothing can be mounted on a symlink: it comes with its folder, or else it is made again."""
+    for path in readable:
+        if any(folder in readable and not folder.is_symlink() for folder in path.parents):
+            continue
+        yield ("--symlink", os.readlink(path), path) if path.is_symlink() else ("--ro-bind", path, path)
 
 
 @functools.cache
