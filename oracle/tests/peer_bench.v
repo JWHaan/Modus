@@ -2,7 +2,7 @@
 `timescale 1ns / 1ps
 module tb;
   reg clk = 0, rst_n = 0;
-  reg [7:0] ui_in = 0, uo_out = 0, uio_out = 0, uio_oe = 0, peer_oe = 0, peer_out = 0;
+  reg [7:0] ui_in, uo_out = 0, uio_out = 0, uio_oe = 0, peer_oe = 0, peer_out = 0;
   wire [7:0] pad, conflict;
   // What a chip would register on the clock edge.
   reg [7:0] seen_ui = 0;
@@ -16,7 +16,9 @@ module tb;
     end
   endgenerate
 
+  // Like factory/fixtures/tb/tb.v: undefined at the moment when cocotb starts.
   initial begin
+    ui_in = 0;
     $dumpfile("dump.vcd");
     $dumpvars(0, tb);
   end

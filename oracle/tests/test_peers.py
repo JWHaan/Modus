@@ -4,10 +4,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from cocotb.types import LogicArray
 
 from oracle.judge import SIGNALS, judge
+from oracle.peers import _Pins
 from oracle.trace import PinTrace
 from oracle.wavegen import I2cTiming, i2c, spi
 
@@ -243,6 +246,23 @@ def test_five_peers_at_once(simulator, tmp_path):
         changed = [{**c, "expect": {key: value}} if c["id"] == check_id else c for c in checks]
         found = judge({**scenario, "checks": changed}, trace)
         assert len(found) == 1 and found[0]["message"].startswith(f"[{check_id}]"), check_id
+
+
+def test_a_peer_keeps_what_the_bench_wrote_just_before(simulator, tmp_path):
+    peer = {"kind": "uart_sender", "pins": {"data": "ui_in[3]"}, "config": {"cycles_per_bit": 20, "bytes": [0x55]}}
+    case = {"peers": [peer], "ui_in": 0x81, "uio_oe": [0], "uio_out": [0], "tail": 50}
+    passed, output, dump = simulate(simulator, tmp_path, "play", case)
+    assert passed, output
+    trace = PinTrace.from_vcd(dump, signals=SIGNALS)
+    assert {n: set(trace.levels(f"ui_in[{n}]")[4:]) for n in range(8) if n != 3} == {n: {"1" if n in (0, 7) else "0"} for n in range(8) if n != 3}
+
+
+def test_an_input_that_nobody_drives_becomes_0():
+    signals = {name: SimpleNamespace(value=0) for name in ("peer_oe", "peer_out")}
+    pins = _Pins(SimpleNamespace(ui_in=SimpleNamespace(value=LogicArray("1xzx0xXZ")), **signals))
+    pins.claim("data", "ui_in[3]", True)
+    pins.apply()
+    assert pins.dut.ui_in.value == 0b1000_1000
 
 
 def test_two_peers_cannot_drive_one_pin(simulator, tmp_path):

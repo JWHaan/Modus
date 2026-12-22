@@ -44,3 +44,27 @@ def test_silence_does_not_end_the_simulation(
     assert (result.status, [f.code for f in result.findings]) == (FAIL if code else PASS, [code] if code else [])
     trace = PinTrace.from_vcd(ctx.out / "sim" / "icarus" / "run0" / "dump.vcd")
     assert trace.levels("rst_n").count("1") == max_cycles
+
+
+# The host link of a chip on ui_in[6:4], which no peer drives, and a line that a peer drives on ui_in[3].
+SEES_INPUTS = QUIET_BIDIR + """
+reg [7:0] seen;
+always @(posedge clk) if (!rst_n) seen <= 8'd0; else seen <= ui_in;
+assign uo_out = seen;
+"""
+
+
+def test_a_peer_leaves_the_other_input_pins_defined(tmp_path: Path) -> None:
+    """At time 0 all of ui_in is x. A peer that starts then must not keep seven bits undefined for the whole run."""
+    ctx = design(tmp_path, SEES_INPUTS)
+    (tmp_path / "s.yaml").write_text(json.dumps({
+        "name": "s", "testbench": "factory.fixtures.tb.passive", "max_cycles": 1300,
+        "peers": [{"kind": "uart_sender", "pins": {"data": "ui_in[3]"}, "config": {"cycles_per_bit": 100, "bytes": [0x55]}}],
+        "checks": [{"id": "others", "protocol": "quiet", "pins": {"all": [f"uo_out[{n}]" for n in range(8) if n != 3]},
+                    "config": {"level": 0}}],
+    }))  # fmt: skip
+    ctx.options = {"scenarios": [str(tmp_path / "s.yaml")]}
+    (result,) = run_gates(["sim"], ctx)
+    assert (result.status, result.findings) == (PASS, [])
+    trace = PinTrace.from_vcd(ctx.out / "sim" / "icarus" / "run0" / "dump.vcd")
+    assert {trace.level("ui_in[3]", c) for c in range(trace.n_cycles - 1200, trace.n_cycles)} == {"0", "1"}

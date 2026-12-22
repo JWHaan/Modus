@@ -35,7 +35,8 @@ def _uncommitted(root: Path, *paths: str) -> bool:
 
 
 def silicon(root: Path, goal: dict) -> list[str]:
-    info = env.load_yaml(root / "info.yaml")["project"]
+    page = env.load_yaml(root / "info.yaml")
+    info = page["project"]
     chip = env.policy()["chip"]
     if info["top_module"] == goal["placeholder_top"]:
         return ["src/ still holds the template placeholder, not a chip"]
@@ -44,6 +45,11 @@ def silicon(root: Path, goal: dict) -> list[str]:
         unmet.append(f"{goal['top_file']} is missing")
     if info["tiles"] != chip["tiles"]:
         unmet.append(f"info.yaml asks for {info['tiles']} tiles, not {chip['tiles']}")
+    names = [str(name) for name in (page.get("pinout") or {}).values() if name]
+    if not names:
+        unmet.append("the pinout in info.yaml names no pin")
+    if old := [name for name in names if re.fullmatch(goal["template_pins"], name)]:
+        unmet.append(f"the pinout in info.yaml still has names of the template: {', '.join(old)}")
     if _uncommitted(root, "src", "info.yaml"):
         unmet.append("src/ or info.yaml has changes that are not committed, so no build has seen them")
     # A build counts only if it was made from exactly this src/ and info.yaml.
@@ -65,7 +71,7 @@ def assembler(root: Path, goal: dict) -> list[str]:
 
 
 def programs(root: Path, goal: dict) -> list[str]:
-    """A tag such as `uart.tx` counts only in a scenario that runs uart.asm and checks exact UART timing."""
+    """A tag counts only in a scenario that runs its program and has an exact check that shows what the tag says."""
     unmet = [f"{name} does not exist" for name in goal["files"] if not (root / name).is_file()]
     built = {Path(name).stem: str(Path(name).with_suffix(".hex")) for name in goal["files"]}
     covered: set[str] = set()
@@ -78,10 +84,13 @@ def programs(root: Path, goal: dict) -> list[str]:
             family = tag.partition(".")[0]
             if family not in built:
                 continue  # another program's tag
+            exact = [check for check in scenario.get("checks", []) if _exact(check, family)]
             if scenario.get("program") != built[family]:
                 unmet.append(f"{path.name} claims {tag} but does not run {built[family]}")
-            elif not any(_exact(check, family) for check in scenario.get("checks", [])):
+            elif not exact:
                 unmet.append(f"{path.name} claims {tag} but has no {family} check with all exact times")
+            elif tag in goal["covers"] and not any(tag in _shown(check, scenario.get("peers") or []) for check in exact):
+                unmet.append(f"{path.name} claims {tag} but no check shows it; factory/CONTRACTS.md says what it takes")
             else:
                 covered.add(tag)
     unmet += [f"no scenario covers {tag}" for tag in goal["covers"] if tag not in covered]
@@ -98,7 +107,53 @@ def _exact(check: dict, family: str) -> bool:
     needed = ["idle_cycles"]
     if family == "spi":
         needed += ["lead_cycles", "lag_cycles"] + ["first_data_cycles"] * (config.get("mode") in (0, 2))
+    if config.get("tolerance_cycles"):
+        return False
     return all(config.get(key) is not None for key in needed) and None not in config["idle_cycles"]
+
+
+def _shown(check: dict, peers: list[dict]) -> set[str]:
+    """The tags that an exact check stands for: it would fail on a chip that lacks the feature. See CONTRACTS.md."""
+    family, pins, config, expect = (check[key] for key in ("protocol", "pins", "config", "expect"))
+    if any(pin.startswith("ui_in") for role, pin in pins.items() if role != "miso"):
+        return set()  # only the test bench drives an input pin
+
+    def partners(kind: str, *roles: str) -> list[dict]:
+        """The settings of the peers of this kind that are on these pins of the check."""
+        return [p["config"] for p in peers if p["kind"] == kind and all(p["pins"][r] == pins.get(r) for r in roles)]
+
+    if family == "uart":
+        off = abs(env.policy()["chip"]["clock_hz"] / config["cycles_per_bit"] / 115_200 - 1)
+        found = {
+            "tx": True,
+            "rx": any(_in_order(p["bytes"], expect["bytes"]) for p in partners("uart_sender")),
+            "baud_115200": off <= 0.01,
+            "baud_other": off > 0.05,
+        }
+    elif family == "spi":
+        mosi, miso = ([word for frame in expect["frames"] for word in frame.get(role, [])] for role in ("mosi", "miso"))
+        flat = (0, (1 << config.get("bits", 8)) - 1)  # without a change on the wire, the clock edge does not show
+        found = {
+            f"mode{config['mode']}": any(word not in flat for word in mosi),
+            "full_duplex": bool(partners("spi_target", "cs", "sck", "miso"))
+            and any(word not in flat and word in mosi[i + 1:] and word not in mosi[:i + 1] for i, word in enumerate(miso)),
+        }
+    else:
+        transfers = expect["transactions"]
+        goes_on = any(t["acks"][0] and len(t["acks"]) > 1 for t in transfers)
+        held = max((p.get("stretch_cycles", 0) for p in partners("i2c_target", "scl", "sda")), default=0)
+        found = {
+            "start_stop": True,
+            "ack": goes_on,
+            "nack": any(not t["acks"][-1] and (t["rw"] == "write" or len(t["acks"]) == 1) for t in transfers),
+            "clock_stretch": goes_on and held > config["exact"]["low_cycles"],
+        }
+    return {f"{family}.{name}" for name, shown in found.items() if shown}
+
+
+def _in_order(some: list[int], all_: list[int]) -> bool:
+    rest = iter(all_)
+    return all(value in rest for value in some)
 
 
 def ci(root: Path, goal: dict) -> list[str]:
@@ -120,6 +175,9 @@ def readme(root: Path, goal: dict) -> list[str]:
     image = goal["layout_image"]
     if not (root / image).is_file() or f"]({image})" not in text:
         unmet.append(f"no layout preview at {image} shown in the README")
+    for name, phrases in goal["outdated"].items():
+        page = " ".join((root / name).read_text().split()).casefold()
+        unmet += [f"{name} still describes the template: {p!r}" for p in phrases if p.casefold() in page]
     return unmet
 
 

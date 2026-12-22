@@ -145,6 +145,8 @@ bidirectional pads. It dumps `dump.vcd` with these signals under scope `tb`:
 A test bench gives reset exactly once and then always runs for `max_cycles` cycles. It never stops because the
 design is silent: the oracle refuses a dump that has fewer cycles after reset. Every clock costs simulation time,
 so choose `max_cycles` a little above what the scenario needs. A program's own bench follows the same rule.
+So a scenario can load a second program without a reset, but cannot show what the chip does at a second reset.
+That is proof P7 of W9, or a pytest in `test/top` that judges its own simulation.
 
 A scenario is trusted YAML, in which no key may be written twice:
 
@@ -236,9 +238,29 @@ its one change after the clock edge. Reference programs must be judged with exac
 which the judge validates as a list of strings and `./modus goals` reads. A tag `uart.*` counts only
 if the scenario runs `programs/uart.hex` and has a `uart` check with `idle_cycles`; `spi.*` needs `idle_cycles`,
 `lead_cycles`, `lag_cycles` and in modes 0 and 2 `first_data_cycles`; `i2c.*` needs `exact` with `idle_cycles`. No
-entry of these `idle_cycles` may be `null`.
+entry of these `idle_cycles` may be `null`, and `tolerance_cycles` must be 0.
 
 Data expected but never seen, extra data, and a truncated last frame are all findings.
+
+### What a tag needs
+
+The same check must also show what the tag says. A check on a `ui_in` pin shows only the test bench; only MISO
+may be there. The peers must be on the pins of the check. A claim that fails this keeps the deliverable open.
+
+| Tag | The check, and the peers of the scenario |
+|---|---|
+| `uart.tx` | Any exact check |
+| `uart.rx` | A `uart_sender`, and `bytes` holds all that it sends, in that order: the program sends what it received |
+| `uart.baud_115200` | `cycles_per_bit` gives 115,200 baud within 1% at the clock of the chip |
+| `uart.baud_other` | The rate is more than 5% away from 115,200 baud |
+| `spi.mode0` to `spi.mode3` | This `mode`, and `mosi` has a word that is not all 0 or all 1: a flat line does not show the clock edge |
+| `spi.full_duplex` | An `spi_target` on `cs`, `sck` and `miso`, and a word from `miso`, not all 0 or all 1, is on `mosi` later and not before: the program sends what it received |
+| `i2c.start_stop` | Any exact check |
+| `i2c.ack` | A transaction whose address is acknowledged and which then goes on |
+| `i2c.nack` | A transaction that ends when the target refuses a byte. The `false` that ends a read comes from the controller and does not count |
+| `i2c.clock_stretch` | As `i2c.ack`, and an `i2c_target` with `stretch_cycles` above `low_cycles`. A shorter stretch is hidden by the controller's own low time |
+
+This reads the scenario, not the program: a program that always sends the same bytes as its peer is not noticed.
 
 ## Spec files that W1 must produce
 
@@ -285,6 +307,10 @@ Feedback packet (`packet.json`): `package, attempt, attempts_left, gate, finding
 first, with cycle and window), `signature`, `artifacts`, `history` (one line per earlier attempt).
 The signature is a hash of gate, finding codes, files and scenarios, without line or cycle numbers.
 The same signature `same_failure_limit` times in a row stops the run and writes `ESCALATION.md`.
+
+The reviewer gets the change as text. A PNG file that is sound from its first to its last byte is left out, and a
+line gives its path and size, so that the reviewer can open it. Any other file is shown as text and counts for the
+limit of `MAX_DIFF_CHARS`, also one that only begins like a PNG file.
 
 File names must be plain ASCII without backslash, colon or tilde, and at most 200 characters with their path.
 

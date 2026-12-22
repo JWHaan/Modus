@@ -18,7 +18,7 @@ from factory.loop import packet as packets
 from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
 from factory.loop.guard import AI_LOG, check_diff
 from factory.loop.project import MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
-from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, judge
+from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, is_picture, judge
 from factory.loop.runner import ERROR as SESSION_ERROR, KIT, Generator, GeneratorResult, Limits
 from factory.loop.workspace import Diff, Workspace, covers, export, git, overlay, remove, tree_paths, write_tree
 from factory.result import ERROR, FAIL, Finding, GateResult, verdict
@@ -277,7 +277,7 @@ class Engine:
         text = self._diff_text(record.base, diff, directory)
         (directory / "candidate.diff").write_text(text)
         if len(text) > MAX_DIFF_CHARS:
-            message = f"the change is {len(text)} characters; more than {MAX_DIFF_CHARS} cannot be reviewed in one session"
+            message = f"the change is {len(text)} characters; more than {MAX_DIFF_CHARS} cannot be reviewed in one session. Only a sound .png does not count"
             return GateResult("review", FAIL, [Finding("REVIEW_DIFF_TOO_LARGE", message)])
         if self._remaining(record) <= 0:
             return GateResult("review", ERROR, [Finding("REVIEW_NO_BUDGET", "no budget is left for the independent review")])
@@ -294,9 +294,17 @@ class Engine:
         return result
 
     def _diff_text(self, base: str, diff: Diff, directory: Path) -> str:
+        """The change as text. A picture is only named, on a line that no author can write: theirs begin with + or -."""
         tree = write_tree(self.repo, base, diff, directory / "index")
+        notes, rest = "", ["."]
+        for path in (p for p in diff.paths if p.endswith(".png")):
+            old = b"" if path in diff.added else git(self.repo, "cat-file", "blob", f"{base}:{path}").encode("utf-8", "surrogateescape")
+            new = b"" if path in diff.deleted else (diff.snapshot / path).read_bytes()
+            if all(is_picture(data) for data in (old, new) if data):
+                notes += f"Picture, not shown as text: {path}, {len(old)} bytes before, {len(new)} bytes now\n"
+                rest.append(f":(exclude,literal){path}")
         options = ("--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
-        return git(self.repo, "diff", *options, base, tree).encode("utf-8", "replace").decode()
+        return notes + git(self.repo, "diff", *options, base, tree, "--", *rest).encode("utf-8", "replace").decode()
 
     # After acceptance
 

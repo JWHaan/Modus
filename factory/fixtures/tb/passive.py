@@ -33,6 +33,7 @@ async def passive(dut) -> None:
     if scenario.get("peers"):
         from oracle import peers
 
+        await ClockCycles(dut.clk, 1)  # tb.v sets the inputs at time 0, and a peer keeps the bits that are not its own
         await peers.start(dut, scenario["peers"])
     await ClockCycles(dut.clk, RESET_CYCLES)
     dut.rst_n.value = 1
