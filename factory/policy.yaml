@@ -51,39 +51,59 @@ chip:
   die_area_um2: 1225260          # 1724.16 x 710.64 um: the 8x4 outline, including gaps between tiles
   # A macro takes its share of the cell budget as well as its area.
   macros:
-    RM_IHPSG13_1P_256x16_c2_bm_bist: {area_um2: 28127}
+    RM_IHPSG13_1P_256x16_c2_bm_bist:
+      area_um2: 28127
+      # The only files that src/config.json may name for it. They come from the PDK, never from src/.
+      # Same paths as in TinyTapeout/ttihp-cmos5l-sram-example.
+      views:
+        gds: ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"]
+        lef: ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"]
+        lib:
+          "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"]
+          "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"]
+          "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
   min_setup_slack_ns: 0.0
   min_hold_slack_ns: 0.0
 
 flow:
-  # Settings in src/config.json that a builder may change. Everything else must match
-  # factory/flow_baseline.json: switching off a check, limiting the timing corners or replacing the
-  # timing constraints needs Han. CLOCK_PERIOD may never be slower than clock_hz.
+  # Settings in src/config.json that a builder may change, and the values it may give them. Everything
+  # else must match factory/flow_baseline.json: switching off a check, limiting the timing corners or
+  # replacing the timing constraints needs Han. CLOCK_PERIOD may never be slower than clock_hz.
+  # MACROS may only place the macros above, with the files above.
   free:
-    - CLOCK_PERIOD
-    - PL_TARGET_DENSITY_PCT
-    - PL_RESIZER_*_SLACK_MARGIN
-    - GRT_RESIZER_*_SLACK_MARGIN
-    - GRT_DESIGN_REPAIR_*
-    - DESIGN_REPAIR_MAX_WIRE_LENGTH
-    - RUN_POST_GRT_DESIGN_REPAIR
-    - RUN_POST_GRT_RESIZER_TIMING
-    - SYNTH_STRATEGY
-    - MACROS
-    - PDN_MACRO_CONNECTIONS
-    - PDN_VPITCH
-    - PDN_VOFFSET
-    - PDN_VSPACING
+    CLOCK_PERIOD: {min: 5}
+    PL_TARGET_DENSITY_PCT: {min: 10, max: 100}
+    PL_RESIZER_HOLD_SLACK_MARGIN: {min: 0, max: 2}
+    PL_RESIZER_SETUP_SLACK_MARGIN: {min: 0, max: 2}
+    GRT_RESIZER_HOLD_SLACK_MARGIN: {min: 0, max: 2}
+    GRT_RESIZER_SETUP_SLACK_MARGIN: {min: 0, max: 2}
+    GRT_DESIGN_REPAIR_RUN_GRT: {one_of: [0, 1]}
+    GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: {min: 0, max: 2000}
+    GRT_DESIGN_REPAIR_MAX_SLEW_PCT: {min: 0, max: 100}
+    GRT_DESIGN_REPAIR_MAX_CAP_PCT: {min: 0, max: 100}
+    DESIGN_REPAIR_MAX_WIRE_LENGTH: {min: 0, max: 2000}
+    RUN_POST_GRT_DESIGN_REPAIR: {one_of: [0, 1]}
+    RUN_POST_GRT_RESIZER_TIMING: {one_of: [0, 1]}
+    SYNTH_STRATEGY: {one_of: [AREA 0, AREA 1, AREA 2, AREA 3, DELAY 0, DELAY 1, DELAY 2, DELAY 3, DELAY 4]}
+    PDN_MACRO_CONNECTIONS: {each: '[\w./]+ VPWR VGND (VDD|VDDARRAY)! VSS!'}
+    PDN_VPITCH: {min: 10, max: 200}
+    PDN_VOFFSET: {min: 0, max: 200}
+    PDN_VSPACING: {min: 0.5, max: 100}
 
 hygiene:
   # A block named after one protocol breaks the project's hard rule on hardware.
   protocol_words: [uart, usart, rs232, spi, i2c, iic, twi, usb, nrzi, ethernet, eth, mii, manchester, can, canbus, jtag, swd, ps2, onewire, ws2812, dmx, i2s, lin, mdio, smbus, hdlc]
   # Ordinary English or short words: checked on modules, instances and files, not on signals.
   module_only_words: [can, lin, eth, twi, mii]
+  # An attribute with any other name, or whose name is not written out, is refused.
+  allowed_attributes: [keep, keep_hierarchy, fsm_encoding, ram_style, rom_style, syn_keep, syn_preserve, preserve, dont_touch, async_reg, max_fanout, mark_debug, unused]
   allowed_system_functions: [$signed, $unsigned, $clog2, $bits, $high, $low, $size, $left, $right, $countones, $onehot, $onehot0]
 
 sim:
-  simulators: [icarus, verilator]  # Icarus finds X after reset; Verilator is the second opinion
+  # icarus finds X after reset. netlist is what Yosys makes of the source, on Icarus: it finds what
+  # synthesis reads differently. verilator starts all registers at 0, at 1, and at random.
+  simulators: [icarus, netlist, verilator]
+  random_starts: 2                 # seeds are drawn when the gate runs, and printed
   timeout_s: 300
 
 mutation:
@@ -91,6 +111,7 @@ mutation:
   min_mutants: 20
   min_kill_rate: 1.0               # of mutants that are not proven equivalent
   equivalence_depth: 40
+  equivalence_timeout_s: 60        # per search; a mutant that is not decided in time counts as survived
   timeout_s: 1800
 
 loop:

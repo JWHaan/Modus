@@ -54,9 +54,9 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 
 | Gate | Blocks on |
 |---|---|
-| `hygiene` | In `src/`: any `lint_off`, `lint_save`, `translate_off`, `synthesis` pragma or attribute that hides code; `` `ifdef `` other than `` `ifndef X / `define X `` include guards; `` `include `` of a path outside `src/`; `initial`, `#delay`, `force`, `release`, `specify`, DPI, `bind`; any system task or function not in `allowed_system_functions`; missing `` `default_nettype none ``; module, instance, signal or file name containing a protocol word as a whole token (split on `_` and camel case, also tried without trailing digits, case ignored; `module_only_words` do not apply to signals); every `src/*.v`/`.sv` file must be listed in `info.yaml` and exist. In candidate Python (`tools/`, `model/`): importing `oracle`, `factory`, `cocotb`, `pytest`, `ctypes`, `unittest.mock`; use of `os._exit`, `atexit`, `sys.settrace`. In candidate Rust (`tools/`): any dependency, patch, `build` key, proc macro, workspace or profile trick in `Cargo.toml`, a missing `Cargo.lock`, `unsafe`, `extern`, `std::net`, `std::process::Command`, `env!`/`option_env!`, `include!` family outside the crate. Anywhere: symlinks, non-UTF-8 text sources |
+| `hygiene` | In `src/`: any `lint_off`, `lint_save`, `translate_off`, `synthesis` pragma or attribute that hides code; `` `ifdef `` other than `` `ifndef X / `define X `` include guards; `` `include `` of anything but the plain name of a file in `src/`, or of a name that also exists where a tool would look first; a macro that is more than a value; an attribute that is not written out on one line or not in `allowed_attributes`; escaped names; `z`, and everything else that can leave a wire undriven; `initial`, `#delay`, `force`, `release`, `specify`, DPI, `bind`; any system task or function not in `allowed_system_functions`; missing `` `default_nettype none ``; module, instance, signal or file name containing a protocol word as a whole token (split on `_` and camel case, also tried without trailing digits, case ignored; `module_only_words` do not apply to signals); every `src/*.v`/`.sv` file must be listed in `info.yaml` and exist. In candidate Python (`tools/`, `model/`): importing `oracle`, `factory`, `cocotb`, `pytest`, `ctypes`, `unittest.mock`; use of `os._exit`, `atexit`, `sys.settrace`. In candidate Rust (`tools/`): any dependency, patch, `build` key, proc macro, workspace or profile trick in `Cargo.toml`, a missing `Cargo.lock`, `unsafe`, `extern`, `std::net`, `std::process::Command`, `env!`/`option_env!`, `include!` family outside the crate. A file that declares a hard macro holds exactly the trusted declaration. Anywhere: symlinks, non-UTF-8 text sources, compiled Python (in a git checkout: if tracked) |
 | `lint` | Any Verilator `-Wall` message (only `DECLFILENAME` is off), any Icarus `-Wall` message, any Yosys warning in `check -assert` |
-| `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0 |
+| `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0; a register, memory or macro clocked by anything but the rising edge of `clk`, a register that loads data without a clock or is reset by anything but `rst_n` or another register; a module that the top does not contain |
 | `budget` | Synthesised cell count above `max_cells * (1 - macro_area / die_area)`; unknown macro; `info.yaml` tiles or clock different from policy. Reports cells, flops and macro count. This is a pre-layout estimate; `gds_check` has the real number |
 | `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. No scenarios is an `error` |
 | `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove` |
@@ -66,8 +66,48 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 writes the last two; `isa_defs.vh` is included above a module, never inside it |
 | `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs |
 | `claims` | In `docs/writeup/`: a sentence that says proved, verified, guaranteed or tested must link to an existing repo file; "proved" on a bounded result blocks |
-| `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
+| `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, gives a free one a value outside its range, names other files for a hard macro than `chip.macros` in policy, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
 | `gds_check` | Reads a Tiny Tapeout `stats/metrics.csv`: setup and hold slack at every corner; routing DRC, LVS, antenna, slew, capacitance and power-grid violations; cell count and utilisation. A missing metric blocks. The foundry's own design rules are judged by the `precheck` job, which `./modus goals` requires |
+
+### One clock (Han should confirm this rule)
+
+Everything that stores a value in the chip does so at the rising edge of `clk`. No divided or gated clock, no pin
+as a clock, no falling edge, and no register with an asynchronous load. An asynchronous reset is `rst_n` or the
+output of a register. Without this rule a signal could follow an input pin at any moment, and neither the
+simulations nor the timing report would show it. A slower rate is made with a clock enable: `if (tick) ...`.
+
+### What Verilog may contain
+
+- A macro is a value: names, numbers and operators on one line, with balanced brackets and no arguments. It is
+  defined once in all of `src/`, because the tools read the files in different orders. An include guard has the
+  name of its file (`` `ifndef DEFS_VH `` in `defs.vh`).
+- No escaped names (`\name`), because tools take them for the same name without the backslash.
+- `?` is allowed only in the labels of a `casez`. No `z`: a wire inside the chip always has one driver.
+- Every module in `src/` is part of the elaborated chip. A package that writes a module must also instantiate it
+  below the top, or lint, structure and budget would pass without having looked at it.
+
+### What `sim` runs
+
+| Simulator | Design | Registers start |
+|---|---|---|
+| `icarus` | source | unknown |
+| `netlist` | what Yosys makes of the source, on Icarus | unknown |
+| `verilator` | source | all 0, all 1, and `sim.random_starts` times at random |
+
+`netlist` finds what synthesis reads differently from a simulator, and unknown values that an `if` hides. It
+stands for the logic, not for the gates of the library or for timing; the gate-level test on GitHub does that. The
+random seeds are drawn when the gate runs. A finding names its start, and `./modus gate sim --seed N` repeats it.
+
+### What `mutation` counts
+
+Yosys makes the mutants from the same netlist. First each is compared with the design with all state cut open:
+registers, memories and macros may hold anything, the same in both. A mutant that is equal then is equal for all
+time, and is replaced by another one (`proven_equal`). One that differs is only *possibly* different.
+
+A mutant that no scenario rejects, and that changes no waveform, is searched for a difference from reset for
+`equivalence_depth` cycles. If there is none, it leaves the rate as `no_difference_within_depth`, which is bounded
+and not proved. If there is one, or the search takes longer than `equivalence_timeout_s`, it survives, and the
+report says which. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails, the result is an `error`.
 
 ## Test bench and scenario
 

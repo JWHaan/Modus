@@ -1,14 +1,23 @@
 """mutation: break the design on purpose and count how often the scenarios notice.
 
 Yosys picks the mutants from the flattened RTL with a fixed seed. A mutant is killed when at least
-one scenario is rejected on Icarus. A crash or a time-out of a tool is an ERROR, never a kill; a
+one scenario is rejected on Icarus. A crash of a tool is an ERROR and a time-out a survivor, never a kill; a
 design that hangs is killed only because the scenario ends at max_cycles and the oracle misses data.
 
-A mutant that is not killed survives if it changed the waveform of a scenario, because then it is
-certainly not equivalent and the oracle accepted it. Otherwise it is compared with the original by
-SAT, from reset, for `equivalence_depth` cycles. If no difference exists within that depth either, it
-leaves the rate and is listed under `no_difference_within_depth`; beyond that depth nothing is
-claimed. Because of that exclusion, at least `min_mutants` must remain in the rate.
+A change that has no effect must not count, in either direction, so there are two comparisons:
+
+* Before any simulation, one clock cycle with all state cut open: every register, memory and macro may
+  hold any value, the same in both copies, and everything they receive next must agree. A mutant that
+  passes is proven equal for all time and is replaced by the next one. A mutant that fails is only
+  possibly different, because the chip may never reach the state that shows it.
+* For a mutant that no scenario rejects and whose waveforms are all unchanged, a search from reset for
+  `equivalence_depth` cycles, with the same unknown start values in both copies and macros cut open.
+  If it finds nothing, the mutant leaves the rate and is listed under `no_difference_within_depth`;
+  beyond that depth nothing is claimed. If it finds a difference, or is not finished in time, the mutant
+  survives. That is strict but never wrong in the design's favour.
+
+Because of the exclusions, at least `min_mutants` must remain in the rate. The design itself goes
+through both comparisons first. If it does not come out equal to itself, no verdict here means anything.
 """
 from __future__ import annotations
 
@@ -17,8 +26,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from factory import env
 from factory.gates import sim
 from factory.gates.common import (
+    CandidateError,
     Context,
     Design,
     GateError,
@@ -27,16 +38,19 @@ from factory.gates.common import (
     load_design,
     macro_file,
     parallel,
-    read_design_script,
     source_location,
     workdir,
     workers,
     yosys,
 )
 from factory.gates.hygiene import require_clean_rtl
+from factory.gates.netlist import MAPS, OPT, YOSYS_TIMEOUT_S, netlist_script
 from factory.result import Finding
 
-YOSYS_TIMEOUT_S = 300
+# Not worth a mutant: the structure gate checks the clocks, and SAT does not model them.
+_CLOCK_PORTS = re.compile(r" -port (CLK|RD_CLK|WR_CLK|RD_EN|\w*_CLK) ")
+UNCHANGED = "mutate -mode none"
+DIFFERS = "a search from reset finds inputs and start values that show it"
 KILLED, EXCLUDED, SURVIVED = "killed", "no_difference_within_depth", "survived"
 
 
@@ -69,10 +83,23 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     work = workdir(ctx, "mutation")
     deadline = time.monotonic() + rules["timeout_s"]
 
-    mutants = _prepare(ctx, design, work, ctx.options.get("mutants") or rules["mutants"])
+    count = ctx.options.get("mutants") or rules["mutants"]
+    candidates = _prepare(ctx, design, work, 3 * count)
+    _check_self(ctx, design, work)
     rejected = _rejected_by(ctx, design, scenarios, work / "base.v", work / "unmutated")
     if rejected:
         raise GateError("UNMUTATED_REJECTED", f"scenario {rejected} rejects the design before any mutation")
+
+    def equal(item: tuple[int, str]) -> bool:
+        cut = work / f"cut{item[0]:03d}"
+        return _proven_equal(ctx, design, cut, item[1])
+
+    mutants, proven_equal = [], 0
+    while candidates and len(mutants) < count:
+        batch, candidates = candidates[: count - len(mutants)], candidates[count - len(mutants) :]
+        verdicts = parallel(equal, enumerate(batch, len(mutants) + proven_equal), workers())
+        mutants += [command for command, same in zip(batch, verdicts) if not same]
+        proven_equal += sum(verdicts)
 
     def judge(item: tuple[int, str]) -> Outcome:
         if time.monotonic() > deadline:
@@ -87,6 +114,7 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     rate = len(groups[KILLED]) / counted if counted else 0.0
     report.metrics.update(
         mutants=len(outcomes),
+        proven_equal=proven_equal,
         killed=len(groups[KILLED]),
         survived=len(groups[SURVIVED]),
         kill_rate=round(rate, 4),
@@ -112,20 +140,30 @@ def run(ctx: Context, report: Report) -> list[Finding]:
 def _prepare(ctx: Context, design: Design, work: Path, count: int) -> list[str]:
     """Write the flattened netlist, as RTLIL and Verilog, and return the mutation commands.
 
-    Parallel muxes become plain ones first: a mutant can select two inputs at once, and then the
-    simulator and the SAT model would each pick a different one.
+    Constants that the source left open become 0, so that the simulator and SAT see the same design.
+    Everything with a state gets a public name, because `expose` passes over the others.
     """
     listing = work / "mutants.txt"
     seed = ctx.options.get("seed", sim.SEED)
-    script = read_design_script(design) + (
-        f"proc -norom\nflatten\ntechmap -map +/pmux2mux.v\nopt\nwrite_rtlil {work}/base.il\nwrite_verilog -noattr {work}/base.v\n"
+    script = netlist_script(design) + (
+        f"memory_collect\nsetundef -zero\n{OPT}delete t:$scopeinfo\n"
+        "rename -enumerate -pattern state_% t:$dff t:$adff t:$mem*\n"
+        f"write_rtlil {work}/base.il\nwrite_verilog -noattr {work}/base.v\n"
         f"mutate -list {count} -seed {seed} -o {listing}\n"
     )
     yosys(ctx, work, script, YOSYS_TIMEOUT_S, "prepare")
     commands = [line for line in listing.read_text().splitlines() if line.strip()]
     if not all(line.startswith("mutate -mode ") for line in commands):
         raise GateError("MUTANTS_UNREADABLE", f"unexpected line in {listing}")
-    return commands
+    return [command for command in dict.fromkeys(commands) if not _CLOCK_PORTS.search(command)]
+
+
+def _check_self(ctx: Context, design: Design, work: Path) -> None:
+    if not _proven_equal(ctx, design, work / "self_cut", UNCHANGED):
+        raise GateError("SELF_CHECK", "cannot prove the unmutated design equal to itself; see self_cut/")
+    (work / "self").mkdir()
+    if problem := _difference(ctx, design, work / "self", UNCHANGED):
+        raise GateError("SELF_CHECK", f"the unmutated design seems to differ from itself: {problem}; see self/")
 
 
 def _judge_mutant(
@@ -134,15 +172,20 @@ def _judge_mutant(
     work.mkdir()
     yosys(ctx, work, f"read_rtlil {work.parent}/base.il\n{command}\nwrite_verilog -noattr {work}/mutant.v\n",
           YOSYS_TIMEOUT_S, "mutate")  # fmt: skip
-    killer = _rejected_by(ctx, design, scenarios, work / "mutant.v", work / "sim")
+    try:
+        killer = _rejected_by(ctx, design, scenarios, work / "mutant.v", work / "sim")
+    except GateError as exc:
+        if exc.code != "SIM_TIMEOUT":
+            raise
+        return Outcome(index, command, SURVIVED, f"not judged: {exc}")
     if killer:
         return Outcome(index, command, KILLED, f"rejected by {killer}")
     for i, scenario in enumerate(scenarios):
         if _waveform(work / "sim" / f"run{i}") != _waveform(work.parent / "unmutated" / f"run{i}"):
             return Outcome(index, command, SURVIVED, f"the oracle accepted a changed waveform in {scenario.name}")
-    if _no_difference(ctx, design, work, command):
-        return Outcome(index, command, EXCLUDED, "same waveforms, and SAT finds no difference within the depth")
-    return Outcome(index, command, SURVIVED, "SAT finds a difference, or could not rule one out")
+    if problem := _difference(ctx, design, work, command):
+        return Outcome(index, command, SURVIVED, problem)
+    return Outcome(index, command, EXCLUDED, "same waveforms, and no difference exists within the depth")
 
 
 def _waveform(run: Path) -> str:
@@ -162,25 +205,62 @@ def _rejected_by(
     return None
 
 
-def _no_difference(ctx: Context, design: Design, work: Path, command: str) -> bool:
-    """True if SAT finds no input that tells the mutant apart within the depth after a reset cycle.
-
-    Registers without reset start at any value, separately in both copies, and macros are cut open,
-    so that a difference may be reported where there is none. The reverse cannot happen.
-    """
-    depth = ctx.policy["mutation"]["equivalence_depth"]
-    cut = "expose -evert gold gate\n" if design.macros else ""
+def _proven_equal(ctx: Context, design: Design, work: Path, command: str) -> bool:
+    """True if the mutant behaves the same from any state, for all time. False proves nothing."""
+    work.mkdir()
     script = (
         f"read_rtlil {work.parent}/base.il\nrename {design.top} gold\n"
-        f"read_rtlil {work.parent}/base.il\n{command}\nrename {design.top} gate\n{cut}"
-        "miter -equiv -flatten -make_outputs gold gate miter\nhierarchy -top miter\n"
-        "async2sync\nmemory -nomap\nmemory_map\nopt -full\n"
-        f"sat -seq 1 -tempinduct-baseonly -maxsteps {depth} -timeout {YOSYS_TIMEOUT_S // 2}"
-        " -set-at 1 in_rst_n 0 -set in_rst_n 1 -prove trigger 0 miter\n"
+        f"read_rtlil {work.parent}/base.il\n{command}\nrename {design.top} gate\n"
+        "expose -evert gold/c:* gate/c:*\n"  # c:* because without it, macros would be exposed twice
+        "miter -equiv -flatten -make_outputs gold gate miter\nhierarchy -top miter\nopt -full\n"
+        f"sat -timeout {ctx.policy['mutation']['equivalence_timeout_s']} -prove trigger 0\n"
     )
-    log = yosys(ctx, work, script, YOSYS_TIMEOUT_S, "equivalence")
-    if f"proved base case for {depth} steps: SUCCESS!" in log:
-        return True
-    if "model found for base case: FAIL!" in log or "TIMEOUT!" in log:
-        return False  # different, or not shown to be equal in time: the survivor counts
-    raise GateError("EQUIVALENCE_UNKNOWN", f"no verdict on mutant {work.name}: {log[-400:]}")
+    try:
+        return "no model found: SUCCESS!" in yosys(ctx, work, script, YOSYS_TIMEOUT_S, "cut")
+    except (CandidateError, GateError):  # the simulation decides about this mutant; its log is in cut.log
+        return False
+
+
+def _difference(ctx: Context, design: Design, work: Path, command: str) -> str | None:
+    """Why the mutant may differ from the design after a reset; None if it does not, within the depth."""
+    rules = ctx.policy["mutation"]
+    depth, limit = rules["equivalence_depth"], rules["equivalence_timeout_s"]
+    macros = " ".join(f"t:{name}" for name in design.macros)
+    copies = "".join(
+        f"read_rtlil {work.parent}/base.il\n{change}\n"
+        f"read_verilog -D TOP={design.top} {MAPS}/after_reset.v\nhierarchy -top after_reset\nproc\nflatten\n"
+        "async2sync\nmemory_map\n"
+        # Name the registers, those of memories too, after the value they hold: the same in both copies.
+        "rename -wire t:$dff\nselect -assert-none t:$dff c:$* %i\n"
+        f"techmap -max_iter 1 -map {MAPS}/unknown_start.v t:$dff c:dut.* %i\n"
+        f"expose -evert t:$anyseq {macros}\nrename after_reset {name}\ndesign -stash {name}\n"
+        for name, change in (("gold", UNCHANGED), ("gate", command))
+    )
+    script = copies + (
+        "design -copy-from gold gold\ndesign -copy-from gate gate\n"
+        "miter -equiv -flatten gold gate miter\nhierarchy -top miter\nopt -full\n"
+        f"techmap\nopt -fast\ndffunmap\nsimplemap\naigmap\nwrite_aiger -zinit {work}/miter.aig\n"
+    )
+    try:
+        yosys(ctx, work, script, YOSYS_TIMEOUT_S, "miter")
+    except (CandidateError, GateError) as exc:
+        return f"it could not be compared with the design ({exc})"
+    # First merge what is provably the same in both copies. If no register is left, iprove decides alone.
+    merged = _abc(work, "merge", "read_aiger miter.aig; scorr; write_aiger merged.aig; iprove", limit)
+    if "UNSATISFIABLE" in merged:
+        return None
+    if "SATISFIABLE" in merged:
+        return DIFFERS
+    found = _abc(work, "search", f"read_aiger merged.aig; bmc2 -F {depth} -T {limit}", limit)
+    if "was asserted in frame" in found:
+        return DIFFERS
+    if f"Reached limit on the number of timeframes ({depth})" in found:
+        return None
+    return f"it was not shown to be equal in {limit} s"
+
+
+def _abc(work: Path, name: str, commands: str, limit: float) -> str:
+    """Output of ABC; one that is stopped, or crashes, leaves no verdict in it."""
+    proc = env.run([env.tool("yosys-abc"), "-c", commands], cwd=work, timeout=limit + 10, writable=[work])
+    (work / f"{name}.log").write_text(proc.output)
+    return proc.output if proc.returncode == 0 else ""

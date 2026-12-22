@@ -171,7 +171,11 @@ equivalent. A session can end slightly above its limit, and several runs at once
 - **Weak tests.** The gates are as good as the tests and proofs behind them. You are the one who accepts
   those, so that is where your reading time counts most.
 - **Bugs that only show late.** The mutation gate calls a planted bug harmless when it finds no difference
-  within a fixed number of clock cycles (40). That is bounded, not proved for all time.
+  within a fixed number of clock cycles (40). That is bounded, not proved for all time. The report lists these
+  bugs. Those it calls `proven_equal` are proved.
+- **Bugs that depend on luck at power-up.** Registers start unknown, at 0, at 1 and at a few random values. The
+  random ones differ in every run, so a `sim` gate that passed once can fail later. That is a real bug: repeat it
+  with the seed from the message, `./modus gate sim --seed N`.
 - **Size and timing surprises.** The `budget` gate counts cells before layout, which is an estimate. Only the
   chip build on GitHub, judged by `gds-check`, has the real numbers.
 - **Two good changes that clash.** Regression runs the earlier tests on the state of `main` when the run began.

@@ -56,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--earlier", nargs="+", default=[], metavar="PATH", help="tests of landed packages, for the regression check")
     sub.add_argument("--design", action="store_true", help="every gate of the packages that have landed")
     sub.add_argument("--out", type=Path, default=env.STATE / "gate", help="where results and logs go")
+    sub.add_argument("--seed", type=_positive, help="repeat the sim run that printed this seed")
     sub = add("gen", _gen, "write the encoding tables from spec/isa.yaml")
     sub.add_argument("--check", action="store_true", help="only report tables that are out of date")
     sub.add_argument("--root", type=Path, default=env.REPO)
@@ -171,7 +172,7 @@ def _gate(args: argparse.Namespace) -> int:
     if args.package:
         tests = project.own_tests(package) if TESTS_RED in names else package.get("tests", [])
         package = {**package, "tests": tests, "earlier_tests": args.earlier}
-    return _judge(names, args.root.resolve(), args.out.resolve(), package, {})
+    return _judge(names, args.root.resolve(), args.out.resolve(), package, {"seed": args.seed} if args.seed else {})
 
 
 def _design_gates(project) -> tuple[list[str], dict]:

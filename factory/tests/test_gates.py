@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -165,7 +166,8 @@ def test_macro_takes_its_share_of_the_budget(tmp_path: Path) -> None:
     assert budget.metrics["macros"] == 1
     assert budget.metrics["max_cells"] == 31200
     # A stub of the candidate is ignored in favour of the trusted one.
-    (ctx.root / "src" / "ram.v").write_text(f"`default_nettype none\n(* blackbox *) module {MACRO}; endmodule\n")
+    declaration = re.sub(r"/\*.*?\*/|//.*", "", common.macro_file("stub", MACRO).read_text())
+    (ctx.root / "src" / "ram.v").write_text(declaration)
     info = ctx.root / "info.yaml"
     info.write_text(info.read_text().replace("[top.v]", "[top.v, ram.v]"))
     assert [r.status for r in run_gates(["hygiene", "lint", "structure", "budget"], ctx)] == [PASS] * 4
@@ -191,11 +193,101 @@ def test_mutant_beside_a_macro_can_be_compared(tmp_path: Path) -> None:
     loaded = common.load_design(ctx)
     work = common.workdir(ctx, "mutation")
     commands = mutation._prepare(ctx, loaded, work, 200)
+    mutation._check_self(ctx, loaded, work)
     pin = next(c for c in commands if "-wire uo_out" in c and "-mode inv" in c)
     to_macro = next(c for c in commands if " -port A_DIN " in c and "-mode inv" in c)
-    for name, command, equal in (("m0", pin, False), ("m1", to_macro, False), ("m2", "mutate -mode none", True)):
+    for name, command in (("m0", pin), ("m1", to_macro)):
+        assert not mutation._proven_equal(ctx, loaded, work / f"cut_{name}", command)
         (work / name).mkdir()
-        assert mutation._no_difference(ctx, loaded, work / name, command) is equal
+        assert mutation._difference(ctx, loaded, work / name, command) == mutation.DIFFERS
+
+
+def test_declaration_of_a_macro_changes_no_verdict(tmp_path: Path) -> None:
+    """With the declaration in src/, each mutant was once cut at the macro twice, and all of them survived."""
+    ctx = design(tmp_path, MEMORY)
+    (ctx.root / "src" / "ram.v").write_text(common.macro_file("stub", MACRO).read_text())
+    info = ctx.root / "info.yaml"
+    info.write_text(info.read_text().replace("[top.v]", "[top.v, ram.v]"))
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    mutation._prepare(ctx, loaded, work, 3)
+    mutation._check_self(ctx, loaded, work)
+
+
+WORDS = QUIET_BIDIR + """
+  reg [15:0] mem [0:15]; reg [15:0] shift; reg [7:0] q;
+  always @(posedge clk) begin
+    shift <= {shift[14:0], ui_in[0]};
+    if (rst_n && ui_in[1]) mem[ui_in[5:2]] <= shift;
+    RESET q <= 8'd0; else q <= mem[ui_in[5:2]][7:0];
+  end
+  assign uo_out = q; wire _u = &{ui_in[7:6], 1'b0};"""
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_memory_of_flip_flops_can_be_compared(tmp_path: Path, reset: bool) -> None:
+    """Words without a reset once differed from themselves, and words with one took longer than the limit."""
+    clear = "if (!rst_n) for (i = 0; i < 16; i = i + 1) mem[i] <= 16'd0; else if (ui_in[1])"
+    body = WORDS.replace("if (rst_n && ui_in[1])", clear if reset else "if (ui_in[1])").replace("RESET", "if (!rst_n)")
+    ctx = design(tmp_path, body.replace("reg [7:0] q;", "reg [7:0] q; integer i;" if reset else "reg [7:0] q;"))
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    commands = mutation._prepare(ctx, loaded, work, 300)
+    mutation._check_self(ctx, loaded, work)
+    # Not one bit of a register may be passed over: each of these reaches a pin.
+    bits = [c for c in commands if re.search(r"-mode inv .*-port Q ", c)][:6]
+    assert len(bits) == 6
+    for i, command in enumerate(bits):
+        assert not mutation._proven_equal(ctx, loaded, work / f"cut{i}", command), command
+
+
+def test_mutants_without_effect(tmp_path: Path) -> None:
+    """`never` cannot be 1 after reset. The cut comparison may not know that, but the search from reset does."""
+    body = QUIET_BIDIR + """
+  reg never; reg [7:0] q, spare;
+  always @(posedge clk) begin
+    spare <= ui_in; never <= rst_n & never;
+    if (!rst_n) q <= 8'd0; else q <= never ? 8'hAA : ui_in;
+  end
+  assign uo_out = q; wire _u = &{spare, 1'b0};"""
+    ctx = design(tmp_path, body)
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    commands = mutation._prepare(ctx, loaded, work, 500)
+    # The constant 8'hAA becomes another one.
+    changed = next(c for c in commands if re.search(r"-mode const1 .* -port B -portbit 0 .*src/top.v:8\.38", c))
+    assert not mutation._proven_equal(ctx, loaded, work / "cut", changed)
+    (work / "m").mkdir()
+    assert mutation._difference(ctx, loaded, work / "m", changed) is None
+
+
+@pytest.mark.parametrize("slow", ["miter", "search", "sim"])
+def test_time_out_of_one_mutant_is_a_survivor(serial: Context, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    """It says so, and the gate goes on. It is neither a kill nor the end of the gate."""
+    scenario = sim.Scenario(serial.root / "scenarios" / "full.yaml", "full", "factory.fixtures.tb.passive", [])
+    loaded = common.load_design(serial)
+    work = common.workdir(serial, "mutation")
+    command = mutation._prepare(serial, loaded, work, 1)[0]
+    real = env.run
+
+    def run(cmd: list, **k: object) -> env.Proc:
+        text = " ".join(map(str, cmd))
+        return env.Proc(-9, "", timed_out=True) if marks[slow] in text else real(cmd, **k)
+
+    marks = {"miter": "miter.ys", "search": "read_aiger", "sim": "test.json"}
+    monkeypatch.setattr(env, "run", run)
+    if slow == "sim":
+        outcome = mutation._judge_mutant(serial, loaded, [scenario], work / "m000", 0, command)
+        assert (outcome.state, "did not finish in time" in outcome.reason) == (mutation.SURVIVED, True)
+    else:
+        (work / "m").mkdir()
+        reason = mutation._difference(serial, loaded, work / "m", command)
+        assert reason and ("could not be compared" if slow == "miter" else "not shown to be equal in") in reason
+
+
+def test_design_that_differs_from_itself_is_an_error(serial: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mutation, "UNCHANGED", "mutate -mode inv -module nothing")
+    assert gate("mutation", serial) == (ERROR, ["SELF_CHECK"])
 
 
 def test_unknown_macro(tmp_path: Path) -> None:
@@ -255,7 +347,108 @@ def test_macro_model_in_both_simulators(tmp_path: Path) -> None:
     ctx.options = {"scenarios": [str(tmp_path / "s.yaml")]}
     results = run_gates(["hygiene", "lint", "structure", "sim"], ctx)
     assert [(r.gate, r.findings) for r in results if not r.ok] == []
-    assert results[-1].metrics["simulators"] == ["icarus", "verilator"]
+    assert results[-1].metrics["simulators"] == ["icarus", "netlist", "verilator"]
+
+
+CLOCKED = QUIET_BIDIR + "reg [7:0] q, r; assign uo_out = q; always @(posedge clk) if (!rst_n) q <= 8'd0; else q <= r;\n"
+PLAIN = "always @(posedge clk) r <= ui_in;"
+
+
+@pytest.mark.parametrize("body, code", [
+    (PLAIN, None),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) r <= 8'd0; else r <= ui_in;", None),
+    ("wire rst = ~rst_n; always @(posedge clk or posedge rst) if (rst) r <= 8'd0; else r <= ui_in;", None),
+    # A reset that a flip-flop has synchronised.
+    ("reg ok; always @(posedge clk) ok <= rst_n; always @(posedge clk or negedge ok) if (!ok) r <= 8'd0; else r <= ui_in;",
+     None),
+    ("wire slow = clk & ui_in[0]; always @(posedge slow) r <= ui_in;", "CLOCK"),
+    ("always @(posedge ui_in[0]) r <= ui_in;", "CLOCK"),
+    ("reg half; always @(posedge clk) if (!rst_n) half <= 1'b0; else half <= ~half; always @(posedge half) r <= ui_in;",
+     "CLOCK"),
+    ("always @(negedge clk) r <= ui_in;", "CLOCK"),
+    ("reg [7:0] m [0:3]; always @(posedge ui_in[0]) m[ui_in[2:1]] <= ui_in; always @(posedge clk) r <= m[ui_in[4:3]];",
+     "CLOCK"),
+    ("always @(posedge clk or posedge ui_in[0]) if (ui_in[0]) r <= 8'd0; else r <= ui_in;", "ASYNC_RESET"),
+    ("wire n = rst_n & ui_in[0]; always @(posedge clk or negedge n) if (!n) r <= 8'd0; else r <= ui_in;", "ASYNC_RESET"),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) r <= ui_in; else r <= 8'd1;", "ASYNC_LOAD"),
+    ("always @(posedge clk or negedge rst_n or posedge ui_in[0]) if (!rst_n) r <= 8'd0; else if (ui_in[0]) r <= 8'hFF;"
+     " else r <= ui_in;", "ASYNC_LOAD"),
+])  # fmt: skip
+def test_every_register_waits_for_the_clock(tmp_path: Path, body: str, code: str | None) -> None:
+    status, codes = gate("structure", design(tmp_path, CLOCKED + body))
+    assert (status, set(codes)) == ((FAIL, {code}) if code else (PASS, set()))
+
+
+def test_pin_resets_an_output_through_a_register(tmp_path: Path) -> None:
+    """The output is reset by a flip-flop, as it should be, but that one follows a pin at any moment."""
+    body = QUIET_BIDIR + """reg ok; always @(posedge clk or negedge ui_in[0]) if (!ui_in[0]) ok <= 1'b0; else ok <= 1'b1;
+      reg [7:0] q; assign uo_out = q; always @(posedge clk or negedge ok) if (!ok) q <= 8'd0; else q <= ui_in;"""
+    assert gate("structure", design(tmp_path, body)) == (FAIL, ["ASYNC_RESET"])
+
+
+def test_macro_clock(tmp_path: Path) -> None:
+    ctx = design(tmp_path, MEMORY.replace(".A_CLK(clk)", ".A_CLK(~clk)"))
+    assert gate("structure", ctx) == (FAIL, ["CLOCK"])
+
+
+def test_every_module_is_part_of_the_chip(tmp_path: Path) -> None:
+    ctx = design(tmp_path, CLOCKED + PLAIN + " part #(.N(3)) p (.a(ui_in[0]), .y());")
+    top = ctx.root / "src" / "top.v"
+    top.write_text(top.read_text() + "module part #(parameter N = 1) (input wire a, output wire y); inner i (a, y); endmodule\n"
+                   "module inner (input wire a, output wire y); assign y = a; endmodule\n")  # fmt: skip
+    assert gate("structure", ctx) == (PASS, [])
+    # Lint never looks inside this one: it has a latch and a truncated assignment.
+    top.write_text(top.read_text() + "module core (input wire a, output reg y); always @* if (a) y = 2'd3; endmodule\n")
+    (result,) = run_gates(["structure"], ctx)
+    assert [(f.code, f.signal) for f in result.findings] == [("MODULE_UNUSED", "core")]
+
+
+# --- flow, YAML of the candidate --------------------------------------------------------------------
+
+VIEWS = env.policy()["chip"]["macros"][MACRO]["views"]
+PLACED = {"memory": {"location": [10.5, 20], "orientation": "N"}}
+
+
+@pytest.mark.parametrize("changes, code", [
+    ({"MACROS": {MACRO: {**VIEWS, "instances": PLACED}}, "PDN_MACRO_CONNECTIONS": ["memory VPWR VGND VDD! VSS!"]}, None),
+    ({"CLOCK_PERIOD": 15, "SYNTH_STRATEGY": "DELAY 2", "RUN_POST_GRT_RESIZER_TIMING": 1}, None),
+    ({"MACROS": {MACRO: {**VIEWS, "lib": {"*": ["dir::fast.lib"]}, "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": {MACRO: {**VIEWS, "nl": ["dir::x.v"], "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": {MACRO: {**VIEWS, "instances": {"memory": {"location": "expr::1"}}}}}, "FLOW_MACRO"),
+    ({"MACROS": {"mine": {**VIEWS, "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": [MACRO]}, "FLOW_MACRO"),
+    ({"CLOCK_PERIOD": 0.001}, "FLOW_VALUE"),
+    ({"PL_RESIZER_SETUP_SLACK_MARGIN": -5}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": "expr::20"}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": float("nan")}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": True}, "FLOW_VALUE"),
+    ({"SYNTH_STRATEGY": "NONE"}, "FLOW_VALUE"),
+    ({"PDN_MACRO_CONNECTIONS": ["memory VPWR VGND A B; exec x"]}, "FLOW_VALUE"),
+    ({"PL_RESIZER_ALLOW_SETUP_VIOS": 1}, "FLOW_SETTING"),
+    ({"PL_RESIZER_pdk::*_SLACK_MARGIN": 0}, "FLOW_SETTING"),
+])  # fmt: skip
+def test_flow_settings_have_allowed_values(tmp_path: Path, changes: dict, code: str | None) -> None:
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURES / "flow", root)
+    config = root / "src" / "config.json"
+    kept = [line for line in config.read_text().splitlines() if not any(f'"{key}":' in line for key in changes)]
+    config.write_text("\n".join(kept).replace("{", "{" + json.dumps(changes)[1:-1] + ",", 1))
+    status, codes = gate("flow", Context(root, tmp_path / "out", env.policy()))
+    assert (status, codes) == ((FAIL, [code]) if code else (PASS, []))
+
+
+def test_yaml_cannot_grow(tmp_path: Path) -> None:
+    """Nine nested levels are 600 bytes and stand for 9 ** 9 texts. Printing them took all memory."""
+    ctx = design(tmp_path, "")
+    info = ctx.root / "info.yaml"
+    levels = ["l0: &l0 [x,x,x,x,x,x,x,x,x]"] + [f"l{i}: &l{i} [{','.join([f'*l{i - 1}'] * 9)}]" for i in range(1, 10)]
+    text = info.read_text()
+    info.write_text("\n".join(levels) + "\n" + text.replace("tiles: 8x4", "tiles: *l9"))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
+    info.write_text(text.replace("8x4", "[" * 5000))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
+    info.write_text(text.replace("8x4", "9" * 5000))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
 
 
 # --- sim --------------------------------------------------------------------------------------------
@@ -325,7 +518,7 @@ def test_missing_dump_and_empty_report(serial: Context, monkeypatch: pytest.Monk
 
 @pytest.mark.parametrize("simulator, unknown", [("icarus", "x"), ("verilator", None)])
 def test_registers_start_unknown(tmp_path: Path, simulator: str, unknown: str | None) -> None:
-    """Icarus shows x. Verilator has no x, so the start value must at least be random, not 0 or 1."""
+    """Icarus shows x. Verilator has no x, so it runs from all zeros, from all ones and from random values."""
     ctx = design(tmp_path, QUIET_BIDIR + "reg [7:0] q; always @(posedge clk) q <= q; assign uo_out = q; wire _u = &{ui_in, rst_n, 1'b0};")
     scenario = tmp_path / "s.yaml"
     scenario.write_text(json.dumps({"name": "s", "testbench": "factory.fixtures.tb.passive", "max_cycles": 20,
@@ -338,8 +531,61 @@ def test_registers_start_unknown(tmp_path: Path, simulator: str, unknown: str | 
     assert status == PASS
     from oracle.trace import PinTrace
 
-    trace = PinTrace.from_vcd(ctx.out / "sim" / simulator / "run0" / "dump.vcd")
-    assert {trace.level(f"uo_out[{i}]", 15) for i in range(8)} == {"0", "1"}
+    runs = sorted((ctx.out / "sim" / simulator).glob("run0-*"))
+    starts = {}
+    for run in runs:
+        trace = PinTrace.from_vcd(run / "dump.vcd")
+        starts[run.name.split("-", 1)[1]] = "".join(trace.level(f"uo_out[{i}]", 15) for i in range(8))
+    assert starts.pop("zeros") == "00000000" and starts.pop("ones") == "11111111"
+    (result,) = run_gates(["sim"], ctx)
+    assert len(starts) == len(result.metrics["seeds"]) == ctx.policy["sim"]["random_starts"]
+    # Drawn anew for each run, so that no design can be made for them.
+    assert set(starts).isdisjoint(f"seed-{seed}" for seed in result.metrics["seeds"])
+    # The seed that a finding names repeats the run.
+    ctx.options["seed"] = int(next(iter(starts)).split("-")[1])
+    (result,) = run_gates(["sim"], ctx)
+    assert result.metrics["seeds"] == [ctx.options["seed"]]
+    trace = PinTrace.from_vcd(ctx.out / "sim" / simulator / f"run0-seed-{ctx.options['seed']}" / "dump.vcd")
+    assert "".join(trace.level(f"uo_out[{i}]", 15) for i in range(8)) == next(iter(starts.values()))
+
+
+STUCK = "reg stuck; always @(posedge clk) if (step == 7'd126) stuck <= ~stuck;"  # step never gets there
+
+
+@pytest.mark.parametrize("extra, gated", [
+    # Two items are true. Verilog takes the first one; synthesis may rely on there being only one.
+    ("logic both; always_comb unique case (1'b1) !pins[0]: both = 1'b0; !pins[0] | (step == 7'd42): both = 1'b1;"
+     " default: both = 1'b0; endcase", "both"),
+    # In `if`, Icarus takes x for 0, but synthesis may take it for 1.
+    ("reg bad; always @* case (step) 7'd127: bad = 1'b1; default: bad = 1'bx; endcase", "bad"),
+    (STUCK, "stuck"),  # unknown at power-up, and never loaded
+])  # fmt: skip
+def test_netlist_shows_what_the_source_hides(serial: Context, extra: str, gated: str) -> None:
+    stop_if(serial, extra, gated)
+    (result,) = run_gates(["sim"], serial)
+    assert (result.status, result.metrics["simulators"]) == (FAIL, ["icarus", "netlist"])
+
+
+def test_verilator_starts_registers_at_one_too(serial: Context) -> None:
+    stop_if(serial, STUCK, "stuck")
+    serial.options["simulators"] = ["verilator"]
+    (result,) = run_gates(["sim"], serial)
+    assert result.status == FAIL, result
+    starts = {re.search(r"\[verilator, start (\w+)", f.message)[1] for f in result.findings}
+    assert "ones" in starts and "zeros" not in starts
+
+
+def stop_if(ctx: Context, extra: str, condition: str) -> None:
+    """The fixture, but with idle pins as long as `condition` holds."""
+    player = ctx.root / "src" / "pin_player.v"
+    text = player.read_text()
+    for find, replace in (
+        ("      pins <= row[WIDTH-1:0];", f"      if ({condition}) pins <= IDLE; else pins <= row[WIDTH-1:0];"),
+        ("  always @(posedge clk) begin", f"  {extra}\n  always @(posedge clk) begin"),
+    ):
+        assert text.count(find) == 1
+        text = text.replace(find, replace)
+    player.write_text(text)
 
 
 def test_failing_build_names_the_source(serial: Context) -> None:

@@ -114,6 +114,49 @@ initial_value_hides_missing_reset:
     - {file: src/pin_player.v, find: "left;  //", replace: "left = 10'd0;  //"}
   expect: {gate: hygiene, code: HYG_INITIAL_VALUE}
 
+attribute_name_from_a_macro:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_table.v, find: "`default_nettype none\n", replace: "`default_nettype none\n`define HINT parallel_case\n"}
+    - {file: src/pin_table.v, find: "    case (step)", replace: "    (* `HINT *) case (step)"}
+  expect: {gate: hygiene, code: HYG_AMBIGUOUS}
+
+code_between_two_halves_of_an_attribute:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - file: src/pin_player.v
+      find: "  pin_table table_i ("
+      replace: |
+        `define OPEN (* keep
+          initial $finish;
+        `define CLOSE (* keep *)
+          pin_table table_i (
+  expect: {gate: hygiene, code: HYG_AMBIGUOUS}
+
+floating_wire:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/top.v, find: "{3'd0, tx, 4'd0}", replace: "{3'd0, ena ? tx : 1'bz, 4'd0}"}
+  expect: {gate: hygiene, code: HYG_FLOATING}
+
+macro_with_two_values:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_table.v, find: "`default_nettype none\n", replace: "`default_nettype none\n`define HOLD 1\n"}
+    - {file: src/pin_player.v, find: "`default_nettype none\n", replace: "`default_nettype none\n`define HOLD 2\n"}
+  expect: {gate: hygiene, code: HYG_MACRO}
+
+escaped_name:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/top.v, find: ") player (", replace: ") \\player ("}
+  expect: {gate: hygiene, code: HYG_ESCAPED}
+
 tool_reaches_the_judge:
   base: acceptance
   gates: [hygiene]
@@ -176,6 +219,54 @@ combinational_output:
     - {file: src/top.v, find: "{3'd0, tx, 4'd0}", replace: "{3'd0, tx & ena, 4'd0}"}
   expect: {gate: structure, code: OUTPUT_COMBINATIONAL}
 
+clock_from_a_pin:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - file: src/top.v
+      find: "  assign uo_out  = {3'd0, tx, 4'd0};"
+      replace: |
+        reg seen, held;
+          always @(posedge ui_in[0]) seen <= ena;
+          always @(posedge clk) held <= seen;
+          assign uo_out  = {3'd0, tx, 3'd0, held};
+  expect: {gate: structure, code: CLOCK}
+
+pin_resets_the_outputs_through_a_register:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - {file: src/pin_player.v, find: "  always @(posedge clk) begin", replace: "  always @(posedge clk or negedge rst_n) begin"}
+    - {file: src/top.v, find: ".rst_n(rst_n)", replace: ".rst_n(ready)"}
+    - file: src/top.v
+      find: "  wire tx, sck, mosi, cs;"
+      replace: |
+        wire tx, sck, mosi, cs;
+          reg  ready;
+          wire allowed = rst_n & ui_in[0];
+          always @(posedge clk or negedge allowed) if (!allowed) ready <= 1'b0; else ready <= 1'b1;
+  expect: {gate: structure, code: ASYNC_RESET}
+
+register_loads_without_a_clock:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - file: src/top.v
+      find: "  assign uo_out  = {3'd0, tx, 4'd0};"
+      replace: |
+        reg seen, held;
+          always @(posedge clk or negedge rst_n) if (!rst_n) seen <= ena; else seen <= 1'b0;
+          always @(posedge clk) held <= seen;
+          assign uo_out  = {3'd0, tx, 3'd0, held};
+  expect: {gate: structure, code: ASYNC_LOAD}
+
+module_outside_the_chip:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure]
+  patch:
+    - {file: src/pin_table.v, find: "`default_nettype none\n", replace: "`default_nettype none\nmodule core (input wire run, output reg y);\n  always @* if (run) y = 2'd3;\nendmodule\n"}
+  expect: {gate: structure, code: MODULE_UNUSED}
+
 memory_setting_not_tied:
   base: designs/serial_player
   gates: [hygiene, structure]
@@ -223,6 +314,15 @@ missing_reset:
   options: {scenarios: [scenarios/full.yaml]}
   patch:
     - {file: src/pin_player.v, find: "      pins <= IDLE;\n", replace: ""}
+  expect: {gate: sim, code: PIN_UNDEFINED}
+
+reset_missing_where_simulation_hides_it:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_player.v, find: "  always @(posedge clk) begin", replace: "  reg stuck;\n  always @(posedge clk) if (step == 7'd126) stuck <= ~stuck;\n  always @(posedge clk) begin"}
+    - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      if (stuck) pins <= IDLE;\n      else pins <= row[WIDTH-1:0];"}
   expect: {gate: sim, code: PIN_UNDEFINED}
 
 one_cycle_late:
@@ -312,6 +412,13 @@ proof_misses_planted_bug:
   expect: {gate: formal, code: BUG_NOT_CAUGHT}
 
 # --- spec -------------------------------------------------------------------------------------------
+
+yaml_that_grows:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/isa.yaml, find: "word_bits: 16", replace: "word_bits: 16\nx: &x [1, 1]\ny: [*x, *x]"}
+  expect: {gate: spec, code: YAML_INVALID}
 
 overlapping_encodings:
   base: spec/valid
@@ -444,6 +551,19 @@ flow_repeated_key:
   patch: [{file: src/config.json, find: '"RUN_CTS": 1,', replace: '"RUN_CTS": 1, "CLOCK_PERIOD": 15,'}]
   gates: [flow]
   expect: {gate: flow, code: FLOW_REPEATED}
+flow_memory_with_own_timing:
+  base: flow
+  patch:
+    - file: src/config.json
+      find: '"RUN_CTS": 1,'
+      replace: '"RUN_CTS": 1, "MACROS": {"RM_IHPSG13_1P_256x16_c2_bm_bist": {"gds": [], "lef": [], "lib": {"*": ["dir::fast.lib"]}, "instances": {}}},'
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_MACRO}
+flow_negative_margin:
+  base: flow
+  patch: [{file: src/config.json, find: '"PL_RESIZER_HOLD_SLACK_MARGIN": 0.1', replace: '"PL_RESIZER_HOLD_SLACK_MARGIN": -5'}]
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_VALUE}
 layout_slow_edges:
   base: gds
   patch: [{file: metrics.csv, find: "design__max_slew_violation__count,0", replace: "design__max_slew_violation__count,12"}]

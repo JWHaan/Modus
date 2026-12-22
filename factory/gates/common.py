@@ -99,12 +99,21 @@ def read_text(root: Path, path: Path) -> str:
         raise CandidateError(Finding("HYG_NOT_UTF8", f"{rel(root, path)} is not UTF-8 text", rel(root, path)))
 
 
+class _PlainLoader(yaml.SafeLoader):
+    """YAML without aliases: a few lines of nested ones stand for gigabytes once somebody prints them."""
+
+    def compose_node(self, parent: yaml.Node | None, index: object) -> yaml.Node | None:
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.MarkedYAMLError(problem="aliases (*name) are not allowed", problem_mark=self.peek_event().start_mark)
+        return super().compose_node(parent, index)
+
+
 def read_yaml(root: Path, path: Path) -> dict:
     """Load a YAML mapping written by the candidate."""
     text = read_text(root, path)
     try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+        data = yaml.load(text, _PlainLoader)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 1 if mark else None
         raise CandidateError(Finding("YAML_INVALID", f"{rel(root, path)}: {exc}", rel(root, path), line))
@@ -182,12 +191,16 @@ def yosys(ctx: Context, work: Path, script: str, timeout: float, name: str = "yo
     return proc.output
 
 
-def read_design_script(design: Design) -> str:
-    """Yosys commands that load the design with hard macros as black boxes."""
+def read_sources_script(design: Design) -> str:
+    """Yosys commands that read every source file, with hard macros as black boxes."""
     lines = [f"read_verilog -lib {macro_file('stub', m)}" for m in design.macros]
     lines += [f"read_verilog -sv -I src {s}" for s in design.sources]
-    lines.append(f"hierarchy -check -top {design.top}")
     return "\n".join(lines) + "\n"
+
+
+def read_design_script(design: Design) -> str:
+    """Yosys commands that load the design. Modules that the top does not use are dropped here."""
+    return read_sources_script(design) + f"hierarchy -check -top {design.top}\n"
 
 
 def load_netlist(path: Path, top: str) -> dict:

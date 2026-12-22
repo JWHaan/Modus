@@ -1,5 +1,10 @@
 """sim: run every scenario on every simulator, then let the oracle judge the waveform.
 
+`icarus` and `verilator` run the source. `netlist` runs what Yosys makes of it, on Icarus, because the
+chip is made from that. Verilator knows no unknown value, so it runs with all registers starting at 0,
+at 1, and at random values. The random seeds are drawn here, after the candidate is finished, and
+stand in the finding; `./modus gate sim --seed N` repeats a run.
+
 Three separate steps, because candidate code runs in the first two: a confined build, a confined
 simulation that only writes a dump, and `python -m oracle judge`, which reads the dump afterwards.
 Each run starts in an empty directory, so an old dump or report can never be read as a new one.
@@ -8,6 +13,8 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +22,7 @@ from factory import env
 from factory.gates.common import (
     CandidateError,
     Context,
+    Design,
     GateError,
     Report,
     gate,
@@ -25,8 +33,10 @@ from factory.gates.common import (
     source_location,
     workdir,
     workers,
+    yosys,
 )
 from factory.gates.hygiene import require_clean_rtl
+from factory.gates.netlist import YOSYS_TIMEOUT_S, netlist_script
 from factory.result import Finding
 
 TB = env.REPO / "factory" / "fixtures" / "tb" / "tb.v"
@@ -43,6 +53,18 @@ class Scenario:
 
 
 @dataclass(frozen=True)
+class Start:
+    """What registers without reset hold when a run begins."""
+
+    name: str
+    fill: int = 2  # as in +verilator+rand+reset: 0 all zeros, 1 all ones, 2 random. Icarus starts at x.
+    seed: int = SEED
+
+
+UNKNOWN = Start("unknown")
+
+
+@dataclass(frozen=True)
 class Bench:
     """One compiled simulation."""
 
@@ -56,25 +78,36 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     scenarios = load_scenarios(ctx)
     design = load_design(ctx)
     models = [macro_file("model", m) for m in design.macros]
-    sources = [*models, *(ctx.root / s for s in design.sources)]
+    sources = [ctx.root / s for s in design.sources]
     work = workdir(ctx, "sim")
-    report.metrics.update(scenarios=[s.name for s in scenarios], simulators=[], runs=0)
+    report.metrics.update(scenarios=[s.name for s in scenarios], simulators=[], runs=0, seeds=[])
 
     findings: list[Finding] = []
     for simulator in ctx.options.get("simulators") or ctx.policy["sim"]["simulators"]:
-        bench = build(ctx, simulator, design.top, sources, work / simulator)
+        started = time.monotonic()
+        files = [_netlist(ctx, design, work)] if simulator == "netlist" else sources
+        bench = build(ctx, simulator, design.top, [*models, *files], work / simulator)
+        starts = _starts(ctx) if simulator == "verilator" else [UNKNOWN]
+        jobs = [
+            (scenario, work / simulator / (f"run{i}" if start is UNKNOWN else f"run{i}-{start.name}"), start)
+            for i, scenario in enumerate(scenarios)
+            for start in starts
+        ]
 
-        def one(item: tuple[int, Scenario]) -> list[Finding]:
-            return simulate_and_judge(ctx, bench, item[1], work / simulator / f"run{item[0]}")
+        def one(job: tuple[Scenario, Path, Start]) -> list[Finding]:
+            return simulate_and_judge(ctx, bench, *job)
 
-        for finding in (f for found in parallel(one, enumerate(scenarios), workers()) for f in found):
-            finding.message += f" [{simulator}]"
-            findings.append(finding)
+        for (_, _, start), found in zip(jobs, parallel(one, jobs, workers())):
+            for finding in found:
+                finding.message += f" [{simulator}]" if start is UNKNOWN else f" [{simulator}, start {start.name}]"
+                findings.append(finding)
         report.metrics["simulators"].append(simulator)
-        report.metrics["runs"] += len(scenarios)
-        report.artifacts += [str(work / simulator / f"run{i}" / "dump.vcd") for i in range(len(scenarios))]
+        report.metrics["runs"] += len(jobs)
+        report.metrics["seeds"] += [start.seed for start in starts if start.name.startswith("seed")]
+        report.metrics[f"{simulator}_s"] = round(time.monotonic() - started, 1)
+        report.artifacts += [str(run_dir / "dump.vcd") for _, run_dir, _ in jobs]
         if findings:
-            break  # the second opinion is only needed to accept
+            break  # the other opinions are only needed to accept
     return findings
 
 
@@ -126,24 +159,38 @@ def build(ctx: Context, simulator: str, top: str, sources: list[Path], work: Pat
     return bench
 
 
-def simulate_and_judge(ctx: Context, bench: Bench, scenario: Scenario, work: Path) -> list[Finding]:
+def _starts(ctx: Context) -> list[Start]:
+    given = ctx.options.get("seed")
+    seeds = [given] if given else [secrets.randbelow(2**31 - 1) + 1 for _ in range(ctx.policy["sim"]["random_starts"])]
+    return [Start("zeros", 0), Start("ones", 1), *(Start(f"seed-{seed}", 2, seed) for seed in seeds)]
+
+
+def _netlist(ctx: Context, design: Design, work: Path) -> Path:
+    path = work / "netlist.v"
+    yosys(ctx, work, netlist_script(design) + f"write_verilog -noattr {path}\n", YOSYS_TIMEOUT_S, "netlist")
+    return path
+
+
+def simulate_and_judge(
+    ctx: Context, bench: Bench, scenario: Scenario, work: Path, start: Start = UNKNOWN
+) -> list[Finding]:
     """Findings of one scenario; [] means the oracle accepted a complete, fresh waveform."""
     work.mkdir(parents=True)
-    failed = simulate(ctx, bench, scenario, work)
+    failed = simulate(ctx, bench, scenario, work, start)
     return failed or judge(ctx, scenario, work)
 
 
-def simulate(ctx: Context, bench: Bench, scenario: Scenario, work: Path) -> list[Finding]:
+def simulate(ctx: Context, bench: Bench, scenario: Scenario, work: Path, start: Start = UNKNOWN) -> list[Finding]:
     proc = _drive(ctx, work, "test", {
         "simulator": bench.simulator, "build_dir": str(bench.build_dir), "test_dir": str(work),
-        "testbench": scenario.testbench, "plusargs": scenario.plusargs, "seed": ctx.options.get("seed", SEED),
+        "testbench": scenario.testbench, "plusargs": scenario.plusargs, "seed": start.seed, "fill": start.fill,
         "env": {
             "MODUS_SCENARIO": str(scenario.path),
             "MODUS_ROOT": str(ctx.root),
             "MODUS_CLOCK_HZ": str(ctx.policy["chip"]["clock_hz"]),
         },
     })  # fmt: skip
-    label = f"{scenario.name} on {bench.simulator}"
+    label = f"{scenario.name} on {bench.simulator}, start {start.name}"
     if proc.timed_out:
         raise GateError("SIM_TIMEOUT", f"{label} did not finish in time")
     results = read_junit(work / "results.xml")
