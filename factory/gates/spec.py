@@ -1,4 +1,4 @@
-"""spec: the instruction set, the bit budgets and the seven design questions.
+"""spec: the instruction set, the bit budgets, the seven design questions and the module interfaces.
 
 `cycles` of an instruction is the number of clocks from its start to the start of the next
 instruction of the same thread, when it does not wait. It is a multiple of `thread_period_clocks`,
@@ -32,6 +32,7 @@ LOOPS = {
     "usb_low_speed": (1_500_000, 15_000),
 }
 MIN_WORDS = 40
+INTERFACES = "Module interfaces"
 _UNDECIDED = re.compile(r"\b(TBD|TODO|unclear)\b", re.I)
 
 
@@ -180,12 +181,18 @@ def _check_architecture(root: Path) -> list[Finding]:
     text = read_text(root, root / ARCHITECTURE)
     parts = re.split(r"^##[ \t]+(.*)$", text, flags=re.M)
     sections: dict[str, list[tuple[str, int]]] = {}
+    interfaces = ""
     line = parts[0].count("\n") + 1
     for title, body in zip(parts[1::2], parts[2::2], strict=True):
         if match := re.match(r"Question (\d+)\b", title):
             sections.setdefault(match[1], []).append((body, line))
+        elif title.strip() == INTERFACES:
+            interfaces += body
         line += body.count("\n")
     findings = []
+    if not re.search(r"\bsrc/[\w/]+\.s?v\b", interfaces) or _UNDECIDED.search(interfaces):
+        message = f"`## {INTERFACES}` must fix the name, file in src/ and ports of each module: tests and proofs are written from it"
+        findings.append(Finding("INTERFACES_OPEN", message, ARCHITECTURE))
     for number in map(str, range(1, 8)):
         found = sections.get(number, [])
         if len(found) != 1:

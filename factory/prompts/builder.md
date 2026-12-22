@@ -13,6 +13,7 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
 # How to work
 
 1. Read the parts of `spec/` and of `HANDOFF.md` (if present) that concern this package, then the acceptance tests.
+   Where `factory/CONTRACTS.md` differs from `HANDOFF.md`, `CONTRACTS.md` wins.
 2. Make the smallest change that meets "done when". No extra features, options or files.
 3. Run the checks, fix the causes, and repeat until they pass:
 
@@ -23,7 +24,15 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
    `iverilog`, `verilator`, `yosys`, `sby` and `cargo` are on PATH. There is no network, so use
    `cargo --offline`. It builds in `../tmp/target`; a `target/` folder is never part of your change.
 4. Encoding tables come from `spec/isa.yaml`: write them with `../$kit/modus gen --root .`, never by hand.
-5. Remove scratch files. Put temporary output in `../tmp`, not in the workspace.
+   `.hex` and `.cert.json` files beside a program are exactly what our assembler makes of its `.asm`. If your
+   change alters them and you may write them, build them again.
+5. In `src/`, `project.v` is a thin top level: it connects the blocks and holds nothing else. W5 puts it in
+   place of the template's adder, W6 and W7 add their blocks to it. Its name and every source file are in
+   `info.yaml`; `test/` reads them from there. The core and the pin layer have the module names, files and
+   ports that `spec/architecture.md` fixes. `formal/manifest.yaml` plants bugs by quoting text of `src/`
+   that must occur exactly once: where the quoted text is right, write it that way; where it is not, say
+   so and stop.
+6. Remove scratch files. Put temporary output in `../tmp`, not in the workspace.
 
 # Rules that never bend
 

@@ -2,7 +2,9 @@
 
 usage: python -P cocotb_run.py build|test CONFIG.json
 
-The repository, which holds the test benches, comes last on the import path; cocotb hands that path on.
+The repository comes last on the import path, so that a file planted in its root shadows nothing. Python
+has a package called `test` of its own, so the folder test/ alone, as a link, comes first. cocotb hands
+the path on.
 """
 from __future__ import annotations
 
@@ -43,6 +45,11 @@ def build(config: dict) -> None:
 
 
 def test(config: dict) -> None:
+    if config["tests"]:
+        links = Path(config["test_dir"]) / "imports"
+        links.mkdir()
+        (links / "test").symlink_to(config["tests"])
+        sys.path.insert(0, str(links))
     seed = config["seed"]
     # Verilator gives registers this start value; on Icarus they start unknown.
     start = [f"+verilator+seed+{seed}", f"+verilator+rand+reset+{config['fill']}"]

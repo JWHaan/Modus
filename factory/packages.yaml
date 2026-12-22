@@ -3,7 +3,10 @@
 # hides:      paths removed from the agent's workspace, so it cannot read them
 # tests:      acceptance tests that must already exist; a verifier proposes them and Han lands them
 # verifier_writes: more paths that the package's verifier may propose, besides its tests
+# rebuilds:   what the programs gate makes from the .asm files. Once there is one, the package also gets
+#             that gate and may write these: a change to the encoding or the assembler alters them
 # gates:      checks that must all pass, in order
+# needs:      also every package whose work a gate or test of this one uses, or it could start too early
 # human_gate: decision in human_gates.yaml that must be accepted first
 packages:
   W0:
@@ -14,13 +17,17 @@ packages:
   W1:
     title: Instruction set and architecture spec
     needs: []
-    writes: ["spec/**", "docs/decisions/**", "docs/isa.md", "src/isa_defs.vh"]  # the last two come from ./modus gen
+    # The last four come from ./modus gen, which leaves out the model and the assembler until they exist.
+    writes: ["spec/**", "docs/decisions/**", "docs/isa.md", "src/isa_defs.vh", "model/isa_table.py", "tools/asm/src/isa_table.rs"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: []
     gates: [hygiene, spec, generated]
     tests: []
     done_when: >-
       All 7 questions in HANDOFF.md section 4 are answered; UART, SPI, I2C and low-speed USB inner
-      loops are hand-written with cycle budgets.
+      loops are hand-written with cycle budgets. `## Module interfaces` in spec/architecture.md fixes the
+      module names, files in src/, parameters and ports of the core and the pin layer, and what each port
+      means in which cycle: the tests of W5 and proofs of W6 are written from it before the RTL exists.
   W2:
     title: Python golden model
     needs: [W1]
@@ -35,6 +42,7 @@ packages:
     needs: [W1]
     human_gate: G1
     writes: ["tools/asm/**"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: ["src/**", "model/**"]
     gates: [hygiene, spec, generated, acceptance]
     tests: ["test/asm"]
@@ -45,6 +53,7 @@ packages:
     needs: [W1, W3]
     human_gate: G1
     writes: ["tools/asm/**"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: ["src/**", "model/**"]
     gates: [hygiene, spec, generated, acceptance]
     tests: ["test/asm", "test/timing"]
@@ -52,22 +61,26 @@ packages:
       Writes a timing certificate for each good program; rejects a set of programs each broken by one cycle.
   W5:
     title: Core RTL
-    needs: [W1]
+    needs: [W1, W2]  # the tests compare with the model's trace
     human_gate: G1
     writes: ["src/**", "info.yaml"]
     hides: ["model/**"]
-    gates: [hygiene, generated, lint, structure, budget, acceptance]
+    gates: [hygiene, generated, flow, lint, structure, budget, acceptance]
     tests: ["test/core"]
-    done_when: Matches the model's trace on directed tests; lint clean.
+    done_when: >-
+      Matches the model's trace on directed tests; lint clean. src/project.v no longer holds the template's
+      adder but a thin top level, with a tt_um_ name of our own, that instantiates the core. Names, files
+      and ports are those of spec/architecture.md.
   W6:
     title: Pin layer RTL
-    needs: [W1]
+    needs: [W1, W5]  # structure and budget judge the whole chip, which has no top level before W5
     human_gate: G1
     writes: ["src/**", "info.yaml"]
     hides: ["model/**"]
-    gates: [hygiene, generated, lint, structure, budget, formal, acceptance]
+    gates: [hygiene, generated, flow, lint, structure, budget, formal, acceptance]
     tests: ["test/pins", "formal"]
-    done_when: Properties P1 to P4 pass.
+    done_when: >-
+      Properties P1 to P4 pass. Names, files and ports are those of spec/architecture.md.
   W7:
     title: Top level, SRAM and host loader
     needs: [W5, W6]
@@ -101,7 +114,7 @@ packages:
   W10:
     title: Constrained random testing
     role: verifier
-    needs: [W2, W5]
+    needs: [W2, W5, W6]  # full queues, deadlines and edge times are the pin layer's
     human_gate: G1
     writes: ["test/random/**"]
     hides: []
@@ -115,7 +128,7 @@ packages:
     done_when: Accept known-good waveforms; reject each listed kind of bad one.
   W12:
     title: uart.asm, spi.asm and i2c.asm
-    needs: [W3, W7, W11]
+    needs: [W3, W4, W7, W11]  # the programs gate wants W4's certificates
     human_gate: G1
     writes: ["programs/**"]
     hides: []

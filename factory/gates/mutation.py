@@ -78,7 +78,7 @@ class Outcome:
 def run(ctx: Context, report: Report) -> list[Finding]:
     require_clean_rtl(ctx)
     rules = ctx.policy["mutation"]
-    scenarios = sim.load_scenarios(ctx)
+    scenarios = sim.load_scenarios(ctx, report)
     design = load_design(ctx)
     work = workdir(ctx, "mutation")
     deadline = time.monotonic() + rules["timeout_s"]

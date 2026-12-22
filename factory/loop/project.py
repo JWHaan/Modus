@@ -5,8 +5,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from factory.env import ToolError, load_yaml
-from factory.loop.checks import REGRESSION, TESTS_RED
+from factory.loop.checks import REGRESSION, TESTS_RED, TRYOUT
 from factory.loop.workspace import covers, git, tree_paths
 
 MAIN = "main"
@@ -15,6 +17,8 @@ VERIFIER = "verifier"
 PACKAGE_TRAILER = "Factory-Package"
 TESTS_TRAILER = "Factory-Tests"  # tests for a package are not the package itself
 RUN_TRAILER = "Factory-Run"
+SCENARIOS = "test/scenarios/*.yaml"
+ANY_SCENARIO = "test/scenarios/any.yaml"  # to ask whether a package's verifier may write scenarios
 _REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.M)
 
 
@@ -29,10 +33,11 @@ class Plan:
     gates: list[str]
     tests: list[str]  # the acceptance tests to pass, or to write
     earlier_tests: list[str]  # those of landed packages, which must still pass
+    landed: list[str]  # packages whose scenarios must pass too
 
     def judged(self, package: dict) -> dict:
         """The package as the checks see it in this run."""
-        return {**package, "tests": self.tests, "earlier_tests": self.earlier_tests}
+        return {**package, "tests": self.tests, "earlier_tests": self.earlier_tests, "landed": self.landed}
 
 
 class Project:
@@ -97,8 +102,23 @@ class Project:
         return [t for t in package.get("tests", []) if not any(covers([t], p) for p in paths)]
 
     def lacks_scenarios(self, package: dict, commit: str) -> bool:
-        """The sim gate cannot pass without a committed scenario, and no builder may write one."""
-        return "sim" in package.get("gates", []) and not any(covers(["test/scenarios/*.yaml"], p) for p in tree_paths(self.repo, commit))
+        """The sim gate needs a committed scenario, and no builder may write one.
+
+        If the package's verifier writes scenarios, one of those must exist: others say nothing about it.
+        """
+        if "sim" not in package.get("gates", []):
+            return False
+        wanted = {package["id"]} if covers(package.get("verifier_writes", []), ANY_SCENARIO) else self.landed(commit) | {package["id"]}
+        paths = [p for p in tree_paths(self.repo, commit) if covers([SCENARIOS], p)]
+        return not any(self._owner(commit, p) in wanted for p in paths)
+
+    def _owner(self, commit: str, scenario: str) -> str | None:
+        try:
+            data = yaml.safe_load(git(self.repo, "show", f"{commit}:{scenario}"))
+        except yaml.YAMLError as exc:
+            raise ToolError(f"{scenario} is not valid YAML: {exc}") from exc
+        owner = data.get("package") if isinstance(data, dict) else None
+        return owner if isinstance(owner, str) else None
 
     def blockers(self, package: dict, commit: str) -> list[str]:
         """Unmet needs and human decisions, which stop every role."""
@@ -119,13 +139,18 @@ class Project:
         if role == own_role:
             earlier = self._earlier_tests(package, commit)
             allowed = [*writes, *tests] if role == VERIFIER else writes
-            return Plan(role, False, allowed, hides, [*gates, *([REGRESSION] if earlier else [])], tests, earlier)
+            if package.get("rebuilds") and any(covers(["programs/**/*.asm"], p) for p in tree_paths(self.repo, commit)):
+                allowed, gates = [*allowed, *package["rebuilds"]], [*gates, "programs"]
+            gates = [*gates, *([REGRESSION] if earlier else [])]
+            return Plan(role, False, allowed, hides, gates, tests, earlier, sorted(self.landed(commit)))
         if role == BUILDER:
             raise ToolError(f"{package['id']} is verifier work; run it without --role builder")
         own_tests = self.own_tests(package)
         if not own_tests:
             raise ToolError(f"{package['id']} has no acceptance tests to write; its gates judge it directly")
-        return Plan(role, True, [*own_tests, *package.get("verifier_writes", [])], [*hides, *writes], [TESTS_RED], own_tests, [])
+        allowed = [*own_tests, *package.get("verifier_writes", [])]
+        checks = [TESTS_RED, *([TRYOUT] if covers(allowed, ANY_SCENARIO) or covers(allowed, "formal/manifest.yaml") else [])]
+        return Plan(role, True, allowed, [*hides, *writes], checks, own_tests, [], [])
 
     def own_tests(self, package: dict) -> list[str]:
         """Without the tests that a needed package brings: those are not this package's to change."""

@@ -15,7 +15,7 @@ import pytest
 
 from factory import env, gates
 from factory.gates import Context, acceptance, claims, common, mutation, run_gates, sim, spec
-from factory.gates.common import GateError
+from factory.gates.common import GateError, Report
 from factory.result import ERROR, FAIL, PASS, GateResult
 
 FIXTURES = env.REPO / "factory" / "fixtures"
@@ -477,6 +477,44 @@ def test_odd_scenarios_block(serial: Context, edit: dict, code: str) -> None:
         assert "verifier of package W7 must provide" in result.findings[0].message
 
 
+@pytest.fixture
+def owned(serial: Context) -> Context:
+    """The same design with scenarios in test/scenarios/, one of them for a program of the future."""
+    folder = serial.root / "test" / "scenarios"
+    folder.mkdir(parents=True)
+    start = env.load_yaml(serial.root / "scenarios" / "start.yaml")
+    checks = [{"id": "a", "protocol": "quiet", "pins": {"all": ["uo_out[0]"]}}]
+    (folder / "now.yaml").write_text(json.dumps(start | {"name": "now", "package": "W7", "max_cycles": 50, "checks": checks}))
+    (folder / "later.yaml").write_text(json.dumps(start | {"name": "later", "package": "W12", "program": "programs/none.hex"}))
+    serial.options.clear()
+    return serial
+
+
+@pytest.mark.parametrize("package, status, codes", [
+    ({"id": "W8", "landed": ["W5", "W7"]}, PASS, []),
+    ({"id": "W7", "landed": []}, PASS, []),
+    ({"id": "W12", "landed": ["W7"]}, FAIL, ["PROGRAM_MISSING"]),
+    ({"id": "W8", "landed": ["W7", "W12"]}, FAIL, ["PROGRAM_MISSING"]),
+    ({"id": "W8", "landed": []}, ERROR, ["NO_SCENARIOS"]),
+    (None, FAIL, ["PROGRAM_MISSING"]),  # ./modus goals: every scenario
+])  # fmt: skip
+def test_scenarios_of_packages_that_have_not_landed_are_left_out(owned: Context, package: dict | None, status: str, codes: list) -> None:
+    owned.package = package
+    (result,) = run_gates(["sim"], owned)
+    assert (result.status, [f.code for f in result.findings]) == (status, codes)
+    if status == PASS:
+        assert result.metrics["scenarios"] == ["now"] and result.metrics["left_out"] == "later (W12)"
+
+
+@pytest.mark.parametrize("owner", ["W99", None, ["W7"]])
+def test_every_scenario_names_its_package(owned: Context, owner: object) -> None:
+    """Otherwise a typing error would leave it out for ever."""
+    path = owned.root / "test" / "scenarios" / "later.yaml"
+    path.write_text(json.dumps(env.load_yaml(path) | {"package": owner}))
+    owned.package = {"id": "W7", "landed": []}
+    assert gate("sim", owned) == (ERROR, ["BAD_SCENARIO"])
+
+
 def test_simulation_refuses_unclean_source(serial: Context) -> None:
     """A design that could write its own waveform is not even started."""
     top = serial.root / "src" / "top.v"
@@ -496,7 +534,7 @@ def test_stale_dump_is_not_judged(serial: Context, monkeypatch: pytest.MonkeyPat
 
 
 def test_missing_dump_and_empty_report(serial: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    (scenario,) = sim.load_scenarios(serial)
+    (scenario,) = sim.load_scenarios(serial, Report())
     reports = {
         "<testsuite><testcase name='a'/></testsuite>": "SIM_NO_DUMP",
         "<testsuite/>": "SIM_NO_TEST",
@@ -626,6 +664,22 @@ def test_odd_manifests_are_errors(tmp_path: Path, find: str, replace: str) -> No
     assert gate("formal", Context(root, tmp_path / "out", env.policy()))[0] == ERROR
 
 
+@pytest.mark.parametrize("broken, status, codes", [(False, ERROR, ["BUG_STALE"]), (True, FAIL, ["PROOF_FAILED", "PROOF_FAILED"])])
+def test_a_bug_that_does_not_apply_is_the_fault_of_the_manifest(tmp_path: Path, broken: bool, status: str, codes: list) -> None:
+    """The same logic on other lines. If the design is wrong as well, that is what the builder hears."""
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURES / "formal", root)
+    source = root / "src" / "counter.v"
+    text = source.read_text()
+    assert text.count("count <= 4'd0;") == 1 and text.count("LIMIT = 4'd9") == 1
+    text = text.replace("count <= 4'd0;", "begin\n      count <=\n        4'd0;\n    end")
+    source.write_text(text.replace("LIMIT = 4'd9", "LIMIT = 4'd10") if broken else text)
+    (result,) = run_gates(["formal"], Context(root, tmp_path / "out", env.policy()))
+    assert (result.status, [f.code for f in result.findings]) == (status, codes)
+    if not broken:
+        assert "no_reset does not apply, which is a fault of formal/manifest.yaml" in result.findings[0].message
+
+
 def test_proof_without_assertions(tmp_path: Path) -> None:
     root = tmp_path / "root"
     shutil.copytree(FIXTURES / "formal", root)
@@ -742,6 +796,8 @@ def spec_ctx(tmp_path: Path) -> Context:
     ("architecture.md", "## Question 7:", "## Question 8:", "QUESTION_MISSING"),
     ("architecture.md", "## Question 7:", "## Question 6:", "QUESTION_MISSING"),
     ("architecture.md", "The timing checker", "todo", None),
+    ("architecture.md", "## Module interfaces", "## Modules", "INTERFACES_OPEN"),
+    ("architecture.md", "takes `next` at", "takes `next`, TBD, at", "INTERFACES_OPEN"),
 ])  # fmt: skip
 def test_broken_spec(spec_ctx: Context, file: str, find: str, replace: str, code: str | None) -> None:
     path = spec_ctx.root / "spec" / file

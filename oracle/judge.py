@@ -40,7 +40,7 @@ def judge(scenario: dict, trace: PinTrace) -> list[dict]:
 def judge_by_check(scenario: dict, trace: PinTrace) -> dict[str, list[dict]]:
     """Findings per check id."""
     s = fields(scenario, "scenario", ("name", "checks"), {
-        "testbench": None, "max_cycles": None, "program": None, "plusargs": None, "peers": None,
+        "package": None, "testbench": None, "max_cycles": None, "program": None, "plusargs": None, "peers": None,
         "covers": [], "clock_hz": None, "output_delay_ns": 0})
     if not isinstance(s["covers"], list) or not all(isinstance(tag, str) and tag for tag in s["covers"]):
         raise ConfigError(f"covers must be a list of strings, not {s['covers']!r}")

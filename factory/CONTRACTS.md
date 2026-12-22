@@ -1,7 +1,7 @@
 # Factory contracts
 
 Interfaces between the factory's parts. Code that disagrees with this file is wrong, or this file
-needs a human-signed change.
+needs a human-signed change. Where `HANDOFF.md` differs, this file wins.
 
 ## The threat we design against
 
@@ -30,6 +30,7 @@ So:
 | `factory/prompts/` | Role prompts |
 | `factory/cli.py` | The `./modus` command |
 | `oracle/` | Protocol references and waveform judges. Imports nothing from `factory/` or candidates |
+| `test/` | `test/<package>/` acceptance tests, `test/scenarios/`, `test/tb/` test benches. `Makefile`, `tb.v` and `test.py` are a smoke test of any chip, run by GitHub on the RTL and the netlist: no output is undefined after reset. It takes the top module and sources from `info.yaml`. `__init__.py` must stay, or Python imports its own `test` package |
 
 Python 3.11, standard library plus PyYAML. cocotb only inside simulation processes. Tests use pytest,
 live in `factory/tests/` and `oracle/tests/`, and never skip.
@@ -81,13 +82,13 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `lint` | Any Verilator `-Wall` message (only `DECLFILENAME` is off), any Icarus `-Wall` message, any Yosys warning in `check -assert` |
 | `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0; a register, memory or macro clocked by anything but the rising edge of `clk`, a register that loads data without a clock or is reset by anything but `rst_n` or another register; a module that the top does not contain |
 | `budget` | Synthesised cell count above `max_cells * (1 - macro_area / die_area)`; unknown macro; `info.yaml` tiles or clock different from policy. Reports cells, flops and macro count. This is a pre-layout estimate; `gds_check` has the real number |
-| `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. No scenarios is an `error` |
-| `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove` |
+| `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. Of `test/scenarios/`, it runs those of the package being judged and of landed packages, and names the others as `left_out`; without a package it runs all, as `./modus goals` does. `mutation` uses the same ones. No scenarios is an `error` |
+| `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove`. A planted bug that does not apply is the error `BUG_STALE`, a fault of the manifest and not of the design |
 | `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed |
 | `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
-| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 writes the last two; `isa_defs.vh` is included above a module, never inside it |
-| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs |
+| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later; `isa_defs.vh` is included above a module, never inside it |
+| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
 | `claims` | In `docs/writeup/`: a sentence that says proved, verified, guaranteed or tested must link to an existing repo file; "proved" on a bounded result blocks |
 | `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, gives a free one a value outside its range, names other files for a hard macro than `chip.macros` in policy, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
 | `gds_check` | Reads a Tiny Tapeout `stats/metrics.csv`: setup and hold slack at every corner; routing DRC, LVS, antenna, slew, capacitance and power-grid violations; cell count and utilisation. A missing metric blocks. The foundry's own design rules are judged by the `precheck` job, which `./modus goals` requires |
@@ -149,6 +150,7 @@ A scenario is trusted YAML, in which no key may be written twice:
 
 ```yaml
 name: uart_tx_smoke
+package: W12                            # the package it belongs to; required in test/scenarios/
 testbench: factory.fixtures.tb.passive   # cocotb module, imported from trusted code
 max_cycles: 24000                        # after reset; four bytes need 20,861
 program: programs/uart.hex               # optional, relative to root
@@ -165,6 +167,10 @@ checks:
     protocol: quiet
     pins: {all: ["uo_out[0]", "uo_out[1]"]}
 ```
+
+A test bench only drives pins and lets the oracle judge. It must end by `max_cycles` on any design, also on
+one that never answers. Packages below `test/` are imported by name: `test/tb/loader.py` is
+`test.tb.loader`.
 
 ## Oracle
 
@@ -248,7 +254,10 @@ recomputes cycles per bit and instruction slots per bit from `isa.yaml`, and blo
 not fit or the rate error is too large.
 
 `spec/architecture.md` has a heading `## Question 1` to `## Question 7`, each with at least 40 words
-and no "TBD", "TODO" or "unclear".
+and no "TBD", "TODO" or "unclear". Its section `## Module interfaces` fixes the module names, files
+(`src/NAME.v`), parameters and ports of the core and of the pin layer, and what each port means in which
+cycle. The tests of W5 and the proofs of W6 are written from it before the RTL exists. The gate only checks
+that the section names a file.
 
 ## Assembler
 
@@ -282,6 +291,16 @@ File names must be plain ASCII without backslash, colon or tilde, and at most 20
 The harness writes `docs/ai-log/<date>-<package>-<run>.md` into each branch. No package may write
 there, and it needs no signature. Rejected attempts appear there with gate and finding codes only: a
 message can hold text from the candidate, and no reviewer sees the log.
+
+When a verifier writes for a builder's package, two checks take the place of the gates. `tests_red`: the
+tests run and fail while the implementation is absent. `tryout`, if the package may write scenarios or
+`formal/`: the gates' own loaders read all of them, and every scenario of the package runs, on every
+simulator, on a chip on which nothing ever moves. The bench must end without an error, the oracle must be
+able to judge, and it must reject at least one scenario of each bench; those it accepts are listed. A
+program that the builder still has to write is replaced by one empty word.
+
+A builder's run ends at once as `blocked` with "the tests need work" if `mutation` is the only gate that
+fails, and with "the proofs need work" if `formal` ends with `BUG_STALE`: no builder may change either.
 
 Before accepting, the loop also runs the tests of every package that landed earlier (`regression`).
 

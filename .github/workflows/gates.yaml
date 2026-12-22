@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: gates-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # main is judged at every push
 
 jobs:
   gates:
@@ -46,7 +46,16 @@ jobs:
       - name: Factory and oracle tests
         run: .venv/bin/python -I factory/launch.py pytest -c factory/pytest.ini -q factory/tests oracle/tests
       - name: The gates must catch every planted bug
-        run: ./modus calibrate
+        # Slow, and it judges only the factory. Skipped when a push is known to change nothing it depends on.
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null &&
+             git diff --quiet "$BEFORE" HEAD -- factory oracle scripts test modus .github; then
+            echo "Nothing that the calibration judges has changed since $BEFORE"
+          else
+            ./modus calibrate
+          fi
       - name: Gates on the current design
         run: ./modus gate --design
       - name: Mutation run

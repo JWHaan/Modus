@@ -16,7 +16,7 @@ from factory.loop.engine import ACCEPTED, NEEDS_HUMAN, REJECTED
 from factory.loop.guard import AI_LOG
 from factory.loop.project import Project
 from factory.loop.workspace import covers, fold, git
-from factory.result import ERROR, PASS, GateResult
+from factory.result import ERROR, FAIL, PASS, Finding, GateResult
 from factory.tests.test_loop_support import commit, edit, make_engine, repo, write
 
 SHARED = {"writes": ["tools/**"], "gates": ["hygiene", "acceptance"], "done_when": "x"}
@@ -157,9 +157,60 @@ def test_a_package_with_simulation_needs_a_scenario_before_money_is_spent(shared
     outcome = engine.run("C")
     assert outcome.status == "blocked" and "test/scenarios/" in outcome.reason and engine.generator.prompts == []
     assert state(engine.project, engine.project.package("C"), "main", {"A"}) == "needs a scenario in test/scenarios/"
-    write(shared, "test/scenarios/one.yaml", "name: one\n")
+    write(shared, "test/scenarios/one.yaml", "name: one\npackage: B\n")  # of a package that has not landed
+    commit(shared)
+    assert engine.run("C").status == "blocked"
+    write(shared, "test/scenarios/one.yaml", "name: one\npackage: A\n")
     commit(shared)
     assert state(engine.project, engine.project.package("C"), "main", {"A"}) == "ready"
+
+
+def test_a_package_whose_verifier_writes_scenarios_needs_one_of_its_own(shared: Path) -> None:
+    project = Project(shared)
+    package = project.package("C") | {"gates": ["sim"], "verifier_writes": ["test/scenarios/**"]}
+    write(shared, "test/scenarios/a.yaml", "name: a\npackage: A\n")
+    commit(shared)
+    assert project.lacks_scenarios(package, "main")
+    write(shared, "test/scenarios/c.yaml", "name: c\npackage: C\n")
+    commit(shared)
+    assert not project.lacks_scenarios(package, "main")
+
+
+def test_the_gates_learn_which_packages_have_landed(shared: Path) -> None:
+    seen = []
+
+    def gates(names, root, out, policy, package) -> list[GateResult]:
+        seen.append(package["landed"])
+        return [GateResult(n, PASS) for n in names]
+
+    engine = make_engine(shared, edit("tools/a.py", "gamma\n"), gates=gates)
+    assert engine.run("C").status == ACCEPTED
+    assert seen == [["A"]] and "--earlier test/a --landed A" in engine.generator.prompts[0]
+
+
+# Faults of the tests, which no builder may cure
+
+
+@pytest.mark.parametrize("gate, status, code, words", [
+    ("mutation", FAIL, "MUTANT_SURVIVED", "the tests need work"),
+    ("formal", ERROR, "BUG_STALE", "the proofs need work"),
+])  # fmt: skip
+def test_a_fault_of_the_tests_ends_the_run_at_once(shared: Path, gate: str, status: str, code: str, words: str) -> None:
+    gates = lambda names, *a: [GateResult("hygiene", PASS), GateResult(gate, status, [Finding(code, "look")])]
+    engine = make_engine(shared, edit("tools/a.py", "gamma\n"), gates=gates)
+    outcome = engine.run("C")
+    assert outcome.status == "blocked" and words in outcome.reason and outcome.branch is None
+    assert len(engine.generator.prompts) == 1 and words in (outcome.run_dir / "ESCALATION.md").read_text()
+
+
+@pytest.mark.parametrize("gate, status, code", [
+    ("mutation", ERROR, "UNMUTATED_REJECTED"), ("formal", FAIL, "PROOF_FAILED"), ("sim", FAIL, "UART_DATA"),
+])  # fmt: skip
+def test_other_failures_go_back_to_the_builder(shared: Path, gate: str, status: str, code: str) -> None:
+    gates = lambda names, *a: [GateResult(gate, status, [Finding(code, "look")])]
+    engine = make_engine(shared, edit("tools/a.py", "gamma\n"), gates=gates)
+    engine.run("C", max_attempts=2)
+    assert len(engine.generator.prompts) == 2
 
 
 def test_stale_tables_that_the_agent_cannot_fix_stop_the_run_early(shared: Path) -> None:
@@ -193,3 +244,71 @@ def test_real_packages_need_and_test_things_that_exist() -> None:
         assert set(package.get("needs", [])) <= set(project.packages)
         assert set(package.get("gates", [])) <= set(REGISTRY), package["id"]
     assert project.own_tests(project.package("W4")) == ["test/timing"]
+
+
+def all_needs(project: Project, name: str) -> set[str]:
+    return {n for need in project.package(name)["needs"] for n in {need, *all_needs(project, need)}}
+
+
+# What only one package makes, and what cannot be judged without it.
+MAKERS = {
+    "spec": "W1", "generated": "W1",  # spec/isa.yaml
+    "programs": "W4",  # certificates
+    "structure": "W5", "budget": "W5",  # a top level that is not the template's adder
+    "formal": "W6",  # proofs, and the pin layer that they are about
+    "sim": "W7", "mutation": "W7",  # a chip that loads programs
+}  # fmt: skip
+
+
+def test_real_packages_need_whoever_makes_what_their_gates_use() -> None:
+    project = Project(env.REPO)
+    for name, package in project.packages.items():
+        for gate in set(package.get("gates", [])) & set(MAKERS):
+            assert MAKERS[gate] in {name, *all_needs(project, name)}, (name, gate)
+    assert "W2" in all_needs(project, "W5")  # its tests compare with the model's trace
+    assert "W6" in all_needs(project, "W10")  # its coverage goals speak of queues and edge times
+
+
+def test_everyone_who_may_change_the_flow_settings_is_checked_for_it() -> None:
+    for name, package in Project(env.REPO).packages.items():
+        if covers(package.get("writes", []), "src/config.json"):
+            assert "flow" in package["gates"], name
+
+
+@pytest.fixture
+def modus(shared: Path) -> Path:
+    """The throwaway project with the real packages, which G1 has unlocked."""
+    shutil.copy(env.REPO / "factory" / "packages.yaml", shared / "factory")
+    commit(shared)
+    return shared
+
+
+def test_w1_can_start_without_a_specification_and_change_it_later(modus: Path) -> None:
+    engine = make_engine(modus)
+    package = engine.project.package("W1")
+    plan = engine.project.plan(package, None, "main")
+    assert not (modus / "spec").exists() and engine.problems(package, plan, "main") == []
+    shutil.copytree(env.REPO / "factory/fixtures/spec/valid/spec", modus / "spec")
+    write(modus, "tools/asm/src/main.rs", "")
+    assert len(tables := generate(modus, write=True)) == 4  # src/, model/ and tools/asm/ all have content
+    assert all(covers(plan.allowed, name) for name in tables)
+
+
+@pytest.mark.parametrize("name", ["W1", "W3", "W4"])
+def test_whoever_changes_the_assembler_rebuilds_the_programs(modus: Path, name: str) -> None:
+    project = Project(modus)
+    package = project.package(name)
+    before = project.plan(package, None, "main")
+    assert "programs" not in before.gates and not covers(before.allowed, "programs/uart.hex")
+    write(modus, "programs/uart.asm", "HALT\n")
+    commit(modus)
+    after = project.plan(package, None, "main")
+    assert "programs" in after.gates
+    assert covers(after.allowed, "programs/uart.hex") and covers(after.allowed, "programs/x/uart.cert.json")
+    assert not covers(after.allowed, "programs/uart.asm")
+
+
+@pytest.mark.parametrize("name, tried", [("W3", False), ("W5", False), ("W6", True), ("W7", True), ("W12", True)])
+def test_a_verifier_that_writes_scenarios_or_proofs_must_try_them(modus: Path, name: str, tried: bool) -> None:
+    project = Project(modus)
+    assert ("tryout" in project.plan(project.package(name), "verifier", "main").gates) is tried
