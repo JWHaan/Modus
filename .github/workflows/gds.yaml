@@ -1,7 +1,11 @@
 name: gds
 
+# Runs only when the chip changes: an 8x4 build can take hours, and private repositories have a
+# monthly limit on Actions minutes.
 on:
   push:
+    branches: [main]
+    paths: ['src/**', 'info.yaml', '.github/workflows/gds.yaml']
   workflow_dispatch:
 
 jobs:
@@ -37,7 +41,24 @@ jobs:
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
 
+  gds_check:
+    needs: gds
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - run: scripts/setup.sh --python
+      - uses: actions/download-artifact@v8
+        with:
+          name: tt_submission
+          path: build
+      - name: Timing, DRC, LVS and size against policy
+        run: ./modus gds-check build/tt_submission/stats/metrics.csv
+
   viewer:
+    if: ${{ !github.event.repository.private }} # GitHub Pages needs a public repository on free plans
     needs: gds
     runs-on: ubuntu-26.04
     permissions:

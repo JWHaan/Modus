@@ -1,0 +1,8 @@
+# Deliberately weak: it only looks at pins that never do anything. The mutation gate must refuse it.
+name: serial_player_weak
+testbench: factory.fixtures.tb.passive
+max_cycles: 30000
+checks:
+  - id: idle
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[7]"]}

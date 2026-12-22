@@ -1,0 +1,3 @@
+project:
+  top_module: counter
+  source_files: ["counter.v"]

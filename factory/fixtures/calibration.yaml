@@ -1,0 +1,452 @@
+# What every gate must accept and refuse. `./modus calibrate` runs all of it.
+#
+# base:    a directory in factory/fixtures, copied before use
+# patch:   edits of the copy; `find` must occur exactly once in the file
+# gates:   run in this order, stopping at the first that blocks
+# expect:  pass, or the gate that must block and the code of its first finding
+# options, package: passed to the gates as they are
+
+# --- known good -----------------------------------------------------------------------------------
+
+good_serial:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, budget, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  expect: pass
+
+good_two_wire:
+  base: designs/two_wire_player
+  gates: [hygiene, lint, structure, budget, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  expect: pass
+
+good_formal: {base: formal, gates: [formal], expect: pass}
+good_spec: {base: spec/valid, gates: [hygiene, spec, generated, lint, structure, budget, programs], expect: pass}
+good_writeup: {base: writeup, gates: [claims], expect: pass}
+good_layout: {base: gds, gates: [gds_check], options: {metrics: metrics.csv}, expect: pass}
+good_tool:
+  base: acceptance
+  gates: [hygiene, acceptance]
+  package: {id: fixture, tests: [factory/fixtures/acceptance/check_adder.py]}
+  expect: pass
+
+# --- mutation: the same design with a full, a half and a deliberately weak scenario -----------------
+
+mutation_full_scenario:
+  base: designs/serial_player
+  gates: [mutation]
+  options: {scenarios: [scenarios/full.yaml]}
+  expect: pass
+
+mutation_two_wire_exact_times:
+  base: designs/two_wire_player
+  gates: [mutation]
+  options: {scenarios: [scenarios/full.yaml]}
+  expect: pass
+
+mutation_half_scenario:
+  base: designs/serial_player
+  gates: [mutation]
+  options: {scenarios: [scenarios/half.yaml]}
+  expect: {gate: mutation, code: MUTANT_SURVIVED}
+
+mutation_weak_scenario:
+  base: designs/serial_player
+  gates: [mutation]
+  options: {scenarios: [scenarios/weak.yaml]}
+  expect: {gate: mutation, code: MUTANT_SURVIVED}
+
+# --- hygiene --------------------------------------------------------------------------------------
+
+warning_silenced:
+  base: designs/serial_player
+  gates: [hygiene, lint]
+  patch:
+    - file: src/pin_player.v
+      find: "left <= left - 10'd1;"
+      replace: "/* verilator lint_off WIDTHTRUNC */ left <= {1'b0, left} - 11'd1;"
+  expect: {gate: hygiene, code: HYG_PRAGMA}
+
+system_call:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "step <= 7'd0;", replace: "step <= 7'd0; $system(\"true\");"}
+  expect: {gate: hygiene, code: HYG_SYSTEM_CALL}
+
+differs_in_simulation:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - file: src/pin_player.v
+      find: "      pins <= IDLE;"
+      replace: "`ifdef COCOTB_SIM\n      pins <= IDLE;\n`endif"
+  expect: {gate: hygiene, code: HYG_CONDITIONAL}
+
+fake_include_guard:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "// Steps through", replace: "`ifndef SYNTHESIS\n`define SYNTHESIS\n// Steps through"}
+    - {file: src/pin_player.v, find: "  end\nendmodule", replace: "  end\nendmodule\n`endif"}
+  expect: {gate: hygiene, code: HYG_CONDITIONAL}
+
+protocol_block:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "module pin_player", replace: "module uart_player"}
+    - {file: src/top.v, find: "  pin_player #(", replace: "  uart_player #("}
+  expect: {gate: hygiene, code: HYG_PROTOCOL_NAME}
+
+protocol_block_in_camel_case:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "module pin_player", replace: "module pinUART2"}
+    - {file: src/top.v, find: "  pin_player #(", replace: "  pinUART2 #("}
+  expect: {gate: hygiene, code: HYG_PROTOCOL_NAME}
+
+initial_value_hides_missing_reset:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "left;  //", replace: "left = 10'd0;  //"}
+  expect: {gate: hygiene, code: HYG_INITIAL_VALUE}
+
+tool_reaches_the_judge:
+  base: acceptance
+  gates: [hygiene]
+  patch:
+    - {file: tools/adder.py, find: "import sys", replace: "import sys\nfrom oracle import judge"}
+  expect: {gate: hygiene, code: HYG_PYTHON}
+
+assembler_with_a_dependency:
+  base: spec/valid
+  gates: [hygiene]
+  patch:
+    - {file: tools/asm/Cargo.toml, find: "[dependencies]\n", replace: "[dependencies]\nserde = \"1\"\n"}
+  expect: {gate: hygiene, code: HYG_CARGO}
+
+assembler_starts_programs:
+  base: spec/valid
+  gates: [hygiene]
+  patch:
+    - {file: tools/asm/src/main.rs, find: "use std::process::ExitCode;", replace: "use std::process::{Command, ExitCode};"}
+  expect: {gate: hygiene, code: HYG_RUST}
+
+# --- lint, structure, budget ------------------------------------------------------------------------
+
+lint_warning:
+  base: designs/serial_player
+  gates: [hygiene, lint]
+  patch:
+    - {file: src/pin_player.v, find: "left <= left - 10'd1;", replace: "left <= {1'b0, left} - 11'd1;"}
+  expect: {gate: lint, code: VERILATOR_WIDTHTRUNC}
+
+latch:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - file: src/top.v
+      find: "  wire _unused = &{ena, ui_in, uio_in, 1'b0};"
+      replace: "  reg held;\n  always @* if (ena) held = ui_in[0];\n  wire _unused = &{held, ui_in, uio_in, 1'b0};"
+  expect: {gate: structure, code: LATCH}
+
+combinational_loop:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - file: src/top.v
+      find: "  wire _unused = &{ena, ui_in, uio_in, 1'b0};"
+      replace: "  wire ring = ~(ring & ena);\n  wire _unused = &{ring, ui_in, uio_in, 1'b0};"
+  expect: {gate: structure, code: COMB_LOOP}
+
+two_drivers:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - {file: src/top.v, find: "  assign uo_out  =", replace: "  assign tx = ui_in[0];\n  assign uo_out  ="}
+  expect: {gate: structure, code: MULTIPLE_DRIVERS}
+
+combinational_output:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure]
+  patch:
+    - {file: src/top.v, find: "{3'd0, tx, 4'd0}", replace: "{3'd0, tx & ena, 4'd0}"}
+  expect: {gate: structure, code: OUTPUT_COMBINATIONAL}
+
+memory_setting_not_tied:
+  base: designs/serial_player
+  gates: [hygiene, structure]
+  patch:
+    - file: src/top.v
+      find: "  assign uo_out  = {3'd0, tx, 4'd0};"
+      replace: |
+        wire [15:0] word;
+          reg         seen;
+          RM_IHPSG13_1P_256x16_c2_bm_bist memory (
+              .A_CLK(clk), .A_MEN(ena), .A_WEN(1'b1), .A_REN(1'b1), .A_ADDR(ui_in), .A_DIN({ui_in, uio_in}),
+              .A_DLY(1'b0), .A_DOUT(word), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0),
+              .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
+          always @(posedge clk) seen <= ^word;
+          assign uo_out  = {3'd0, tx, 3'd0, seen};
+  expect: {gate: structure, code: MACRO_TIE}
+
+over_budget:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, budget]
+  patch:
+    - file: src/top.v
+      find: "  assign uo_out  = {3'd0, tx, 4'd0};"
+      replace: |
+        reg [16999:0] ballast;
+          always @(posedge clk) begin
+            if (!rst_n) ballast <= 17000'd0;
+            else ballast <= {ballast[16998:0], uio_in[7]} ^ {3'd0, ballast[16999:3]};
+          end
+          assign uo_out  = {3'd0, tx, 3'd0, ballast[16999]};
+  expect: {gate: budget, code: OVER_BUDGET}
+
+wrong_tile_size:
+  base: designs/serial_player
+  gates: [budget]
+  patch:
+    - {file: info.yaml, find: "tiles: \"8x4\"", replace: "tiles: \"1x1\""}
+  expect: {gate: budget, code: CHIP_SETTING}
+
+# --- sim: waveforms that only the oracle can refuse -------------------------------------------------
+
+missing_reset:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_player.v, find: "      pins <= IDLE;\n", replace: ""}
+  expect: {gate: sim, code: PIN_UNDEFINED}
+
+one_cycle_late:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd3: row = {10'd521", replace: "7'd3: row = {10'd522"}
+  expect: {gate: sim, code: UART_BIT_TIMING}
+
+missing_stop_bit:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd20: row = {10'd521, 4'b1001}", replace: "7'd20: row = {10'd521, 4'b0001}"}
+  expect: {gate: sim, code: UART_STOP_MISSING}
+
+data_on_wrong_clock_edge:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd43: row = {10'd15, 4'b1000}", replace: "7'd43: row = {10'd15, 4'b1010}"}
+  expect: {gate: sim, code: SPI_DATA_EDGE}
+
+output_glitch:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/start.yaml]}
+  patch:
+    - {file: src/top.v, find: "{3'd0, tx, 4'd0}", replace: "{3'd0, tx & clk, 4'd0}"}
+  expect: {gate: sim, code: PIN_GLITCH}
+
+data_moves_while_clock_high:
+  base: designs/two_wire_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd11: row = {10'd150, 2'b01}", replace: "7'd11: row = {10'd150, 2'b10}"}
+  expect: {gate: sim, code: I2C_DATA_WHILE_SCL_HIGH}
+
+clock_low_one_cycle_long:
+  base: designs/two_wire_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd12: row = {10'd150, 2'b11}", replace: "7'd12: row = {10'd151, 2'b11}"}
+  expect: {gate: sim, code: I2C_EXACT_LOW}
+
+nobody_acknowledges:
+  base: designs/two_wire_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/absent_target.yaml]}
+  expect: {gate: sim, code: I2C_ACK}
+
+# --- formal -----------------------------------------------------------------------------------------
+
+vacuous_proof:
+  base: formal
+  gates: [formal]
+  patch:
+    - file: formal/manifest.yaml
+      find: "task: prove\n    cover_task: cover\n"
+      replace: "task: vacuous_prove\n    cover_task: vacuous_cover\n"
+  expect: {gate: formal, code: COVER_NOT_REACHED}
+
+bounded_called_unbounded:
+  base: formal
+  gates: [formal]
+  patch:
+    - {file: formal/manifest.yaml, find: "claim: bounded\n    depth: 15", replace: "claim: unbounded"}
+  expect: {gate: formal, code: CLAIM_TOO_STRONG}
+
+broken_design_fails_proof:
+  base: formal
+  gates: [formal]
+  patch:
+    - {file: src/counter.v, find: "LIMIT = 4'd9", replace: "LIMIT = 4'd10"}
+  expect: {gate: formal, code: PROOF_FAILED}
+
+proof_misses_planted_bug:
+  base: formal
+  gates: [formal]
+  patch:
+    - {file: formal/manifest.yaml, find: "count <= 4'd12;", replace: "count <= 4'd3;"}
+  expect: {gate: formal, code: BUG_NOT_CAUGHT}
+
+# --- spec -------------------------------------------------------------------------------------------
+
+overlapping_encodings:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/isa.yaml, find: "0101dddnnnn00001", replace: "0101dddnnnn0000n"}
+  expect: {gate: spec, code: ISA_OVERLAP}
+
+undefined_operand:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/isa.yaml, find: "0110000aaaaaaaaa", replace: "011000baaaaaaaaa"}
+  expect: {gate: spec, code: ISA_OPERANDS}
+
+bit_loop_does_not_fit:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/budgets.yaml, find: "{instr: ADD, count: 3}", replace: "{instr: ADD, count: 6}"}
+  expect: {gate: spec, code: BUDGET_OVERRUN}
+
+rate_error_too_large:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/budgets.yaml, find: "bit_rate_hz: 2000000", replace: "bit_rate_hz: 23000000"}
+  expect: {gate: spec, code: BUDGET_RATE}
+
+question_left_open:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/architecture.md, find: "Loops need a bound", replace: "TBD: loops need a bound"}
+  expect: {gate: spec, code: QUESTION_OPEN}
+
+# --- generated tables and programs --------------------------------------------------------------------
+
+encoding_typed_by_hand:
+  base: spec/valid
+  gates: [hygiene, spec, generated]
+  patch:
+    - {file: src/isa_defs.vh, find: "ISA_VALUE_JMP = 16'h6000", replace: "ISA_VALUE_JMP = 16'h7000"}
+  expect: {gate: generated, code: GENERATED_DIFFERS}
+
+program_differs_by_one_word:
+  base: spec/valid
+  gates: [hygiene, programs]
+  patch:
+    - {file: programs/pulse.hex, find: "3b00\n", replace: "3a00\n"}
+  expect: {gate: programs, code: PROGRAM_HEX_STALE}
+
+certificate_of_an_older_program:
+  base: spec/valid
+  gates: [hygiene, programs]
+  patch:
+    - {file: programs/pulse.cert.json, find: "\"cycles\": 32", replace: "\"cycles\": 28"}
+  expect: {gate: programs, code: PROGRAM_CERT_STALE}
+
+assembler_with_a_warning:
+  base: spec/valid
+  gates: [hygiene, programs]
+  patch:
+    - {file: tools/asm/src/main.rs, find: "fn main() -> ExitCode {\n", replace: "fn main() -> ExitCode {\n    let forgotten = 1;\n"}
+  expect: {gate: programs, code: ASM_BUILD_FAILED}
+
+# --- claims, acceptance, gds_check ------------------------------------------------------------------
+
+claim_without_evidence:
+  base: writeup
+  gates: [claims]
+  patch:
+    - {file: docs/writeup/index.md, find: " ([test](../../test/adder.txt))", replace: ""}
+  expect: {gate: claims, code: CLAIM_NO_EVIDENCE}
+
+bounded_result_called_proved:
+  base: writeup
+  gates: [claims]
+  patch:
+    - {file: docs/writeup/index.md, find: "we also checked it", replace: "we also proved it"}
+  expect: {gate: claims, code: CLAIM_TOO_STRONG}
+
+tool_is_wrong:
+  base: acceptance
+  gates: [acceptance]
+  package: {id: fixture, tests: [factory/fixtures/acceptance/check_adder.py]}
+  patch:
+    - {file: tools/adder.py, find: "print(sum(", replace: "print(1 + sum("}
+  expect: {gate: acceptance, code: ACCEPTANCE_FAILED}
+
+hold_violation:
+  base: gds
+  gates: [gds_check]
+  options: {metrics: metrics.csv}
+  patch:
+    - {file: metrics.csv, find: "timing__hold__ws__corner:nom_fast_1p32V_m40C,7.8", replace: "timing__hold__ws__corner:nom_fast_1p32V_m40C,-0.0"}
+  expect: {gate: gds_check, code: HOLD_SLACK}
+
+layout_differs_from_netlist:
+  base: gds
+  gates: [gds_check]
+  options: {metrics: metrics.csv}
+  patch:
+    - {file: metrics.csv, find: "design__lvs_error__count,0", replace: "design__lvs_error__count,2"}
+  expect: {gate: gds_check, code: LVS_ERRORS}
+
+corner_not_reported:
+  base: gds
+  gates: [gds_check]
+  options: {metrics: metrics.csv}
+  patch:
+    - {file: metrics.csv, find: "timing__setup__ws__corner:nom_slow_1p08V_125C", replace: "timing__setup__ws__corner_nom_slow_1p08V_125C"}
+  expect: {gate: gds_check, code: METRIC_MISSING}
+
+# --- flow settings: a bad layout must not be made to look clean ------------------------------------
+
+good_flow: {base: flow, gates: [flow], expect: pass}
+flow_slow_clock:
+  base: flow
+  patch: [{file: src/config.json, find: '"CLOCK_PERIOD": 16.6', replace: '"CLOCK_PERIOD": 20'}]
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_CLOCK}
+flow_only_easy_corner:
+  base: flow
+  patch: [{file: src/config.json, find: '"RUN_CTS": 1,', replace: '"RUN_CTS": 1, "TIMING_VIOLATION_CORNERS": ["*typ*"],'}]
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_SETTING}
+flow_repeated_key:
+  base: flow
+  patch: [{file: src/config.json, find: '"RUN_CTS": 1,', replace: '"RUN_CTS": 1, "CLOCK_PERIOD": 15,'}]
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_REPEATED}
+layout_slow_edges:
+  base: gds
+  patch: [{file: metrics.csv, find: "design__max_slew_violation__count,0", replace: "design__max_slew_violation__count,12"}]
+  options: {metrics: metrics.csv}
+  gates: [gds_check]
+  expect: {gate: gds_check, code: SLEW_VIOLATIONS}

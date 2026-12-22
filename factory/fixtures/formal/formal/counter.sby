@@ -1,0 +1,31 @@
+[tasks]
+prove
+bounded
+cover
+vacuous_prove vacuous
+vacuous_cover vacuous
+
+[options]
+prove: mode prove
+prove: depth 15
+bounded: mode bmc
+bounded: depth 15
+cover: mode cover
+cover: depth 15
+vacuous_prove: mode prove
+vacuous_prove: depth 4
+vacuous_cover: mode cover
+vacuous_cover: depth 15
+
+[engines]
+smtbmc yices
+
+[script]
+vacuous: verilog_defines -DVACUOUS
+read_verilog -formal -sv counter.v
+read_verilog -formal -sv counter_props.sv
+prep -top counter_props
+
+[files]
+src/counter.v
+formal/counter_props.sv

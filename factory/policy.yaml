@@ -1,0 +1,105 @@
+# The factory's rules. Protected: only a human-signed commit may change this file.
+version: 1
+
+toolchain:
+  oss_cad_suite: "2026-12-21"
+  sha256:
+    darwin-arm64: a59b7b9907c39fe4d6aee6fa1c93eaf1e7edfceecc6907989034dc76be1ec4c5
+    linux-x64: 1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2
+  python: "3.11"
+  rust: "1.100"                   # major.minor of the compiler that builds tools/asm
+  template_commit: 3b87b05b738e62103995470f655c4d218d6407fb
+  pdk: ihp-sg13cmos5l
+  tt_action: ttihp27a
+
+# Nothing an agent produces may touch these. A match on any letter case counts.
+protected:
+  - "factory/**"
+  - "oracle/**"
+  - "test/**"
+  - "formal/**"
+  - "scripts/**"
+  - ".github/**"
+  - ".claude/**"
+  - ".devcontainer/**"
+  - ".vscode/**"
+  - ".git*"
+  - "**/.git*"
+  - "modus"
+  - "CLAUDE.md"
+  - "**/CLAUDE.md"
+  - "**/AGENTS.md"
+  - "LICENSE"
+  - "**/conftest.py"
+  - "**/pytest.ini"
+  - "**/pyproject.toml"
+  - "**/tox.ini"
+  - "**/setup.cfg"
+  - "**/sitecustomize.py"
+  - "**/usercustomize.py"
+  - "**/*.pth"
+  - "**/.cargo/**"
+  - "**/build.rs"
+  - "**/rust-toolchain*"
+
+chip:
+  tiles: "8x4"
+  clock_hz: 60000000
+  top_prefix: tt_um_
+  # Rule of thumb from the organisers: about 1K logic cells per tile.
+  max_cells: 32000
+  die_area_um2: 1225260          # 1724.16 x 710.64 um: the 8x4 outline, including gaps between tiles
+  # A macro takes its share of the cell budget as well as its area.
+  macros:
+    RM_IHPSG13_1P_256x16_c2_bm_bist: {area_um2: 28127}
+  min_setup_slack_ns: 0.0
+  min_hold_slack_ns: 0.0
+
+flow:
+  # Settings in src/config.json that a builder may change. Everything else must match
+  # factory/flow_baseline.json: switching off a check, limiting the timing corners or replacing the
+  # timing constraints needs Han. CLOCK_PERIOD may never be slower than clock_hz.
+  free:
+    - CLOCK_PERIOD
+    - PL_TARGET_DENSITY_PCT
+    - PL_RESIZER_*_SLACK_MARGIN
+    - GRT_RESIZER_*_SLACK_MARGIN
+    - GRT_DESIGN_REPAIR_*
+    - DESIGN_REPAIR_MAX_WIRE_LENGTH
+    - RUN_POST_GRT_DESIGN_REPAIR
+    - RUN_POST_GRT_RESIZER_TIMING
+    - SYNTH_STRATEGY
+    - MACROS
+    - PDN_MACRO_CONNECTIONS
+    - PDN_VPITCH
+    - PDN_VOFFSET
+    - PDN_VSPACING
+
+hygiene:
+  # A block named after one protocol breaks the project's hard rule on hardware.
+  protocol_words: [uart, usart, rs232, spi, i2c, iic, twi, usb, nrzi, ethernet, eth, mii, manchester, can, canbus, jtag, swd, ps2, onewire, ws2812, dmx, i2s, lin, mdio, smbus, hdlc]
+  # Ordinary English or short words: checked on modules, instances and files, not on signals.
+  module_only_words: [can, lin, eth, twi, mii]
+  allowed_system_functions: [$signed, $unsigned, $clog2, $bits, $high, $low, $size, $left, $right, $countones, $onehot, $onehot0]
+
+sim:
+  simulators: [icarus, verilator]  # Icarus finds X after reset; Verilator is the second opinion
+  timeout_s: 300
+
+mutation:
+  mutants: 40
+  min_mutants: 20
+  min_kill_rate: 1.0               # of mutants that are not proven equivalent
+  equivalence_depth: 40
+  timeout_s: 1800
+
+loop:
+  max_attempts: 8
+  same_failure_limit: 3            # then stop and hand the smallest failing case to Han
+  attempt_timeout_s: 3600
+  attempt_budget_usd: 5
+  run_budget_usd: 25
+  model: null                      # null: whatever the claude command defaults to
+  review_model: null
+  max_changed_files: 60
+  max_file_bytes: 400000

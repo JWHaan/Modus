@@ -1,0 +1,12 @@
+# Checks the first protocol completely and forgets the second one. The mutation gate must refuse it.
+name: serial_player_half
+testbench: factory.fixtures.tb.passive
+max_cycles: 200000
+peers:
+  - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0x96, 0x0F]}}
+checks:
+  - id: line
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521}
+    expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}

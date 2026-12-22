@@ -1,0 +1,9 @@
+#!/bin/sh
+# The factory's command. Works from any directory; paths you give stay relative to where you are.
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+if [ ! -x "$here/.venv/bin/python" ]; then
+  echo "modus: no Python environment yet; run scripts/setup.sh" >&2
+  exit 2
+fi
+# -P keeps the current directory off the import path, so only this copy of factory/ can run.
+PYTHONPATH="$here" exec "$here/.venv/bin/python" -P -m factory "$@"

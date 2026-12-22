@@ -1,0 +1,19 @@
+proofs:
+  - id: limit
+    property: The counter never passes its limit.
+    sby: counter.sby
+    task: prove
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: late_wrap, file: src/counter.v, find: "count == LIMIT", replace: "count == LIMIT + 4'd1"}
+      - {id: no_reset, file: src/counter.v, find: "count <= 4'd0;", replace: "count <= 4'd12;"}
+  - id: limit_bounded
+    property: The counter does not pass its limit within 15 cycles.
+    sby: counter.sby
+    task: bounded
+    cover_task: cover
+    claim: bounded
+    depth: 15
+    bugs:
+      - {id: late_wrap, file: src/counter.v, find: "count == LIMIT", replace: "count == LIMIT + 4'd1"}

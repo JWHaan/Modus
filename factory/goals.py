@@ -1,0 +1,150 @@
+"""The finish line: checks Han's five deliverables against evidence, not against claims."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from factory import env
+from factory.result import verdict
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+
+
+def _gh(root: Path, *args: str) -> object:
+    proc = subprocess.run(["gh", "run", *args], cwd=root, capture_output=True, text=True, timeout=60)
+    if proc.returncode:
+        raise env.ToolError(f"cannot read CI results: {proc.stderr.strip()[:200]}")
+    return json.loads(proc.stdout)
+
+
+def _runs(root: Path, workflow: str) -> list[dict]:
+    """The latest runs of a workflow on main, newest first. The file name is unique; a display name is not."""
+    fields = "databaseId,headSha,status,conclusion"
+    return _gh(root, "list", "-w", f"{workflow}.yaml", "-b", "main", "-L", "50", "--json", fields)
+
+
+def _uncommitted(root: Path, *paths: str) -> bool:
+    status = _git(root, "status", "--porcelain", "--", *paths)
+    if status.returncode:
+        raise env.ToolError(f"git status failed: {status.stderr.strip()[:200]}")
+    return bool(status.stdout.strip())
+
+
+def silicon(root: Path, goal: dict) -> list[str]:
+    info = env.load_yaml(root / "info.yaml")["project"]
+    chip = env.policy()["chip"]
+    if info["top_module"] == goal["placeholder_top"]:
+        return ["src/ still holds the template placeholder, not a chip"]
+    unmet = []
+    if not (root / goal["top_file"]).is_file():
+        unmet.append(f"{goal['top_file']} is missing")
+    if info["tiles"] != chip["tiles"]:
+        unmet.append(f"info.yaml asks for {info['tiles']} tiles, not {chip['tiles']}")
+    if _uncommitted(root, "src", "info.yaml"):
+        unmet.append("src/ or info.yaml has changes that are not committed, so no build has seen them")
+    # A build counts only if it was made from exactly this src/ and info.yaml.
+    same = [
+        r for r in _runs(root, "gds")
+        if r["status"] == "completed"
+        and _git(root, "diff", "--quiet", r["headSha"], "HEAD", "--", "src", "info.yaml").returncode == 0
+    ]
+    if not same:
+        return [*unmet, "no finished chip build matches the current src/ and info.yaml"]
+    jobs = {j["name"]: j["conclusion"] for j in _gh(root, "view", str(same[0]["databaseId"]), "--json", "jobs")["jobs"]}
+    return unmet + [f"CI job {j}: {jobs.get(j) or 'missing'}" for j in goal["ci_jobs"] if jobs.get(j) != "success"]
+
+
+def assembler(root: Path, goal: dict) -> list[str]:
+    if not (root / goal["crate"] / "Cargo.toml").is_file():
+        return [f"{goal['crate']}/Cargo.toml does not exist"]
+    return _gates(root, ["generated", "acceptance"], {"id": "W3", "tests": [goal["tests"]]})
+
+
+def programs(root: Path, goal: dict) -> list[str]:
+    """A tag such as `uart.tx` counts only in a scenario that runs the program built from uart.asm."""
+    unmet = [f"{name} does not exist" for name in goal["files"] if not (root / name).is_file()]
+    built = {Path(name).stem: str(Path(name).with_suffix(".hex")) for name in goal["files"]}
+    covered: set[str] = set()
+    for path in sorted((root / "test" / "scenarios").glob("*.yaml")):
+        scenario = env.load_yaml(path)
+        tags = scenario.get("covers", [])
+        if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            raise env.ToolError(f"{path.name}: covers must be a list of tags")
+        for tag in tags:
+            family = tag.partition(".")[0]
+            if family not in built:
+                continue  # another program's tag
+            if scenario.get("program") == built[family]:
+                covered.add(tag)
+            else:
+                unmet.append(f"{path.name} claims {tag} but does not run {built[family]}")
+    unmet += [f"no scenario covers {tag}" for tag in goal["covers"] if tag not in covered]
+    return unmet or _gates(root, ["programs", "sim"], None)
+
+
+def ci(root: Path, goal: dict) -> list[str]:
+    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    unmet = ["there are changes that are not committed, so CI has not seen them"] if _uncommitted(root) else []
+    for workflow in goal["workflows"]:
+        run = next((r for r in _runs(root, workflow) if r["headSha"] == head), None)
+        if run is None:
+            unmet.append(f"{workflow} has not run on {head[:7]}")
+        elif run["conclusion"] != "success":
+            unmet.append(f"{workflow} on {head[:7]}: {run['conclusion'] or run['status']}")
+    return unmet
+
+
+def readme(root: Path, goal: dict) -> list[str]:
+    text = re.sub(r"^```.*?^```", "", (root / goal["file"]).read_text(), flags=re.M | re.S)  # a comment in code is no heading
+    headings = {h.strip().casefold() for h in re.findall(r"^#+\s+(.*)$", text, re.M)}
+    unmet = [f"no section called {h!r}" for h in goal["headings"] if h.casefold() not in headings]
+    image = goal["layout_image"]
+    if not (root / image).is_file() or f"]({image})" not in text:
+        unmet.append(f"no layout preview at {image} shown in the README")
+    return unmet
+
+
+def _gates(root: Path, names: list[str], package: dict | None) -> list[str]:
+    """What the gates object to; all of them must run and pass."""
+    from factory.gates import Context, run_gates
+
+    out = env.STATE / "goals" / "-".join(names)
+    results = run_gates(names, Context(root=root, out=out, policy=env.policy(), package=package))
+    if verdict(results, names):
+        return []
+    return [f"{f.code}: {f.message}" for r in results for f in r.findings] or [f"gates did not pass: {', '.join(names)}"]
+
+
+CHECKS = {"silicon": silicon, "assembler": assembler, "programs": programs, "ci": ci, "readme": readme}
+
+
+def check(root: Path) -> dict[str, list[str]]:
+    """Unmet conditions per deliverable. A check that cannot run counts as unmet."""
+    goals = env.load_yaml(env.REPO / "factory" / "goals.yaml")
+    if set(goals) != set(CHECKS):
+        raise env.ToolError("factory/goals.yaml and factory/goals.py list different deliverables")
+    unmet = {}
+    for name, goal in goals.items():
+        try:
+            unmet[name] = CHECKS[name](root, goal)
+        except Exception as exc:  # a crash must not read as done
+            unmet[name] = [f"could not check: {exc}"]
+    return unmet
+
+
+def main() -> int:
+    goals = env.load_yaml(env.REPO / "factory" / "goals.yaml")
+    unmet = check(env.REPO)
+    for name, problems in unmet.items():
+        print(f"{'done' if not problems else 'open'}  {goals[name]['title']}")
+        for p in problems[:8]:
+            print(f"        {p}")
+        if len(problems) > 8:
+            print(f"        and {len(problems) - 8} more")
+    done = sum(not p for p in unmet.values())
+    print(f"{done} of {len(unmet)} deliverables done")
+    return 0 if done == len(unmet) else 1

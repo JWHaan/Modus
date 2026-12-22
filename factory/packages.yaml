@@ -1,0 +1,156 @@
+# Work packages from HANDOFF.md section 6. Protected.
+# writes:     the only paths the builder may touch
+# hides:      paths removed from the agent's workspace, so it cannot read them
+# tests:      acceptance tests that must already exist; a verifier proposes them and Han lands them
+# verifier_writes: more paths that the package's verifier may propose, besides its tests
+# gates:      checks that must all pass, in order
+# human_gate: decision in human_gates.yaml that must be accepted first
+packages:
+  W0:
+    title: Repository, CI and one-command setup
+    status: built_with_factory
+    needs: []
+    done_when: The template design passes test, gds, precheck and gl_test in CI.
+  W1:
+    title: Instruction set and architecture spec
+    needs: []
+    writes: ["spec/**", "docs/decisions/**", "docs/isa.md", "src/isa_defs.vh"]  # the last two come from ./modus gen
+    hides: []
+    gates: [hygiene, spec, generated]
+    tests: []
+    done_when: >-
+      All 7 questions in HANDOFF.md section 4 are answered; UART, SPI, I2C and low-speed USB inner
+      loops are hand-written with cycle budgets.
+  W2:
+    title: Python golden model
+    needs: [W1]
+    human_gate: G1
+    writes: ["model/**"]
+    hides: ["src/**"]
+    gates: [hygiene, spec, generated, acceptance]
+    tests: ["test/model"]
+    done_when: Runs the four hand-written loops and emits the trace format.
+  W3:
+    title: Rust assembler and disassembler CLI
+    needs: [W1]
+    human_gate: G1
+    writes: ["tools/asm/**"]
+    hides: ["src/**", "model/**"]
+    gates: [hygiene, spec, generated, acceptance]
+    tests: ["test/asm"]
+    done_when: >-
+      The modus-asm command turns .asm with cycle-accurate directives into hex for instruction memory. Assemble then disassemble is identical for every legal instruction; bad input gives a line number.
+  W4:
+    title: Timing checker inside the Rust assembler
+    needs: [W1, W3]
+    human_gate: G1
+    writes: ["tools/asm/**"]
+    hides: ["src/**", "model/**"]
+    gates: [hygiene, spec, generated, acceptance]
+    tests: ["test/asm", "test/timing"]
+    done_when: >-
+      Writes a timing certificate for each good program; rejects a set of programs each broken by one cycle.
+  W5:
+    title: Core RTL
+    needs: [W1]
+    human_gate: G1
+    writes: ["src/**", "info.yaml"]
+    hides: ["model/**"]
+    gates: [hygiene, generated, lint, structure, budget, acceptance]
+    tests: ["test/core"]
+    done_when: Matches the model's trace on directed tests; lint clean.
+  W6:
+    title: Pin layer RTL
+    needs: [W1]
+    human_gate: G1
+    writes: ["src/**", "info.yaml"]
+    hides: ["model/**"]
+    gates: [hygiene, generated, lint, structure, budget, formal, acceptance]
+    tests: ["test/pins", "formal"]
+    done_when: Properties P1 to P4 pass.
+  W7:
+    title: Top level, SRAM and host loader
+    needs: [W5, W6]
+    human_gate: G1
+    writes: ["src/**", "info.yaml", "docs/info.md"]
+    hides: []
+    gates: [hygiene, generated, flow, lint, structure, budget, sim, formal, acceptance, mutation]
+    tests: ["test/top"]
+    verifier_writes: ["test/scenarios/**", "test/tb/**"]
+    done_when: A program loads through pins and runs; reload after reset works.
+  W8:
+    title: Physical build
+    needs: [W0, W7]
+    human_gate: G1
+    writes: ["src/config.json", "src/**", "info.yaml"]
+    hides: []
+    gates: [hygiene, generated, flow, lint, structure, budget, sim, formal]
+    tests: []
+    ci_only: [gds, precheck, gl_test, gds_check]
+    done_when: 8x4 GDS passes precheck, with positive setup and hold slack at all corners at 60 MHz.
+  W9:
+    title: Formal proofs
+    role: verifier
+    needs: [W5, W6]
+    human_gate: G1
+    writes: ["formal/**"]
+    hides: []
+    gates: [formal]
+    tests: []
+    done_when: Properties P1 to P8 pass, and each one fails on a planted bug.
+  W10:
+    title: Constrained random testing
+    role: verifier
+    needs: [W2, W5]
+    human_gate: G1
+    writes: ["test/random/**"]
+    hides: []
+    gates: [acceptance]
+    tests: ["test/random"]
+    done_when: Coverage goals in HANDOFF.md section 7 met with zero mismatches.
+  W11:
+    title: Independent protocol checkers
+    status: built_with_factory
+    needs: []
+    done_when: Accept known-good waveforms; reject each listed kind of bad one.
+  W12:
+    title: uart.asm, spi.asm and i2c.asm
+    needs: [W3, W7, W11]
+    human_gate: G1
+    writes: ["programs/**"]
+    hides: []
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/programs"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: >-
+      uart.asm (configurable baud, 8N1, TX and RX), spi.asm (full duplex, modes 0 to 3) and i2c.asm
+      (start, stop, ACK, NACK, clock stretching) pass the oracle in RTL and gate-level simulation, with
+      timing certificates. `./modus goals` lists every feature that a scenario must cover.
+  W13:
+    title: Surprise protocols, written blind from public documentation only
+    needs: [W12]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: At least 3 pass with no RTL change.
+  W14:
+    title: "Stretch: USB and Ethernet transmit"
+    needs: [W12]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: []
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/stretch"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: Pass checkers. Dropped without debate if late.
+  W15:
+    title: Write-up, datasheet and AI log
+    needs: [W1]
+    writes: ["docs/writeup/**", "docs/info.md", "docs/images/**", "README.md"]
+    hides: []
+    gates: [hygiene, claims]
+    tests: []
+    done_when: A newcomer can follow it, and every claim links to a test or proof.

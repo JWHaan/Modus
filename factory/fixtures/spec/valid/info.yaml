@@ -1,0 +1,11 @@
+project:
+  title: "decoder"
+  author: "Modus factory fixture"
+  description: "Decodes one instruction with the generated definitions"
+  language: "Verilog"
+  clock_hz: 60000000
+  tiles: "8x4"
+  top_module: "tt_um_decoder"
+  source_files:
+    - "top.v"
+yaml_version: 6

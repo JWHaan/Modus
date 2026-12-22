@@ -1,0 +1,67 @@
+# A small instruction set that satisfies the `spec` gate. It is a fixture, not the design of the chip.
+word_bits: 16
+threads: 4
+thread_period_clocks: 4
+instructions:
+  - name: ADDD
+    group: time
+    encoding: "0000nnnnnnnnnnnn"
+    operands: {n: "clocks to move the deadline forward, 0 to 4095"}
+    cycles: 4
+    description: Move the deadline forward.
+  - name: OUTAT
+    group: pin_out
+    encoding: "0001pppsssbbbb00"
+    operands: {p: "pin", s: "source register", b: "bit of the source register"}
+    cycles: 4
+    description: Drive one pin at the deadline.
+  - name: INAT
+    group: pin_in
+    encoding: "0010pppddd000000"
+    operands: {p: "pin", d: "destination register"}
+    cycles: 4
+    description: Sample one pin at the deadline.
+  - name: WAITE
+    group: edges
+    encoding: "0011pppe00000000"
+    operands: {p: "pin", e: "1 for a rising edge, 0 for a falling edge"}
+    words: 2
+    cycles: 8
+    description: Wait for an edge, at most as long as the second word says.
+  - name: SHOUT
+    group: shift
+    encoding: "0100pppsssnnnn00"
+    operands: {p: "pin", s: "source register", n: "bits minus one"}
+    words: 2
+    cycles: 8
+    description: Shift out bits, one every period; the second word is the period.
+  - name: ADD
+    group: compute
+    encoding: "0101dddsss000000"
+    operands: {d: "destination register", s: "source register"}
+    cycles: 4
+    description: Add two registers.
+  - name: SHR
+    group: compute
+    encoding: "0101dddnnnn00001"
+    operands: {d: "register", n: "bit count"}
+    cycles: 4
+    description: Shift a register right.
+  - name: JMP
+    group: flow
+    encoding: "0110000aaaaaaaaa"
+    operands: {a: "target address"}
+    cycles: 4
+    description: Jump.
+  - name: DJNZ
+    group: flow
+    encoding: "0111rrraaaaaaaaa"
+    operands: {r: "counter register", a: "target address"}
+    cycles: 4
+    description: Count down and jump unless the counter is zero.
+  - name: LD
+    group: data
+    encoding: "1000dddsss000000"
+    operands: {d: "destination register", s: "address register"}
+    cycles: 4
+    description: Load from data memory.

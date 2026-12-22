@@ -1,0 +1,218 @@
+# Factory contracts
+
+Interfaces between the factory's parts. Code that disagrees with this file is wrong, or this file
+needs a human-signed change.
+
+## The threat we design against
+
+The generator is a capable model that is rewarded for a green result. Assume it will find any
+shortcut: silencing a warning, special-casing a test, editing a checker, printing a fake result file.
+So:
+
+1. **Judge from trusted code.** Gates, oracle and tests come from the committed `main`, never from
+   the candidate. The candidate is an overlay of allowed files on a clean export of `main`.
+2. **Candidate code never runs in a process that decides.** Simulation writes a waveform; a separate
+   process reads it and judges. Trusted tests call candidate tools as subprocesses.
+3. **Fail closed.** A missing tool, crash, timeout, empty test set, skipped test, unparsable report
+   or missing required gate blocks exactly like a failure. Nothing is ever "skipped, so OK".
+4. **Every check is itself tested** against a planted defect that it must catch.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `factory/result.py`, `factory/env.py` | Shared types; tool paths and confined subprocesses |
+| `factory/policy.yaml`, `packages.yaml`, `human_gates.yaml`, `allowed_signers` | Rules (protected) |
+| `factory/gates/<name>.py` | One gate each |
+| `factory/calibrate.py`, `factory/fixtures/` | Known-good and known-bad designs that test the gates |
+| `factory/loop/` | Workspace, guard, packet, runner, review, engine, board |
+| `factory/prompts/` | Role prompts |
+| `factory/cli.py` | The `./modus` command |
+| `oracle/` | Protocol references and waveform judges. Imports nothing from `factory/` or candidates |
+
+Python 3.11, standard library plus PyYAML. cocotb only inside simulation processes. Tests use pytest,
+live in `factory/tests/` and `oracle/tests/`, and never skip.
+
+## Gate
+
+```python
+# factory/gates/__init__.py
+@dataclass
+class Context:
+    root: Path                 # clean export of main plus the candidate overlay
+    out: Path                  # scratch and artifacts for this evaluation
+    policy: dict
+    package: dict | None       # entry from packages.yaml, with "id" added
+    options: dict              # seed, mutants, simulators, scenarios ...
+
+REGISTRY: dict[str, Callable[[Context], GateResult]]
+def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[GateResult]
+```
+
+`run_gates` turns any exception into status `error`, times each gate, and writes
+`out/results.json` and `out/results.xml` (JUnit). An unknown gate name is an `error`.
+
+| Gate | Blocks on |
+|---|---|
+| `hygiene` | In `src/`: any `lint_off`, `lint_save`, `translate_off`, `synthesis` pragma or attribute that hides code; `` `ifdef `` other than `` `ifndef X / `define X `` include guards; `` `include `` of a path outside `src/`; `initial`, `#delay`, `force`, `release`, `specify`, DPI, `bind`; any system task or function not in `allowed_system_functions`; missing `` `default_nettype none ``; module, instance, signal or file name containing a protocol word as a whole token (split on `_` and camel case, also tried without trailing digits, case ignored; `module_only_words` do not apply to signals); every `src/*.v`/`.sv` file must be listed in `info.yaml` and exist. In candidate Python (`tools/`, `model/`): importing `oracle`, `factory`, `cocotb`, `pytest`, `ctypes`, `unittest.mock`; use of `os._exit`, `atexit`, `sys.settrace`. In candidate Rust (`tools/`): any dependency, patch, `build` key, proc macro, workspace or profile trick in `Cargo.toml`, a missing `Cargo.lock`, `unsafe`, `extern`, `std::net`, `std::process::Command`, `env!`/`option_env!`, `include!` family outside the crate. Anywhere: symlinks, non-UTF-8 text sources |
+| `lint` | Any Verilator `-Wall` message (only `DECLFILENAME` is off), any Icarus `-Wall` message, any Yosys warning in `check -assert` |
+| `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0 |
+| `budget` | Synthesised cell count above `max_cells * (1 - macro_area / die_area)`; unknown macro; `info.yaml` tiles or clock different from policy. Reports cells, flops and macro count. This is a pre-layout estimate; `gds_check` has the real number |
+| `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. No scenarios is an `error` |
+| `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove` |
+| `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed |
+| `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, any skip, xfail or xpass blocks. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
+| `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
+| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 writes the last two; `isa_defs.vh` is included above a module, never inside it |
+| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs |
+| `claims` | In `docs/writeup/`: a sentence that says proved, verified, guaranteed or tested must link to an existing repo file; "proved" on a bounded result blocks |
+| `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
+| `gds_check` | Reads a Tiny Tapeout `stats/metrics.csv`: setup and hold slack at every corner; routing DRC, LVS, antenna, slew, capacitance and power-grid violations; cell count and utilisation. A missing metric blocks. The foundry's own design rules are judged by the `precheck` job, which `./modus goals` requires |
+
+## Test bench and scenario
+
+`factory/fixtures/tb/tb.v` instantiates the `tt_um_*` top named by the macro `TOP` and resolves the
+bidirectional pads. It dumps `dump.vcd` with these signals under scope `tb`:
+
+`clk`, `rst_n`, `ena`, `ui_in[7:0]`, `uo_out[7:0]`, `uio_in[7:0]`, `uio_out[7:0]`, `uio_oe[7:0]`,
+`pad[7:0]` (resolved: DUT if `uio_oe`, else peer if `peer_oe`, else pull-up 1), `peer_oe[7:0]`,
+`peer_out[7:0]`, `conflict[7:0]` (both drive, with different values).
+
+A scenario is trusted YAML:
+
+```yaml
+name: uart_tx_smoke
+testbench: factory.fixtures.tb.passive   # cocotb module, imported from trusted code
+max_cycles: 200000
+program: programs/uart.hex               # optional, relative to root
+plusargs: {}
+peers:                                   # optional, from oracle/peers.py
+  - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x50, stretch_cycles: 90}}
+checks:
+  - id: tx
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521}
+    expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}
+  - id: others
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]"]}
+```
+
+## Oracle
+
+```python
+# oracle/trace.py
+class PinTrace:           # cycle-indexed, built from a VCD
+    @classmethod
+    def from_vcd(cls, path, clock="tb.clk", signals=None) -> "PinTrace"
+    @classmethod
+    def from_levels(cls, levels: dict[str, list[int | str]]) -> "PinTrace"
+    n_cycles: int
+    def level(self, pin: str, cycle: int) -> str      # '0' '1' 'x' 'z'
+    def edges(self, pin: str) -> list[Edge]           # Edge(cycle, old, new)
+    def glitches(self, pin: str) -> list[int]         # cycles with more than one change
+    def window(self, pins: list[str], cycle: int, before=12, after=12) -> str   # ASCII waveform
+
+# oracle/judge.py
+def judge(scenario: dict, trace: PinTrace) -> list[dict]     # findings; [] means accepted
+# python -m oracle judge SCENARIO.yaml DUMP.vcd --json OUT.json --junit OUT.xml
+# exit 0 accepted, 1 rejected, 2 could not judge
+```
+
+`pin` is `uo_out[4]`, `ui_in[3]`, or `uio[2]` (which reads `pad`). Cycle *n* is the interval that
+starts at the *n*-th rising clock edge; its level is the settled value just before the next edge.
+A finding dict has the fields of `factory.result.Finding`. Checks begin when `rst_n` goes high; an
+`x` or `z` on a checked pin after that is a finding.
+
+Checkers are written from the public protocol specifications. Timing is exact by default:
+`tolerance_cycles` is 0 unless a scenario says otherwise.
+
+| Protocol | Config | Expect |
+|---|---|---|
+| `uart` | `cycles_per_bit`, `data_bits` 5 to 9, `parity` none/even/odd, `stop_bits` 1/2, `lsb_first`, `tolerance_cycles` | `bytes` |
+| `spi` | `mode` 0 to 3, `bits`, `msb_first`, `half_period_cycles`, `min_setup_cycles`, `min_hold_cycles`, `tolerance_cycles` | `frames: [{mosi: [...], miso: [...]}]` |
+| `i2c` | `clock_hz`, `speed` standard/fast, `open_drain` true, minimums derived from the specification, clock stretching allowed | `transactions: [{address, rw, data, acks, end: stop/restart}]` |
+| `quiet` | none | pins never change after reset |
+
+Any check may add `settle_cycles: N`: the pins may start at the wrong idle level, and must then go to
+the idle level in one single change within N cycles of reset. Without it they must be idle at reset.
+UART data, SPI CS and SCK, I2C SCL and SDA, and `quiet` pins with a level have an idle level; SPI MOSI
+and MISO have none, and `quiet` with `settle_cycles` needs a level.
+`quiet` takes an optional `config: {level: 0}` (or 1) that the pins must hold. `i2c` takes an optional
+`exact: {low_cycles, high_cycles, data_offset_cycles, tolerance_cycles, idle_cycles}`; low is measured
+to the moment the controller releases SCL and high from the moment SCL is really high, so stretching
+stays legal. `high_cycles` also governs START hold, repeated-START setup and STOP setup. `exact` needs
+`uio_oe` in the dump and a design that is the controller.
+
+`uart`, `spi` and `i2c.exact` take `idle_cycles`, a list with the exact idle time before each frame
+(I2C: each START that is not a repeated START). The first entry counts from the end of reset, later
+ones from the end of the frame before; `null` leaves one unchecked. I2C requires it when a transfer
+follows a STOP.
+
+Two optional scenario keys describe the simulation: `clock_hz`, which must match the dump within 0.1%
+or the judge refuses (exit 2), and `output_delay_ns` for gate-level dumps, within which a pin may make
+its one change after the clock edge. Reference programs must be judged with `exact`. A scenario may carry `covers: [tag, ...]`,
+which the judge validates as a list of strings and `./modus goals` reads. A tag `uart.*` counts only
+if the scenario runs `programs/uart.hex`.
+
+Data expected but never seen, extra data, and a truncated last frame are all findings.
+
+## Spec files that W1 must produce
+
+`spec/isa.yaml`: `word_bits: 16`; `threads`; `thread_period_clocks`; `instructions:` list of
+`{name, group, encoding, operands, cycles, description}`. `encoding` is 16 characters, MSB first,
+of `0`, `1` or a field letter; every letter is defined in `operands`. An instruction may add
+`words: 2`. No two encodings may match the same word. The groups time, pin_out, pin_in, edges,
+shift, compute, flow and data must each be present.
+
+`spec/budgets.yaml`: `loops:` for `uart_tx`, `uart_rx`, `spi_controller`, `i2c_controller` and
+`usb_low_speed`: `{bit_rate_hz, clock_hz, max_error_ppm, path: [{instr, count}], notes}`. The gate
+recomputes cycles per bit and instruction slots per bit from `isa.yaml`, and blocks if the path does
+not fit or the rate error is too large.
+
+`spec/architecture.md` has a heading `## Question 1` to `## Question 7`, each with at least 40 words
+and no "TBD", "TODO" or "unclear".
+
+## Assembler
+
+`tools/asm` is a Rust crate, binary `modus-asm`, standard library only, built with
+`cargo build --release --offline --locked` in the sandbox.
+
+```
+modus-asm build IN.asm -o OUT.hex --cert OUT.cert.json   # exit 0, or 1 with "IN.asm:LINE: error: ..."
+modus-asm disasm IN.hex                                  # prints .asm that assembles to the same hex
+```
+
+Hex is one 4-digit word per line, for `$readmemh`. The encoding table comes from `isa_table.rs`,
+which `./modus gen` writes.
+
+## Loop
+
+```
+export main → workspace (hidden paths removed) → agent edits → collect diff
+  → guard (allowed paths only) → overlay on a second clean export → gates in order
+  → fail: feedback packet becomes the next prompt
+  → pass: independent reviewer in a fresh session → commit to branch factory/<package>-<run>
+```
+
+Feedback packet (`packet.json`): `package, attempt, attempts_left, gate, findings` (first 5, worst
+first, with cycle and window), `signature`, `artifacts`, `history` (one line per earlier attempt).
+The signature is a hash of gate, finding codes, files and scenarios, without line or cycle numbers.
+The same signature `same_failure_limit` times in a row stops the run and writes `ESCALATION.md`.
+
+The harness writes `docs/ai-log/<date>-<package>-<run>.md` into each branch. No package may write
+there, and it is not a protected path, so ordinary builder branches need no signature.
+
+Before accepting, the loop also runs the tests of every package that landed earlier (`regression`).
+
+The loop never merges, never pushes to `main`, and never lands a protected path. Verifier work
+(tests, proofs) becomes a branch that waits for Han's signed commit.
+
+## Calibration
+
+`factory/fixtures/designs/<name>/` holds complete little projects with `info.yaml` and `src/`.
+`factory/fixtures/calibration.yaml` lists each with `gates`, `expect: pass`, or
+`expect: {gate: lint, code: ...}`. `./modus calibrate` runs all of them and fails if a bad design
+passes, a good one fails, or a bad one is caught by the wrong gate or code.
+Fixture designs are never part of the chip.

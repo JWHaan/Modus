@@ -1,0 +1,3 @@
+proofs:
+  - {id: limit, sby: limit.sby, claim: unbounded}
+  - {id: short, sby: short.sby, claim: bounded}

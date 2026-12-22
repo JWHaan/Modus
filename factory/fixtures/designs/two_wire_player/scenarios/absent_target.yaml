@@ -1,0 +1,12 @@
+# The same bus, but the only target listens to another address, so nobody acknowledges.
+name: two_wire_player_absent_target
+testbench: factory.fixtures.tb.passive
+max_cycles: 200000
+peers:
+  - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x51}}
+checks:
+  - id: bus
+    protocol: i2c
+    pins: {scl: "uio[2]", sda: "uio[3]"}
+    config: {clock_hz: 60000000, speed: standard, open_drain: true}
+    expect: {transactions: [{address: 0x50, rw: write, data: [0x12, 0xC3], acks: [true, true, true], end: stop}]}

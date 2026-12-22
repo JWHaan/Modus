@@ -1,0 +1,21 @@
+name: two_wire_player_full
+testbench: factory.fixtures.tb.passive
+max_cycles: 200000
+peers:
+  - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x50}}
+checks:
+  - id: bus
+    protocol: i2c
+    pins: {scl: "uio[2]", sda: "uio[3]"}
+    config:
+      clock_hz: 60000000
+      speed: standard
+      open_drain: true
+      # START is one clock after the first row of 300 clocks, because the player registers its outputs.
+      exact: {low_cycles: 300, high_cycles: 300, data_offset_cycles: 150, idle_cycles: [301]}
+    expect: {transactions: [{address: 0x50, rw: write, data: [0x12, 0xC3], acks: [true, true, true], end: stop}]}
+  - id: others
+    protocol: quiet
+    pins:
+      all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[5]", "uo_out[6]", "uo_out[7]",
+            "uio[0]", "uio[1]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]

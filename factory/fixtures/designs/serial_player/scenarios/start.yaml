@@ -1,0 +1,10 @@
+# Only the first clocks, for a design that toggles a pin on every clock and would simulate slowly.
+name: serial_player_start
+testbench: factory.fixtures.tb.passive
+max_cycles: 2000
+checks:
+  - id: line
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521}
+    expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}

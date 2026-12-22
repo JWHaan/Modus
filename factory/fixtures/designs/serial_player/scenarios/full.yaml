@@ -1,0 +1,21 @@
+name: serial_player_full
+testbench: factory.fixtures.tb.passive
+max_cycles: 200000
+peers:
+  - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0x96, 0x0F]}}
+checks:
+  - id: line
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521}
+    expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}
+  - id: frame
+    protocol: spi
+    pins: {cs: "uio[0]", mosi: "uio[1]", miso: "uio[2]", sck: "uio[3]"}
+    config: {mode: 0, half_period_cycles: 15, min_setup_cycles: 14, min_hold_cycles: 15}
+    expect: {frames: [{mosi: [0xA5, 0x3C], miso: [0x96, 0x0F]}]}
+  - id: others
+    protocol: quiet
+    pins:
+      all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[5]", "uo_out[6]", "uo_out[7]",
+            "uio[4]", "uio[5]", "uio[6]", "uio[7]"]

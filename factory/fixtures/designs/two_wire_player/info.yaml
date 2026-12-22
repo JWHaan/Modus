@@ -1,0 +1,13 @@
+project:
+  title: "two_wire_player"
+  author: "Modus factory fixture"
+  description: "Plays a two-wire open-drain bus write"
+  language: "Verilog"
+  clock_hz: 60000000
+  tiles: "8x4"
+  top_module: "tt_um_two_wire_player"
+  source_files:
+    - "top.v"
+    - "pin_player.v"
+    - "pin_table.v"
+yaml_version: 6

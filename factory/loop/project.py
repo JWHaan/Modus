@@ -1,0 +1,142 @@
+"""The project's rules and the state of its packages, derived from files and git history."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from factory.env import ToolError, load_yaml
+from factory.loop.checks import REGRESSION, TESTS_RED
+from factory.loop.workspace import covers, git, tree_paths
+
+MAIN = "main"
+BUILDER = "builder"
+VERIFIER = "verifier"
+PACKAGE_TRAILER = "Factory-Package"
+TESTS_TRAILER = "Factory-Tests"  # tests for a package are not the package itself
+RUN_TRAILER = "Factory-Run"
+_REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.M)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What one run may do. A verifier run on a builder's package writes only that package's tests."""
+
+    role: str
+    writes_tests_for_builder: bool
+    allowed: list[str]
+    hidden: list[str]
+    gates: list[str]
+    tests: list[str]  # the acceptance tests to pass, or to write
+    earlier_tests: list[str]  # those of landed packages, which must still pass
+
+    def judged(self, package: dict) -> dict:
+        """The package as the checks see it in this run."""
+        return {**package, "tests": self.tests, "earlier_tests": self.earlier_tests}
+
+
+class Project:
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.policy = load_yaml(repo / "factory" / "policy.yaml")
+        self.human_gates = load_yaml(repo / "factory" / "human_gates.yaml")
+        entries = load_yaml(repo / "factory" / "packages.yaml").get("packages")
+        if not isinstance(entries, dict) or not entries:
+            raise ToolError("factory/packages.yaml lists no packages")
+        self.packages: dict[str, dict] = {name: {**entry, "id": name} for name, entry in entries.items()}
+
+    def package(self, name: str) -> dict:
+        if name not in self.packages:
+            raise ToolError(f"unknown package {name}; known: {', '.join(self.packages)}")
+        return self.packages[name]
+
+    def commit(self, ref: str = MAIN) -> str:
+        return git(self.repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
+
+    def landed(self, commit: str) -> set[str]:
+        """Packages built with the factory, or named by a trailer on a commit reachable from here.
+
+        The files do not tell: several packages write to the same folder. A reverted commit does not count.
+        """
+        if git(self.repo, "rev-parse", "--is-shallow-repository").strip() != "false":
+            raise ToolError("this is a shallow clone, so landed packages cannot be seen; fetch the full history")
+        log = git(self.repo, "log", "-z", "--topo-order", f"--format=%H%x01%(trailers:key={PACKAGE_TRAILER},valueonly)%x01%B", commit)
+        found: set[str] = set()
+        reverted: set[str] = set()
+        for entry in filter(None, log.split("\0")):  # newest first, so a revert that was itself reverted is skipped in time
+            sha, trailers, body = entry.split("\x01", 2)
+            if sha in reverted:
+                continue
+            found.update(line.strip() for line in trailers.splitlines())
+            for target in _REVERT.findall(body):
+                # For a merge this is everything that it brought in; 128 is a commit that is not here.
+                reverted |= {target, *git(self.repo, "rev-list", f"{target}^1..{target}", ok=(0, 128)).split()}
+        return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
+
+    def missing_tests(self, package: dict, commit: str) -> list[str]:
+        """Acceptance test paths that hold no committed file. A verifier package writes its own."""
+        if package.get("role") == VERIFIER:
+            return []
+        paths = tree_paths(self.repo, commit)
+        return [t for t in package.get("tests", []) if not any(covers([t], p) for p in paths)]
+
+    def lacks_scenarios(self, package: dict, commit: str) -> bool:
+        """The sim gate cannot pass without a committed scenario, and no builder may write one."""
+        return "sim" in package.get("gates", []) and not any(covers(["test/scenarios/*.yaml"], p) for p in tree_paths(self.repo, commit))
+
+    def blockers(self, package: dict, commit: str) -> list[str]:
+        """Unmet needs and human decisions, which stop every role."""
+        landed = self.landed(commit)
+        reasons = [f"needs {n}" for n in package.get("needs", []) if n not in landed]
+        gate = package.get("human_gate")
+        if gate and (self.human_gates.get(gate) or {}).get("accepted") is not True:
+            reasons.append(f"waits for Han to accept {gate}")
+        return reasons
+
+    def plan(self, package: dict, role: str | None, commit: str) -> Plan:
+        own_role = package.get("role", BUILDER)
+        role = role or own_role
+        writes, hides = package.get("writes", []), package.get("hides", [])
+        tests, gates = package.get("tests", []), package.get("gates", [])
+        if not writes or not gates:
+            raise ToolError(f"{package['id']} has no work for an agent")
+        if role == own_role:
+            earlier = self._earlier_tests(package, commit)
+            allowed = [*writes, *tests] if role == VERIFIER else writes
+            return Plan(role, False, allowed, hides, [*gates, *([REGRESSION] if earlier else [])], tests, earlier)
+        if role == BUILDER:
+            raise ToolError(f"{package['id']} is verifier work; run it without --role builder")
+        own_tests = self.own_tests(package)
+        if not own_tests:
+            raise ToolError(f"{package['id']} has no acceptance tests to write; its gates judge it directly")
+        return Plan(role, True, [*own_tests, *package.get("verifier_writes", [])], [*hides, *writes], [TESTS_RED], own_tests, [])
+
+    def own_tests(self, package: dict) -> list[str]:
+        """Without the tests that a needed package brings: those are not this package's to change."""
+        needed: set[str] = set()
+        queue = list(package.get("needs", []))
+        while queue:
+            name = queue.pop()
+            if name not in needed:
+                needed.add(name)
+                queue += self.package(name).get("needs", [])
+        borrowed = {t for n in needed for t in self.packages[n].get("tests", [])}
+        return [t for t in package.get("tests", []) if t not in borrowed]
+
+    def _earlier_tests(self, package: dict, commit: str) -> list[str]:
+        """Committed acceptance tests of other landed packages that this package's gates do not run anyway."""
+        own = package.get("tests", []) if "acceptance" in package["gates"] else []
+        landed = self.landed(commit) - {package["id"]}
+        tests = dict.fromkeys(
+            t for n, p in self.packages.items() if n in landed and "acceptance" in p.get("gates", []) for t in p.get("tests", [])
+        )
+        paths = tree_paths(self.repo, commit)
+        # Only test/ holds pytest files; formal/ has its own gate.
+        return [t for t in tests if t not in own and t.startswith("test/") and any(covers([t], p) for p in paths)]
+
+    def changed_protected(self, commit: str) -> list[str]:
+        """Protected paths whose file on disk is not the committed one."""
+        diff = git(self.repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", commit)
+        untracked = git(self.repo, "ls-files", "-z", "--others", "--exclude-standard")
+        paths = {p for p in (diff + untracked).split("\0") if p}
+        return sorted(p for p in paths if covers(self.policy["protected"], p, folded=True))

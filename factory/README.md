@@ -1,0 +1,180 @@
+# The factory
+
+The factory lets an AI agent write a part of the chip, and accepts the result only if checks that the
+agent cannot change all pass. You decide what gets in. [CONTRACTS.md](CONTRACTS.md) has the exact rules.
+
+## How it works
+
+```text
+  packages.yaml: what to build, and which files the agent may touch
+        |
+        v
+  1. A private copy of main, without the hidden files
+  2. An agent works there: no network, no write access anywhere else  <------+
+  3. Guard: did it touch only its own files?                                 |
+  4. Gates: lint, simulation, proofs, tests, planted bugs ...                | what went
+  5. Regression: do the tests of earlier packages still pass?                | wrong
+  6. A second AI session reads the change and looks for tricks               |
+        |                                                                    |
+        +---- any "no" ------------------------------------------------------+
+        |     (it stops after the limits in policy.yaml and writes ESCALATION.md)
+        v
+  7. A local branch factory/<package>-<run>. You read it, you merge it.
+```
+
+Two roles, always in separate runs. The **verifier** writes a package's tests from the specification,
+without seeing the implementation. The **builder** then has to pass them and cannot change them.
+
+A run never merges, never pushes by itself, and never changes the files you are working on.
+
+## First-time setup
+
+1. Install Rust from <https://rustup.rs> and [Claude Code](https://code.claude.com). Log in to Claude once.
+2. Run these in the repository:
+
+   ```bash
+   scripts/setup.sh
+   ./modus doctor
+   ```
+
+   Every line of `doctor` should say `ok`. A `FAIL` line says what is missing.
+3. Make your signing key, as described below.
+4. Commit the factory itself, signed. The `guard` check on GitHub is red for this first push, because it
+   judges a push by the rules in the commit before it, and that commit has none yet.
+
+## Your signing key
+
+The tests, the gates and the rules are *protected files* (listed in `policy.yaml`). A commit that
+changes one counts only if you signed it. The signature proves that you, not an agent, made the commit.
+
+**Make the key.** Choose a long passphrase when asked. Do not leave it empty.
+
+```bash
+ssh-keygen -t ed25519 -C "signing key for Modus" -f ~/.ssh/modus_signing
+```
+
+**Tell the factory about it.** This adds your public key to the list. The public half is not secret.
+
+```bash
+echo "$(git config user.email) $(cat ~/.ssh/modus_signing.pub)" >> factory/allowed_signers
+```
+
+**Tell git to use it, in this repository only.**
+
+```bash
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/modus_signing
+```
+
+**Sign a commit.** The `-S` makes the signature; git asks for your passphrase. Then check it:
+
+```bash
+git commit -S -m "Accept G1"
+./modus guard --base HEAD~1 --head HEAD
+```
+
+**Why agents cannot use it.** The factory's agents run in a sandbox that cannot read `~/.ssh`, and they
+never learn the passphrase. That protection is only as good as your habits:
+
+- Type the passphrase yourself, in your own terminal. Never give it to an assistant or put it in a file.
+- Do not add this key to `ssh-agent` or the macOS keychain. Any program you run could then sign as you.
+- Read what you sign. The signature says "I checked this".
+
+## Daily use
+
+```bash
+./modus status                          # what is ready, blocked or landed
+./modus run W1 --dry-run                # look at the prompt first; free
+./modus run W1                          # start the agent; costs money or plan usage
+```
+
+For most packages the tests come first:
+
+```bash
+./modus run W3 --role verifier          # an agent writes the tests
+./modus run W3                          # an agent builds, once the tests are on main
+```
+
+You can run several packages at once, each in its own terminal.
+
+**When a run ends** it prints one of these words:
+
+| Word | Meaning | What you do |
+|---|---|---|
+| `accepted` | All gates and the reviewer said yes | Read it with `git show BRANCH`, then merge |
+| `needs_human` | Tests or proofs that wait for you | Read every line, sign it, then merge |
+| `rejected` | The agent did not manage it | Read `ESCALATION.md` in the run's folder |
+| `blocked` | Something was missing, or a check could not run | Read the reason; it is not a verdict on the work |
+
+**To sign a verifier's branch:**
+
+```bash
+git switch BRANCH
+git commit --amend --no-edit -S
+git switch main
+```
+
+**To merge**, push the branch and open a pull request (`./modus run W1 --push` does both), wait until all
+checks are green, and use **Create a merge commit**. Do not use squash or rebase: both make new commits,
+and your signature does not carry over.
+
+**After you accept G1**, and after every change to `spec/isa.yaml`, run `./modus gen` and commit the tables that
+it writes. Later packages are blocked until these are up to date.
+
+**To take a package back**, use `git revert` on its commit. `./modus status` then no longer counts it as landed.
+GitHub's own Revert button with a squash merge hides the commit number, so the factory cannot see it.
+
+Each accepted run leaves a short report in `docs/ai-log/`, which the competition asks for.
+
+## How to accept a gate
+
+G1 to G4 are decisions that only you can make. Packages that need one wait for it.
+
+1. Read the work that the gate is about. For G1 that is `spec/` and `docs/decisions/`.
+2. In `factory/human_gates.yaml`, set `accepted: true` and `date: 2026-12-27` (the real date) on its line.
+3. `git commit -S -m "Accept G1" factory/human_gates.yaml`
+4. `./modus status` now shows it as accepted.
+
+## All commands
+
+`./modus COMMAND --help` lists the options. Exit code 0 means passed, 1 rejected, 2 could not check.
+Only `run` without `--dry-run` starts an agent.
+
+| Command | What it does |
+|---|---|
+| `./modus doctor` | Checks tools, versions, login and signing key |
+| `./modus status` | Shows every package, the gates G1 to G4 and the days left |
+| `./modus goals` | Checks your five deliverables against evidence |
+| `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
+| `./modus gate hygiene lint` | Runs gates by name on the current files |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation |
+| `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
+| `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
+| `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |
+| `./modus guard --base main --head BRANCH` | Lists protected changes that are not signed |
+| `./modus gds-check FILE` | Judges the `metrics.csv` of a chip build |
+| `./modus packet RUN` | Shows why the last attempt of a run was rejected |
+
+## What it costs
+
+The limits are in `policy.yaml` under `loop`. As shipped: at most $5 for one agent session, $25 for one run,
+8 attempts, and one hour per session. Three identical failures in a row also stop the run. With a Claude
+subscription, a run uses your plan's allowance, and the dollar amounts are what Claude Code reports as the
+equivalent. A session can end slightly above its limit, and several runs at once each have their own.
+
+## What it does not protect against
+
+- **A direct push to `main`.** The repository is private on a free plan, which has no branch protection.
+  A red check on GitHub warns you; it does not stop anybody. Look before you merge.
+- **A mistake by the reviewer.** It is an AI model too. It can miss a trick or a bug. It can only say no to
+  something that passed the gates, never yes to something that failed.
+- **Weak tests.** The gates are as good as the tests and proofs behind them. You are the one who accepts
+  those, so that is where your reading time counts most.
+- **Bugs that only show late.** The mutation gate calls a planted bug harmless when it finds no difference
+  within a fixed number of clock cycles (40). That is bounded, not proved for all time.
+- **Size and timing surprises.** The `budget` gate counts cells before layout, which is an estimate. Only the
+  chip build on GitHub, judged by `gds-check`, has the real numbers.
+- **Two good changes that clash.** Regression runs the earlier tests on the state of `main` when the run began.
+  If `main` has moved since, only the checks on GitHub after the merge see the combination.
+- **Your own computer.** The sandbox confines the factory's agents. It does not confine other assistants that
+  you start yourself in this folder.

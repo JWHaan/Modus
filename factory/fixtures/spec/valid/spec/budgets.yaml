@@ -1,0 +1,31 @@
+loops:
+  uart_tx:
+    bit_rate_hz: 115200
+    clock_hz: 60000000
+    max_error_ppm: 5000
+    path: [{instr: ADDD, count: 1}, {instr: OUTAT, count: 1}, {instr: SHR, count: 1}, {instr: DJNZ, count: 1}]
+    notes: One data bit.
+  uart_rx:
+    bit_rate_hz: 115200
+    clock_hz: 60000000
+    max_error_ppm: 5000
+    path: [{instr: ADDD, count: 1}, {instr: INAT, count: 1}, {instr: SHR, count: 1}, {instr: DJNZ, count: 1}]
+    notes: One data bit, sampled in its middle.
+  spi_controller:
+    bit_rate_hz: 2000000
+    clock_hz: 60000000
+    max_error_ppm: 5000
+    path: [{instr: ADDD, count: 2}, {instr: OUTAT, count: 3}, {instr: INAT, count: 1}, {instr: DJNZ, count: 1}]
+    notes: Two clock edges, one data bit each way.
+  i2c_controller:
+    bit_rate_hz: 400000
+    clock_hz: 60000000
+    max_error_ppm: 5000
+    path: [{instr: ADDD, count: 3}, {instr: OUTAT, count: 3}, {instr: WAITE, count: 1}, {instr: DJNZ, count: 1}]
+    notes: Waits for the clock line to rise, so that a target may stretch it.
+  usb_low_speed:
+    bit_rate_hz: 1500000
+    clock_hz: 60000000
+    max_error_ppm: 15000
+    path: [{instr: ADDD, count: 1}, {instr: OUTAT, count: 2}, {instr: SHR, count: 1}, {instr: ADD, count: 3}, {instr: DJNZ, count: 1}]
+    notes: Both data lines, with bit stuffing.

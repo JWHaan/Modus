@@ -1,0 +1,36 @@
+# Han's definition of done, 22 Dec 2026. `./modus goals` checks every line. Protected.
+silicon:
+  title: Tapeout-ready silicon repository
+  top_file: src/project.v
+  placeholder_top: tt_um_example
+  ci_jobs: [gds, precheck, gl_test, gds_check]   # gds_check: 0 DRC, 0 LVS, no negative slack
+assembler:
+  title: Working Rust assembler CLI
+  crate: tools/asm
+  tests: test/asm
+programs:
+  title: Three proven reference programs
+  files: [programs/uart.asm, programs/spi.asm, programs/i2c.asm]
+  # Every tag must appear in the `covers` list of a scenario in test/scenarios that passes.
+  covers:
+    - uart.tx
+    - uart.rx
+    - uart.baud_115200
+    - uart.baud_other
+    - spi.mode0
+    - spi.mode1
+    - spi.mode2
+    - spi.mode3
+    - spi.full_duplex
+    - i2c.start_stop
+    - i2c.ack
+    - i2c.nack
+    - i2c.clock_stretch
+ci:
+  title: Green cocotb suite in GitHub Actions on every commit
+  workflows: [gates, test]
+readme:
+  title: Crisp README and spec
+  file: README.md
+  headings: [Instruction set, Timing guarantees, Pin mapping, Layout]
+  layout_image: docs/images/layout.png

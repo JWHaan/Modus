@@ -1,42 +1,41 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+# Modus
 
-# Tiny Tapeout Verilog Project Template
+A chip whose protocols are programs. Modus is an open-source programmable protocol emulator for the
+[Jane Street x Tiny Tapeout competition](https://tinytapeout.com/competitions/jane-street-tt-protocol-emulator/):
+a tiny processor that reads pins, drives pins and hits exact clock cycles. UART, SPI and I2C are
+loaded into it, not built into it.
 
-- [Read the documentation for project](docs/info.md)
+**Status, 22 December 2026: the chip is not designed yet.** `src/project.v` is still the Tiny
+Tapeout template. What exists is the software factory that will build and check the chip. Run
+`./modus goals` to see how far it is from done.
 
-## What is Tiny Tapeout?
+## Start here
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+```bash
+scripts/setup.sh
+```
 
-To learn more and get started, visit https://tinytapeout.com.
+This installs the pinned tools inside this folder. You need macOS on Apple silicon or Linux on
+x86-64, Python 3.11 and Rust.
 
-## Set up your Verilog project
+| To | Run |
+|---|---|
+| Check the setup | `./modus doctor` |
+| See the work packages | `./modus status` |
+| See the finish line | `./modus goals` |
+| Prove that the gates still catch planted bugs | `./modus calibrate` |
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+## Where things are
 
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+| Path | Contents |
+|---|---|
+| [HANDOFF.md](HANDOFF.md) | The project brief: goal, rules, proposed architecture, schedule |
+| [factory/](factory/README.md) | The gates and the agent loop |
+| [oracle/](oracle/README.md) | Independent judges for UART, SPI and I2C waveforms |
+| `src/` | The chip |
+| `spec/`, `tools/asm/`, `programs/` | Instruction set, Rust assembler and protocol programs, once they land |
 
-## Enable GitHub actions to build the results page
+## Licence
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
-
-## Resources
-
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
-
-## What next?
-
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+Apache-2.0. The build setup comes from the
+[Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template).

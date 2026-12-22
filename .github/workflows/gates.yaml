@@ -1,0 +1,57 @@
+name: gates
+# Second opinion on a clean machine. The guard workflow vouches for the gate code used here.
+on:
+  push: # every commit, on every branch
+  schedule:
+    - cron: '17 18 * * 0' # weekly mutation run, Monday 02:17 in Singapore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # landed packages are read from commit trailers
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Pin the Rust compiler
+        run: |
+          v=$(sed -n 's/^  rust: "\(.*\)".*/\1/p' factory/policy.yaml)
+          rustup toolchain install "$v" --profile minimal && rustup default "$v"
+      - name: Cache the pinned toolchain
+        uses: actions/cache@v6
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('factory/policy.yaml', 'scripts/setup.sh') }}
+      - run: scripts/setup.sh
+      - run: ./modus doctor --ci
+      - name: Factory and oracle tests
+        run: .venv/bin/python -m pytest -q factory/tests oracle/tests
+      - name: The gates must catch every planted bug
+        run: ./modus calibrate
+      - name: Gates on the current design
+        run: ./modus gate --design
+      - name: Mutation run
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: ./modus mutate --design --seed "${{ github.run_number }}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: factory-results
+          path: |
+            .factory/**/*.json
+            .factory/**/*.xml
+            .factory/**/*.vcd
+          include-hidden-files: true
+          if-no-files-found: ignore
