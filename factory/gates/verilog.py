@@ -140,6 +140,20 @@ class Scan:
                 closes[opens[i]] = i
         return closes, opens
 
+    def balanced(self) -> bool:
+        """True if every bracket and every `case` that begins here also ends here, and the other way round."""
+        closes, opens = self._brackets
+        brackets = sum(token.kind == "op" and token.text in ("(", "[", "{", ")", "]", "}") for token in self.tokens)
+        words = [token.text for token in self.tokens if token.kind == "ident"]
+        return brackets == len(closes) + len(opens) and sum(map(words.count, ("case", "casez", "casex"))) == words.count("endcase")
+
+    def macro_types(self) -> Iterator[int]:
+        """Indices of macros that stand where the type of an instance or a variable does."""
+        for i, token in enumerate(self.tokens):
+            if token.kind == "directive" and token.text != "`include" and self.starts_statement(i):
+                if self.is_name(i + 1) or self.text(i + 1) == "#":
+                    yield i
+
     def close(self, i: int) -> int:
         """Index just after the bracket that closes the one at `i`."""
         return self._brackets[0].get(i, len(self.tokens) - 1) + 1

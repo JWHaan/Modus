@@ -33,7 +33,9 @@ def _output(kind: str, *inputs: Values) -> Values:
 
 
 def after_reset(top: dict, running: str) -> tuple[list[str], int]:
-    """The `$dff` cells that reset leaves unknown, and after how many cycles of reset no more bits become 0 or 1.
+    """The `$dff` cells that reset leaves unknown, and after how many cycles of reset nothing changes any more.
+
+    A bit can become 0 or 1, or begin to follow a pin: a strap pin may pass through several registers.
 
     `top` is a flat netlist from Yosys as JSON: gates, and registers as `$dff`. The register `running` drives `rst_n`.
     """
@@ -50,7 +52,7 @@ def after_reset(top: dict, running: str) -> tuple[list[str], int]:
     data = {q: d for pins in registers.values() for q, d in zip(pins["Q"], pins["D"])}
 
     state = {q: UNKNOWN for q in data}
-    cycles, settled = 0, 1
+    cycles = 0
     while True:
         values = fixed | state
         for bit in order:
@@ -58,8 +60,6 @@ def after_reset(top: dict, running: str) -> tuple[list[str], int]:
             values[bit] = _output(kind, *(values.get(i, ANY) for i in inputs))
         after = {q: values.get(d, ANY) for q, d in data.items()}
         if after == state:
-            return [name for name, pins in registers.items() if all(state[q] == UNKNOWN for q in pins["Q"])], settled
+            return [name for name, pins in registers.items() if all(state[q] == UNKNOWN for q in pins["Q"])], max(cycles, 1)
         cycles += 1
-        if any(after[q] != state[q] and after[q] in (fixed["0"], fixed["1"]) for q in data):
-            settled = cycles
         state = after

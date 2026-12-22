@@ -130,6 +130,43 @@ def test_reset_lasts_until_it_has_had_its_effect(tmp_path: Path) -> None:
     assert mutants.difference(lost) is None  # what one cycle would say
 
 
+def test_a_strap_pin_is_followed_through_all_its_registers(tmp_path: Path) -> None:
+    """Reset must last until the pin has arrived in `mode`. Else both copies start with the same garbage there."""
+    mutants = Mutants(tmp_path, """
+  reg meta, sync, mode; reg q;
+  always @(posedge clk) begin
+    meta <= ui_in[0]; sync <= meta;
+    if (!rst_n) mode <= sync;
+    q <= rst_n & mode;
+  end
+  assign uo_out = {7'd0, q};""")
+    assert (mutants.work / "reset_cycles").read_text() == "3" and mutants.unknown == set()
+    for dead in ("ui_in", "meta", "sync"):
+        assert mutants.difference(mutants.find(f"-mode const0 .* -wire {dead} -wirebit 0 ")) == mutation.DIFFERS, dead
+
+
+def test_a_change_that_merging_alone_explains_is_proven_equal(tmp_path: Path) -> None:
+    """Then nothing is left for the proof engine, and it says `UNDECIDED`."""
+    mutants = Mutants(tmp_path, """
+  reg never; reg [7:0] q;
+  always @(posedge clk) begin never <= rst_n & never; q <= rst_n ? ui_in ^ {8{never}} : 8'd0; end
+  assign uo_out = q;""")
+    assert mutants.proven(mutants.find("-mode const0 .* -wire never -wirebit 0 "))
+    assert not mutants.proven(mutants.find("-mode const1 .* -wire never -wirebit 0 "))
+
+
+def test_no_mutant_asks_yosys_for_a_memory_that_it_cannot_write(tmp_path: Path) -> None:
+    """A memory that is read without a clock has reset pins for its output, which must stay constant."""
+    mutants = Mutants(tmp_path, LOADER)
+    ports = {re.search(r"-port (\S+)", c)[1] for c in mutants.commands}
+    assert "RD_ADDR" in ports and not ports & {"RD_ARST", "RD_SRST", "RD_EN"}
+    address = mutants.find("-mode const1 .* -port RD_ADDR ")
+    for broken in (address.replace("RD_ADDR", "RD_ARST"), address.replace("-cell ", "-cell no_")):
+        with pytest.raises(GateError, match="cannot make mutant 7") as caught:
+            mutation._judge_mutant(mutants.ctx, mutants.design, [], mutants.folder(), 7, broken, Counter())
+        assert caught.value.code == "MUTANT_UNREADABLE"  # an error of the gate: no test and no design can cure it
+
+
 def test_a_long_reset_leaves_the_search_its_depth(tmp_path: Path) -> None:
     """The reset value of `first` needs 50 cycles to the end of the line. The search has to look beyond them."""
     mutants = Mutants(tmp_path, """

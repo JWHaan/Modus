@@ -116,7 +116,10 @@ read by others only at the next clock edge.
   name of its file (`` `ifndef DEFS_VH `` in `defs.vh`).
 - No escaped names (`\name`), because tools take them for the same name without the backslash.
 - A number stands on one line, digits included, and so does an attribute.
-- A file is a row of whole statements, and an `` `include `` stands between two of them.
+- A file is a row of whole statements, and an `` `include `` stands between two of them. Every bracket and every
+  `case` ends in the file in which it begins.
+- The type of an instance or a variable is written out, not taken from a macro.
+- No `keep_hierarchy`: `structure`, `budget` and `mutation` judge the chip as one flat module.
 - `` `timescale `` is allowed and has no effect, because there are no delays.
 - `?` is allowed only in the labels of a `casez`. No `z`: a wire inside the chip always has one driver.
 - Every module in `src/` is part of the elaborated chip. A package that writes a module must also instantiate it
@@ -152,8 +155,9 @@ A mutant that no scenario rejects, and that changes no waveform, is searched for
 `equivalence_depth` cycles. If there is none, it leaves the rate as `no_difference_within_depth`, which is bounded
 and not proved. If there is one, it survives. If the search takes longer than `equivalence_timeout_s`, the gate
 tries once more, for the same time, to prove the mutant equal for all time after a reset, with the contents of
-memories cut open. Only `Property proved` counts (`proven_equal`); otherwise the mutant survives, and the report says
-why. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails,
+memories cut open. Only a proof counts (`proven_equal`); otherwise the mutant survives, and the report says
+why. This proof can miss a harmless mutant on the way to a memory's write port, because it also compares what a
+memory receives during reset. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails,
 the result is an `error`.
 
 In this search both copies start with the same unknown registers. A register that reset leaves unknown also holds
@@ -161,7 +165,10 @@ such a value, the same in both, in the first cycle after reset. Garbage from bef
 through the change into that register, a difference that no scenario can show, because the oracle accepts no pin that
 depends on garbage. `reset_state.py` finds these registers by calculating with 0, 1 and x: it takes only those that
 are x whatever the pins do, and leaves every other register to the search. So a mutant that removes a reset still
-differs. The search holds reset until no more registers get a fixed value from it, which is one cycle in most designs.
+differs. The search holds reset until nothing changes any more in this calculation, neither a fixed value nor what follows a
+pin: one cycle in most designs, more if a value or a strap pin passes through several registers.
+
+A mutant that Yosys cannot make is an `error` (`MUTANT_UNREADABLE`): neither the tests nor the design can cure it.
 
 ## Test bench and scenario
 

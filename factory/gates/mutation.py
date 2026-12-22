@@ -52,8 +52,9 @@ from factory.gates.netlist import MAPS, OPT, YOSYS_TIMEOUT_S, netlist_script
 from factory.gates.reset_state import after_reset
 from factory.result import Finding
 
-# Not worth a mutant: the structure gate checks the clocks, and SAT does not model them.
-_CLOCK_PORTS = re.compile(r" -port (CLK|RD_CLK|WR_CLK|RD_EN|\w*_CLK) ")
+# Not worth a mutant: the structure gate checks the clocks, and SAT does not model them. A memory here is read
+# without a clock, so its read enable and read resets do nothing, and Yosys fails if one of them is not constant.
+_CLOCK_PORTS = re.compile(r" -port (CLK|RD_CLK|WR_CLK|RD_EN|RD_ARST|RD_SRST|\w*_CLK) ")
 UNCHANGED = "mutate -mode none"
 DIFFERS = "a search from reset finds inputs and start values that show it"
 KILLED, PROVEN, EXCLUDED, SURVIVED = "killed", "proven_equal", "no_difference_within_depth", "survived"
@@ -254,8 +255,11 @@ def _judge_mutant(
     ctx: Context, design: Design, runs: list[Run], work: Path, index: int, command: str, kills: Counter[int]
 ) -> Outcome:
     work.mkdir()
-    yosys(ctx, work, f"read_rtlil {work.parent}/base.il\n{command}\nwrite_verilog -noattr {work}/mutant.v\n",
-          YOSYS_TIMEOUT_S, "mutate")  # fmt: skip
+    script = f"read_rtlil {work.parent}/base.il\n{command}\nwrite_verilog -noattr {work}/mutant.v\n"
+    try:
+        yosys(ctx, work, script, YOSYS_TIMEOUT_S, "mutate")
+    except CandidateError as exc:  # the design itself could be read, so neither it nor its tests are at fault
+        raise GateError("MUTANT_UNREADABLE", f"Yosys cannot make mutant {index} ({command}): {exc}") from exc
     try:
         killer = _rejected_by(ctx, design, runs, work / "mutant.v", work / "sim", kills)
     except GateError as exc:
@@ -326,7 +330,9 @@ def _proven_after_reset(ctx: Context, design: Design, work: Path, command: str) 
         _miter(ctx, design, work, command, "expose -evert t:$mem*")
     except (CandidateError, GateError):
         return False
-    return "Property proved" in _abc(work, "prove", f"read_aiger miter.aig; scorr; pdr -T {limit}", limit)
+    # scorr may already merge everything. Then pdr has nothing to prove and does not say so, but iprove does.
+    proof = _abc(work, "prove", f"read_aiger miter.aig; scorr; pdr -T {limit}; iprove", limit)
+    return "Property proved" in proof or "UNSATISFIABLE" in proof
 
 
 def _difference(ctx: Context, design: Design, work: Path, command: str) -> str | None:

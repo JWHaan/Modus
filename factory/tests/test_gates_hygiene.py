@@ -191,6 +191,12 @@ BAD = {
     "declared_value_on_two_lines": ("module a; state_t\n`define A 1\ns = IDLE; endmodule", "HYG_INITIAL_VALUE"),
     "declared_value_after_parameters": (
         "module a #(parameter int A = 1, int B = 2) (output logic q = 1'b0); endmodule", "HYG_INITIAL_VALUE"),
+    "protocol_instance_behind_a_macro": ("`define A b\nmodule a; `A u_can (.x(y)); endmodule", "HYG_AMBIGUOUS"),
+    "macro_as_module_with_parameters": ("`define A b\nmodule a; `A #(.W(1)) u_b (.x(y)); endmodule", "HYG_AMBIGUOUS"),
+    "half_a_loop": ("for (k = 0;", "HYG_INCLUDE"),
+    "other_half_of_a_loop": ("k < 1; k = k + 1) y = {1'b0, 2'b11};", "HYG_INCLUDE"),
+    "half_a_case": ("casez (x) 1'b1: y = 1;", "HYG_INCLUDE"),
+    "keep_hierarchy": ("(* keep_hierarchy *) module a; endmodule", "HYG_ATTRIBUTE"),
     "carriage_return": ("module a; // hidden \r initial x = 1;\nendmodule", "HYG_AMBIGUOUS"),
 }  # fmt: skip
 

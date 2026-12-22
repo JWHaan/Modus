@@ -102,7 +102,7 @@ hygiene:
   # Ordinary English or short words: checked on modules, instances and files, not on signals.
   module_only_words: [can, lin, eth, twi, mii]
   # An attribute with any other name, or whose name is not written out, is refused.
-  allowed_attributes: [keep, keep_hierarchy, fsm_encoding, ram_style, rom_style, syn_keep, syn_preserve, preserve, dont_touch, async_reg, max_fanout, mark_debug, unused]
+  allowed_attributes: [keep, fsm_encoding, ram_style, rom_style, syn_keep, syn_preserve, preserve, dont_touch, async_reg, max_fanout, mark_debug, unused]
   allowed_system_functions: [$signed, $unsigned, $clog2, $bits, $high, $low, $size, $left, $right, $countones, $onehot, $onehot0]
 
 sim:
