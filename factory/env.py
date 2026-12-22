@@ -24,7 +24,7 @@ STATE = REPO / ".factory"  # run records, never committed
 SANDBOX = "/usr/bin/sandbox-exec"
 
 # Only these reach a child process. Tokens, SSH agents and Claude session variables do not.
-_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "DEVELOPER_DIR", "SDKROOT")
+_KEEP = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "DEVELOPER_DIR", "SDKROOT", "GITHUB_ACTIONS")
 
 
 class ToolError(RuntimeError):

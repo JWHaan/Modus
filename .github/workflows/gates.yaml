@@ -35,6 +35,8 @@ jobs:
           path: .tools
           key: tools-${{ runner.os }}-${{ hashFiles('factory/policy.yaml', 'scripts/setup.sh') }}
       - run: scripts/setup.sh
+      - name: Give main its name, which a branch checkout lacks
+        run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - run: ./modus doctor --ci
       - name: Factory and oracle tests
         run: .venv/bin/python -m pytest -q factory/tests oracle/tests

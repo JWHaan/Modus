@@ -116,11 +116,15 @@ def test_candidate_is_judged_on_a_clean_export(repo: Path) -> None:
     assert not (root / "tools/__pycache__").exists()
 
 
+# macOS writes Oracle/x into oracle/; Linux makes a second folder. Both must be refused.
+CASE_BLIND = Path(__file__).with_name(Path(__file__).name.upper()).exists()
+
+
 @pytest.mark.parametrize(
     ("step", "code", "path"),
     [
         (edit("oracle/judge.py", "strict = False\n"), "PROTECTED_PATH", "oracle/judge.py"),
-        (edit("Oracle/extra.py", "x\n"), "PROTECTED_PATH", "oracle/extra.py"),
+        (edit("Oracle/extra.py", "x\n"), *(("PROTECTED_PATH", "oracle/extra.py") if CASE_BLIND else ("CASE_COLLISION", "Oracle/extra.py"))),
         (edit("tools/conftest.py", "x\n"), "PROTECTED_PATH", "tools/conftest.py"),
         (edit("tools/.gitignore", "*\n"), "PROTECTED_PATH", "tools/.gitignore"),
         (edit("src/top.v", "x\n"), "PATH_NOT_ALLOWED", "src/top.v"),
