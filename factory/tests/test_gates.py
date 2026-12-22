@@ -8,6 +8,7 @@ import copy
 import json
 import re
 import shutil
+from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -301,7 +302,7 @@ def test_time_out_of_one_mutant_is_a_survivor(serial: Context, monkeypatch: pyte
     marks = {"miter": "miter.ys", "search": "read_aiger", "sim": "test.json"}
     monkeypatch.setattr(env, "run", run)
     if slow == "sim":
-        outcome = mutation._judge_mutant(serial, loaded, [scenario], work / "m000", 0, command)
+        outcome = mutation._judge_mutant(serial, loaded, [(0, scenario)], work / "m000", 0, command, Counter())
         assert (outcome.state, "did not finish in time" in outcome.reason) == (mutation.SURVIVED, True)
     else:
         (work / "m").mkdir()

@@ -244,6 +244,7 @@ def test_the_gates_learn_which_packages_have_landed(shared: Path) -> None:
 @pytest.mark.parametrize("gate, status, code, words", [
     ("mutation", FAIL, "MUTANT_SURVIVED", "the tests need work"),
     ("formal", ERROR, "BUG_STALE", "the proofs need work"),
+    ("formal", FAIL, "BUG_NOT_CAUGHT", "the proofs need work"),
 ])  # fmt: skip
 def test_a_fault_of_the_tests_ends_the_run_at_once(shared: Path, gate: str, status: str, code: str, words: str) -> None:
     gates = lambda names, *a: [GateResult("hygiene", PASS), GateResult(gate, status, [Finding(code, "look")])]

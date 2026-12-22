@@ -184,7 +184,7 @@ def test_ci_leaves_out_the_calibration_only_for_a_factory_that_passed_it(here: P
     names = [s.get("name") for s in steps]
     calibrate, save = names.index("The gates must catch every planted bug"), names.index("Mark it as passed")
     restore = next(s for s in steps if s.get("id") == "passed")
-    assert steps[calibrate]["if"].startswith("steps.passed.outputs.cache-hit != 'true'") and "./modus calibrate &&" in steps[calibrate]["run"]
+    assert "(steps.passed.outputs.cache-hit != 'true' ||" in steps[calibrate]["if"] and "./modus calibrate &&" in steps[calibrate]["run"]
     assert save > calibrate and "always()" not in steps[save]["if"]
     assert steps[save]["with"]["key"] == restore["with"]["key"] and "restore-keys" not in restore["with"]
 

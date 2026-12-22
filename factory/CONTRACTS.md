@@ -83,8 +83,8 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0; a register, memory or macro clocked by anything but the rising edge of `clk`, `clk` used for anything but clocking, a register that loads data without a clock or is reset by anything but `rst_n` or another register; a module that the top does not contain |
 | `budget` | Synthesised cell count above `max_cells * (1 - macro_area / die_area)`; unknown macro; `info.yaml` tiles or clock different from policy. Reports cells, flops and macro count. This is a pre-layout estimate; `gds_check` has the real number |
 | `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. Of `test/scenarios/`, it runs those of the package being judged and of landed packages, and names the others as `left_out`; without a package it runs all, as `./modus goals` does. `mutation` uses the same ones. No scenarios is an `error` |
-| `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove`. A planted bug that does not apply is the error `BUG_STALE`, a fault of the manifest and not of the design |
-| `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed |
+| `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove`. A planted bug that does not apply is the error `BUG_STALE`, a fault of the manifest and not of the design. One entry, with its cover task and planted bugs, gets 30 minutes in total; after that it is `PROOF_TIMEOUT`. With the engines `abc pdr` and `abc bmc3`, which name no property, the assertions are counted in the design that SBY read |
+| `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed, each with a line in `src/` and with `reached`: whether any scenario gives the changed bit the other value |
 | `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
 | `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later; `isa_defs.vh` is included above a module, never inside it |
@@ -143,10 +143,25 @@ Yosys makes the mutants from the same netlist. First each is compared with the d
 registers, memories and macros may hold anything, the same in both. A mutant that is equal then is equal for all
 time, and is replaced by another one (`proven_equal`). One that differs is only *possibly* different.
 
+Then the design runs all scenarios. This also shows which scenarios give the bit that a mutant changes the value
+that it changes, at any clock edge. Only those can notice the mutant, so only those run on it, and those that
+rejected most mutants so far run first. The report calls a survivor that no scenario gives that value not `reached`.
+That is information; the rate does not depend on it.
+
 A mutant that no scenario rejects, and that changes no waveform, is searched for a difference from reset for
 `equivalence_depth` cycles. If there is none, it leaves the rate as `no_difference_within_depth`, which is bounded
-and not proved. If there is one, or the search takes longer than `equivalence_timeout_s`, it survives, and the
-report says which. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails, the result is an `error`.
+and not proved. If there is one, it survives. If the search takes longer than `equivalence_timeout_s`, the gate
+tries once more, for the same time, to prove the mutant equal for all time after a reset, with the contents of
+memories cut open. Only `Property proved` counts (`proven_equal`); otherwise the mutant survives, and the report says
+why. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails,
+the result is an `error`.
+
+In this search both copies start with the same unknown registers. A register that reset leaves unknown also holds
+such a value, the same in both, in the first cycle after reset. Garbage from before the reset could otherwise pass
+through the change into that register, a difference that no scenario can show, because the oracle accepts no pin that
+depends on garbage. `reset_state.py` finds these registers by calculating with 0, 1 and x: it takes only those that
+are x whatever the pins do, and leaves every other register to the search. So a mutant that removes a reset still
+differs. The search holds reset until no more registers get a fixed value from it, which is one cycle in most designs.
 
 ## Test bench and scenario
 
@@ -315,7 +330,9 @@ able to judge, and it must reject at least one scenario of each bench; those it 
 program that the builder still has to write is replaced by one empty word.
 
 A builder's run ends at once as `blocked` with "the tests need work" if `mutation` is the only gate that
-fails, and with "the proofs need work" if `formal` ends with `BUG_STALE`: no builder may change either.
+fails, and with "the proofs need work" if only `formal` fails and finds nothing but `BUG_STALE`, `BUG_NOT_CAUGHT`,
+`PROOF_EMPTY` or `PROOF_TIMEOUT`: no builder may change either. `PROOF_FAILED` and `COVER_NOT_REACHED` go back to the
+builder, because a wrong design or one in which nothing happens causes them.
 
 Before accepting, the loop also runs the tests of every package that landed earlier (`regression`).
 
