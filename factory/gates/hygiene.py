@@ -318,7 +318,7 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
         if code.text(i) in scopes:
             message = f"reference into another module through `{code.text(i)}.`; connect a port instead"
             found.append((code.tokens[i].line, "HYG_HIERARCHY", message))
-    for i in code.macro_types():
+    for i in code.macro_types(macros):
         message = f"write out the module or type: {code.text(i)} hides what {code.text(i + 1)} is"
         found.append((code.tokens[i].line, "HYG_AMBIGUOUS", message))
     if not code.balanced():
