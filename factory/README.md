@@ -112,8 +112,10 @@ You can run several packages at once, each in its own terminal.
 
 "The tests need work" means that everything else passed, but some planted bugs went unnoticed. Run the
 verifier again (`./modus run W7 --role verifier`) for stronger scenarios. If a place that `ESCALATION.md` names
-is logic that nothing asks for, the design is at fault instead: run the builder again. "The proofs need work" means that
-`formal/manifest.yaml` plants a bug in text that the design does not have; correct the quote and sign it.
+is logic that nothing asks for, the design is at fault instead: run the builder again. `reached: false` in the
+report means that no scenario gives the bit the value that would matter. "The proofs need work" means that a planted bug
+is not caught or quotes text that the design does not have, or that a proof has no assertion or takes longer than 30
+minutes with its cover task and bugs. Correct `formal/` and sign it.
 The rejected design is in the run's folder, under `attempt-N/candidate/`.
 
 **To sign a verifier's branch:**
@@ -185,7 +187,7 @@ equivalent. A session can end slightly above its limit, and several runs at once
   those, so that is where your reading time counts most.
 - **Bugs that only show late.** The mutation gate calls a planted bug harmless when it finds no difference
   within a fixed number of clock cycles (40). That is bounded, not proved for all time. The report lists these
-  bugs. Those it calls `proven_equal` are proved.
+  bugs; one in the high bits of a long counter is an example. Those it calls `proven_equal` are proved.
 - **Bugs that depend on luck at power-up.** Registers start unknown, at 0, at 1 and at a few random values. The
   random ones differ in every run, so a `sim` gate that passed once can fail later. That is a real bug: repeat it
   with the seed from the message, `./modus gate sim --seed N`.
