@@ -40,18 +40,21 @@ _STATEMENT_ENDS = frozenset(
     "; ) begin end generate endgenerate endmodule endcase endfunction endtask else".split()
 )
 _TAKES_NAME = frozenset("`define `undef `ifdef `ifndef `elsif `default_nettype".split())
+# Directives and their arguments, in tokens. A `define takes the rest of its line. An `include stays.
+_DIRECTIVE_TOKENS = {"`include": 2, "`default_nettype": 2, "`timescale": 6, "`ifndef": 2, "`endif": 1}
+_BLOCK_WORDS = frozenset({"begin", "generate"} | {word for word in KEYWORDS if word.startswith("end")})
 _DECLARES_MODULE = frozenset("module macromodule interface program package class".split())
 
 _LEX = re.compile(
     r"""(?P<space>\s+)
       | (?P<comment>//[^\n]*|/\*.*?\*/)
       | (?P<string>"(?:\\[^\n]|[^"\\\n])*")
-      | (?P<attribute>\(\*(?!\s*\)))
+      | (?P<attribute>\(\*(?![ \t]*\)))
       | (?P<escaped>\\[^\s]+)
       | (?P<ident>[A-Za-z_][\w$]*)
       | (?P<system>\$[\w$]*)
       | (?P<directive>`[A-Za-z_]\w*)
-      | (?P<number>\d[\d_]*|'[sS]?[bodhBODH]\s*[\w?]+|'[01xXzZ])
+      | (?P<number>\d[\d_]*|'[sS]?[bodhBODH][ \t]*[\w?]+|'[01xXzZ])
       | (?P<op>``|===|!==|::|[=!<>]=|.)""",
     re.X | re.S,
 )
@@ -102,6 +105,28 @@ class Scan:
                     name += 1
                 found[self.text(name).removeprefix("\\")] = name  # \\x and x are the same name
         return found
+
+    @functools.cached_property
+    def code(self) -> Scan:
+        """The same without directives. They may stand in the middle of a statement, and rules that look at the
+        neighbours of a token must see the neighbours that the tools see."""
+        kept, skip_to, define_line = [], 0, 0
+        for i, token in enumerate(self.tokens):
+            if i < skip_to or token.line == define_line:
+                continue
+            if token.text == "`define":
+                define_line = token.line
+                continue
+            length = _DIRECTIVE_TOKENS.get(token.text, 0)
+            skip_to = i + length
+            if not length or token.text == "`include":
+                kept.append(token)
+        return Scan(kept)
+
+    def ends_statement(self, i: int) -> bool:
+        """True if a new statement or item can begin after token `i`."""
+        label = self.is_name(i) and self.text(i - 1) == ":" and self.text(i - 2) in _BLOCK_WORDS
+        return label or self.text(i) in _BLOCK_WORDS or self.text(i) in (";", "`include")
 
     @functools.cached_property
     def _brackets(self) -> tuple[dict[int, int], dict[int, int]]:
@@ -168,7 +193,12 @@ class Scan:
 
     def initialised_variables(self) -> Iterator[int]:
         """Indices of variable declarations with an initial value, which silicon does not have."""
+        header = 0  # the end of the last parameter list of a module: only its first entry must say `parameter`
         for i, token in enumerate(self.tokens):
+            if token.text == "#" and self.text(i + 1) == "(" and self._in_module_header(i):
+                header = max(header, self.close(i + 1))
+            if i < header:
+                continue
             typed = token.kind == "ident" and token.text in _VARIABLE_TYPES
             custom = self.is_name(i) and self.starts_statement(i) and self.is_name(i + 1)
             if not (typed or custom):
@@ -267,7 +297,7 @@ def scan(text: str) -> Scan:
             elif kind == "op" and body in ("`", "\\"):
                 problem(f"stray {body}: tools disagree on what follows")
             elif body == "'" and after not in "({":
-                problem("' without the digits of a number")
+                problem("' without the digits of a number on the same line")
             elif result.text(len(result.tokens) - 2) == "`define" and after == "(":
                 problem(f"macro {body} takes arguments; use a function or a parameter", "HYG_MACRO")
         line += body.count("\n")

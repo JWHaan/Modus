@@ -18,3 +18,11 @@ OPT = "opt -keepdc -nodffe -nosdff\n"
 def netlist_script(design: Design) -> str:
     """Yosys commands that turn the source into one flat module of simple cells."""
     return read_design_script(design) + f"proc -norom\nflatten\n{OPT}techmap -map {MAPS}/pmux.v t:$pmux\n{OPT}"
+
+
+def simulated_script(design: Design) -> str:
+    """The same for `sim`, with resets and memory writes as multiplexers in front of plain registers.
+
+    Verilog writes them as `if`, where a simulator takes an unknown condition for false and hides it.
+    """
+    return netlist_script(design) + f"async2sync\ndffunmap\nmemory_map -keepdc\n{OPT}"

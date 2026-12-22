@@ -36,7 +36,7 @@ from factory.gates.common import (
     yosys,
 )
 from factory.gates.hygiene import require_clean_rtl
-from factory.gates.netlist import YOSYS_TIMEOUT_S, netlist_script
+from factory.gates.netlist import YOSYS_TIMEOUT_S, simulated_script
 from factory.result import Finding
 
 TB = env.REPO / "factory" / "fixtures" / "tb" / "tb.v"
@@ -195,7 +195,7 @@ def _starts(ctx: Context) -> list[Start]:
 
 def _netlist(ctx: Context, design: Design, work: Path) -> Path:
     path = work / "netlist.v"
-    yosys(ctx, work, netlist_script(design) + f"write_verilog -noattr {path}\n", YOSYS_TIMEOUT_S, "netlist")
+    yosys(ctx, work, simulated_script(design) + f"write_verilog -noattr {path}\n", YOSYS_TIMEOUT_S, "netlist")
     return path
 
 

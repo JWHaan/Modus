@@ -157,6 +157,37 @@ escaped_name:
     - {file: src/top.v, find: ") player (", replace: ") \\player ("}
   expect: {gate: hygiene, code: HYG_ESCAPED}
 
+number_split_over_two_lines:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_player.v, find: "  pin_table table_i (", replace: "`define SPARE 1'b\n  initial left = 10'd0;\n  pin_table table_i ("}
+  expect: {gate: hygiene, code: HYG_AMBIGUOUS}
+
+module_name_from_a_macro:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - {file: src/pin_table.v, find: "module pin_table (", replace: "`define BLOCK pin_table\nmodule `BLOCK ("}
+  expect: {gate: hygiene, code: HYG_AMBIGUOUS}
+
+floating_value_behind_a_definition:
+  base: designs/serial_player
+  gates: [hygiene]
+  patch:
+    - file: src/pin_player.v
+      find: "  pin_table table_i ("
+      replace: |
+        reg [3:0] op;
+          always @* casez (step)
+            7'd126:  op = 4'd6;
+            default: op = rst_n ?
+        `define SPARE 1,
+              4'b???? : 4'd0;
+          endcase
+          pin_table table_i (
+  expect: {gate: hygiene, code: HYG_FLOATING}
+
 tool_reaches_the_judge:
   base: acceptance
   gates: [hygiene]
@@ -230,6 +261,14 @@ clock_from_a_pin:
           always @(posedge ui_in[0]) seen <= ena;
           always @(posedge clk) held <= seen;
           assign uo_out  = {3'd0, tx, 3'd0, held};
+  expect: {gate: structure, code: CLOCK}
+
+clock_read_as_a_value:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure]
+  patch:
+    - {file: src/pin_player.v, find: "  always @(posedge clk) begin", replace: "  reg phase;\n  always @(posedge clk) phase <= clk;\n  always @(posedge clk) begin"}
+    - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      if (phase) pins <= row[WIDTH-1:0];"}
   expect: {gate: structure, code: CLOCK}
 
 pin_resets_the_outputs_through_a_register:
@@ -323,6 +362,74 @@ reset_missing_where_simulation_hides_it:
   patch:
     - {file: src/pin_player.v, find: "  always @(posedge clk) begin", replace: "  reg stuck;\n  always @(posedge clk) if (step == 7'd126) stuck <= ~stuck;\n  always @(posedge clk) begin"}
     - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      if (stuck) pins <= IDLE;\n      else pins <= row[WIDTH-1:0];"}
+  expect: {gate: sim, code: PIN_UNDEFINED}
+
+do_not_care_clears_a_memory:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - file: src/pin_player.v
+      find: "  always @(posedge clk) begin"
+      replace: |
+        reg [3:0] op;
+          always @* case (step)
+            7'd126:  op = 4'h6;
+            default: op = 4'hx;  // do not care
+          endcase
+          reg [WIDTH-1:0] store [0:3];
+          always @(posedge clk) begin
+            store[step[1:0]] <= row[WIDTH-1:0];
+            if (op == 4'h6) store[step[1:0]] <= IDLE;
+          end
+          always @(posedge clk) begin
+    - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      pins <= store[step[1:0]];"}
+  expect: {gate: sim, code: PIN_UNDEFINED}
+
+do_not_care_resets_a_register:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - file: src/pin_player.v
+      find: "  always @(posedge clk) begin"
+      replace: |
+        reg [3:0] op;
+          always @* case (step)
+            7'd126:  op = 4'h6;
+            default: op = 4'hx;  // do not care
+          endcase
+          reg clear, stop;
+          always @(posedge clk) clear <= op == 4'h6;
+          always @(posedge clk or posedge clear) if (clear) stop <= 1'b1; else if (!rst_n) stop <= 1'b0;
+          always @(posedge clk) begin
+    - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      pins <= (stop && step > 7'd20) ? IDLE : row[WIDTH-1:0];"}
+  expect: {gate: sim, code: PIN_UNDEFINED}
+
+do_not_care_writes_the_memory_macro:
+  base: designs/serial_player
+  gates: [hygiene, lint, structure, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - file: src/pin_player.v
+      find: "  always @(posedge clk) begin"
+      replace: |
+        reg [3:0] op;
+          always @* case (step)
+            7'd126:  op = 4'h6;
+            default: op = 4'hx;  // do not care
+          endcase
+          wire first = step == 7'd1 && left > 10'd5;  // store all ones before the first word is needed
+          wire read = left < 10'd3;
+          wire wipe = op == 4'h6 && !first && !read;
+          wire [15:0] word;
+          RM_IHPSG13_1P_256x16_c2_bm_bist memory (
+              .A_CLK(clk), .A_MEN(1'b1), .A_WEN(first | wipe), .A_REN(read), .A_ADDR(8'd0), .A_DIN({16{first}}),
+              .A_DLY(1'b1), .A_DOUT(word), .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0),
+              .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
+          wire _unused = &{word[15:1], 1'b0};
+          always @(posedge clk) begin
+    - {file: src/pin_player.v, find: "      pins <= row[WIDTH-1:0];", replace: "      pins <= word[0] ? row[WIDTH-1:0] : IDLE;"}
   expect: {gate: sim, code: PIN_UNDEFINED}
 
 one_cycle_late:

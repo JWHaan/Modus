@@ -179,7 +179,7 @@ def check_rtl(ctx: Context) -> list[Finding]:
     macros, bad_macros = _check_macros(scans)
     scopes = set(_TEST_BENCH_SCOPES)
     for scan in scans.values():
-        scopes |= set(scan.modules) | {scan.text(inst) for _, inst in scan.instances()}
+        scopes |= set(scan.modules) | {scan.code.text(inst) for _, inst in scan.code.instances()}
     for name, scan in scans.items():
         findings += _check_scan(ctx, name, scan, macros, scopes)
     return findings + bad_macros
@@ -281,6 +281,10 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
         if attribute not in ctx.policy["hygiene"]["allowed_attributes"] and not macro_stub:
             found.append((line, "HYG_ATTRIBUTE", f"attribute (* {attribute} *) can hide or change logic"))
     declared = scan.modules
+    for i in declared.values():
+        if not scan.is_name(i):
+            message = "write the name of a module right after `module`, not in a macro or another file"
+            found.append((scan.tokens[i - 1].line, "HYG_AMBIGUOUS", message))
     for macro in sorted(set(declared) & set(policy_macros)):
         # The RTL gates use the trusted declaration, so nobody would see what else is in this file.
         trusted = verilog.scan(macro_file("stub", macro).read_text())
@@ -299,18 +303,28 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
             found.append((token.line, "HYG_CONSTRUCT", "token pasting (``) is not allowed: it hides names"))
         elif token.kind == "system" and token.text not in allowed_system:
             found.append((token.line, "HYG_SYSTEM_CALL", f"{token.text} is not in allowed_system_functions"))
-    for i in scan.undriven_values():
-        message = f"{scan.text(i)}: no wire in the chip floats, and synthesis would pick a value; ? is fine as a casez label"
-        found.append((scan.tokens[i].line, "HYG_FLOATING", message))
-    for i in scan.delays():
-        found.append((scan.tokens[i].line, "HYG_CONSTRUCT", "`#` delay: silicon does not have it (parameters are fine as #(...))"))
-    for i in scan.initialised_variables():
-        message = f"`{scan.text(i)}` declaration with an initial value: silicon does not have it; use rst_n"
-        found.append((scan.tokens[i].line, "HYG_INITIAL_VALUE", message))
-    for i in scan.hierarchical_references():
-        if scan.text(i) in scopes:
-            message = f"reference into another module through `{scan.text(i)}.`; connect a port instead"
-            found.append((scan.tokens[i].line, "HYG_HIERARCHY", message))
+    code = scan.code
+    in_definitions = verilog.Scan([token for *_, body in _definitions(scan) for token in body])
+    for part in (code, in_definitions):
+        for i in part.undriven_values():
+            message = f"{part.text(i)}: no wire in the chip floats, and synthesis would pick a value; ? is fine as a casez label"
+            found.append((part.tokens[i].line, "HYG_FLOATING", message))
+    for i in code.delays():
+        found.append((code.tokens[i].line, "HYG_CONSTRUCT", "`#` delay: silicon does not have it (parameters are fine as #(...))"))
+    for i in code.initialised_variables():
+        message = f"`{code.text(i)}` declaration with an initial value: silicon does not have it; use rst_n"
+        found.append((code.tokens[i].line, "HYG_INITIAL_VALUE", message))
+    for i in code.hierarchical_references():
+        if code.text(i) in scopes:
+            message = f"reference into another module through `{code.text(i)}.`; connect a port instead"
+            found.append((code.tokens[i].line, "HYG_HIERARCHY", message))
+    # Every file is a row of whole statements, so an `include cannot join two halves that look harmless.
+    for i, token in enumerate(code.tokens):
+        if token.text == "`include" and i and not code.ends_statement(i - 1):
+            found.append((token.line, "HYG_INCLUDE", "`include must stand between two statements, not inside one"))
+    if code.tokens and not code.ends_statement(len(code.tokens) - 1):
+        message = "a file must end where a statement ends: an `include would join it with what follows"
+        found.append((code.tokens[-1].line, "HYG_INCLUDE", message))
 
     found += _check_directives(ctx, name, scan, macros)
     found += _check_names(ctx, name, scan)
@@ -407,13 +421,13 @@ def _check_names(ctx: Context, name: str, scan: verilog.Scan) -> list[tuple[int,
     for part in Path(name).with_suffix("").parts[1:]:
         if word := protocol_word(part, words):
             found.append((1, "HYG_PROTOCOL_NAME", f"file name contains the protocol word {word!r}"))
-    blocks = set(scan.modules.values())
-    for module, instance in scan.instances():
-        blocks |= {module, instance}
-    for i, token in enumerate(scan.tokens):
+    code = scan.code
+    blocks = {code.tokens[i] for pair in code.instances() for i in pair}
+    blocks |= {scan.tokens[i] for i in scan.modules.values() if scan.is_name(i)}
+    for token in scan.tokens:
         if token.kind not in ("ident", "escaped", "directive") or token.text in verilog.KEYWORDS:
             continue
-        if word := protocol_word(token.text, words if i in blocks else signal_words):
+        if word := protocol_word(token.text, words if token in blocks else signal_words):
             message = f"{token.text} contains the protocol word {word!r}; no hardware may belong to one protocol"
             found.append((token.line, "HYG_PROTOCOL_NAME", message))
     return found

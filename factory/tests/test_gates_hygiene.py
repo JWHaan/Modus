@@ -103,6 +103,15 @@ endmodule""",
 module can_opener_off (input wire clk, input wire spill, input wire can_go, output reg respite);
   always @(posedge clk) respite <= spill & can_go;
 endmodule""".replace("can_opener_off", "scanner"),
+    "entries_of_a_parameter_list": """
+module a #(parameter int A = 1, int B = 2, logic [3:0] C = 4'd3) (input wire clk, output reg q);
+  always @(posedge clk) q <= (A == B) ^ C[0];
+endmodule""",
+    "directives_between_statements": """
+module a (input wire clk, output wire [3:0] y);
+`define LEVELS 4
+  b #(.N(`LEVELS)) u_b (.clk(clk), .y(y));
+endmodule""",
     "generate": """
 module a (input wire [3:0] x, output wire [3:0] y);
   genvar i;
@@ -167,6 +176,21 @@ BAD = {
     "protocol_word_for_modules": ("module can; endmodule", "HYG_PROTOCOL_NAME"),
     "unterminated_comment": ("module a; endmodule /* never closed", "HYG_AMBIGUOUS"),
     "continued_comment": ("module a; // hidden \\\nendmodule", "HYG_AMBIGUOUS"),
+    "number_on_two_lines": ("`define A 1'b\nmodule a; endmodule", "HYG_AMBIGUOUS"),
+    "word_hidden_in_a_number": ("module a; wire y;\n`define A 1'b\ninitial y = 1; endmodule", "HYG_CONSTRUCT"),
+    "star_on_two_lines": ("module a; always @(*\n) begin end endmodule", "HYG_AMBIGUOUS"),
+    "module_name_on_two_lines": ("module\n`define A 1\ncan_a; endmodule", "HYG_AMBIGUOUS"),
+    "module_name_from_macro": ("`define A b\nmodule `A ; endmodule", "HYG_AMBIGUOUS"),
+    "module_without_a_name": ("module a; endmodule module", "HYG_AMBIGUOUS"),
+    "label_that_is_none": (
+        "module a; reg y; always @* casez (x) 1'b1: y = c ?\n`define A 1,\n1'b? : 1'b0; endcase endmodule", "HYG_FLOATING"),
+    "floating_macro": ("`define A 1'b?\nmodule a; endmodule", "HYG_FLOATING"),
+    "protocol_instance_on_two_lines": ("module a; shifter\n`define A 1\nu_can (.x(y)); endmodule", "HYG_PROTOCOL_NAME"),
+    "look_into_instance_on_two_lines": (
+        "module a; b u_b (.x(y)); wire z = u_b\n`define A 1\n.secret; endmodule", "HYG_HIERARCHY"),
+    "declared_value_on_two_lines": ("module a; state_t\n`define A 1\ns = IDLE; endmodule", "HYG_INITIAL_VALUE"),
+    "declared_value_after_parameters": (
+        "module a #(parameter int A = 1, int B = 2) (output logic q = 1'b0); endmodule", "HYG_INITIAL_VALUE"),
     "carriage_return": ("module a; // hidden \r initial x = 1;\nendmodule", "HYG_AMBIGUOUS"),
 }  # fmt: skip
 
@@ -303,6 +327,26 @@ def test_include_names_no_folder(tmp_path: Path) -> None:
         assert codes(root) == {"HYG_INCLUDE"}
 
 
+@pytest.mark.parametrize("before, included", [
+    ("module\n", f"{MACRO}\n"),  # the name of a trusted memory, for a model of its own
+    ("module b; endmodule\n", "module\n"),
+    ("module b; endmodule module c (input wire x);\n", "wire y = u_b\n"),
+    ("module b; endmodule module c (input wire x); wire y = u_b\n", ".secret;\n"),
+])  # fmt: skip
+def test_include_joins_only_whole_statements(tmp_path: Path, before: str, included: str) -> None:
+    root = project(tmp_path, HEAD + before + '`include "part.vh"\n (input wire a); endmodule')
+    (root / "src" / "part.vh").write_text(included)
+    assert "HYG_INCLUDE" in codes(root)
+
+
+def test_include_between_statements(tmp_path: Path) -> None:
+    include = '\n`include "part.vh"\n'
+    text = f"module a (input wire x, output reg y);{include}always @* begin : both{include}y = x; end\nendmodule : a"
+    root = project(tmp_path, HEAD + include + text)
+    (root / "src" / "part.vh").write_text("`ifndef PART_VH\n`define PART_VH\nlocalparam A = 1;\n`endif\n")
+    assert codes(root) == set()
+
+
 def test_macro_has_one_value(tmp_path: Path) -> None:
     """Tools read the files in another order, so with two definitions they build different chips."""
     root = project(tmp_path, HEAD + "`define HOLD 1\nmodule a; endmodule")
@@ -367,10 +411,10 @@ def test_no_escaped_names(tmp_path: Path, text: str) -> None:
 def test_scan_takes_linear_time() -> None:
     """The scan runs in the process that judges, which has no time limit. These took minutes."""
     started = time.monotonic()
-    for text in ("(", "[(", "(* a, ", "reg [", "reg a, ", "\"\\\n", "`define A ("):
+    for text in ("(", "[(", "(* a, ", "reg [", "reg a, ", "\"\\\n", "`define A (", "module a #("):
         result = scan(text * 40_000)
         list(result.initialised_variables()), list(result.delays()), list(result.undriven_values())
-        list(_definitions(result))
+        list(_definitions(result)), list(result.code.instances())
     assert time.monotonic() - started < 60
 
 
