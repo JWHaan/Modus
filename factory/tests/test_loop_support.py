@@ -1,8 +1,10 @@
 """A throwaway project and stand-ins for the paid parts of the loop."""
 from __future__ import annotations
 
+import random
 import re
 import shutil
+import zlib
 from pathlib import Path
 
 import pytest
@@ -82,6 +84,18 @@ def edit(rel: str, text: str):
 
 GOOD = edit("tools/a.py", "good\n")
 BAD = edit("tools/a.py", "bad\n")
+
+
+def chunk(kind: bytes, body: bytes) -> bytes:
+    return len(body).to_bytes(4) + kind + body + zlib.crc32(kind + body).to_bytes(4)
+
+
+def png(size: int, pixels: bytes | None = None, extra: bytes = b"") -> bytes:
+    """A grey PNG of noise, `size` pixels wide and high. Noise does not shrink, so it has about size * size bytes."""
+    rows = b"".join(b"\0" + random.Random(y).randbytes(size) for y in range(size))
+    head = size.to_bytes(4) * 2 + bytes([8, 0, 0, 0, 0])
+    data = zlib.compress(rows) if pixels is None else pixels
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + extra + chunk(b"IDAT", data) + chunk(b"IEND", b"")
 
 
 class FakeGates:

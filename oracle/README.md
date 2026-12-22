@@ -139,4 +139,6 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `uart_sender` | `data` | `cycles_per_bit`, `bytes`; frame format as in the checker, `baud_offset_percent`, `delay_cycles` |
 
 Call `await oracle.peers.start(dut, peers)` before reset ends. A peer answers one cycle after the level it saw.
+A bit of `ui_in` that no peer owns keeps its level, or becomes 0 if it is still undefined. The call
+may come at time 0, and right after the bench wrote to `ui_in`: it waits, without using time, until that has arrived.
 Several peers may run at once, but no two may drive the same pin, so an I2C bus takes one target.

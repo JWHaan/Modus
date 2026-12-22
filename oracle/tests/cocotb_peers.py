@@ -16,6 +16,8 @@ SCL, SDA = 2, 3
 async def begin(dut):
     dut.rst_n.value = 0
     cocotb.start_soon(Clock(dut.clk, 16_666, unit="ps").start())
+    if "ui_in" in CASE:
+        dut.ui_in.value = CASE["ui_in"]
     await peers.start(dut, CASE["peers"])
     await ClockCycles(dut.clk, 4)
     dut.rst_n.value = 1

@@ -90,7 +90,9 @@ packages:
     gates: [hygiene, generated, flow, lint, structure, budget, sim, formal, acceptance, mutation]
     tests: ["test/top"]
     verifier_writes: ["test/scenarios/**", "test/tb/**"]
-    done_when: A program loads through pins and runs; reload after reset works.
+    done_when: >-
+      A program loads through pins and runs; a second program, loaded later without a reset, runs as well.
+      The pinout in info.yaml and docs/info.md describe this chip, not the template's adder.
   W8:
     title: Physical build
     needs: [W0, W7]
@@ -138,7 +140,8 @@ packages:
     done_when: >-
       uart.asm (configurable baud, 8N1, TX and RX), spi.asm (full duplex, modes 0 to 3) and i2c.asm
       (start, stop, ACK, NACK, clock stretching) pass the oracle in RTL and gate-level simulation, with
-      timing certificates. `./modus goals` lists every feature that a scenario must cover.
+      timing certificates. `./modus goals` lists every feature that a scenario must cover; factory/CONTRACTS.md,
+      "What a tag needs", says how. What uart.asm and spi.asm receive, they send again.
   W13:
     title: Surprise protocols, written blind from public documentation only
     needs: [W12]
@@ -166,4 +169,6 @@ packages:
     hides: []
     gates: [hygiene, claims]
     tests: []
-    done_when: A newcomer can follow it, and every claim links to a test or proof.
+    done_when: >-
+      A newcomer can follow it, and every claim links to a test or proof. README.md and docs/info.md describe
+      the project as it is now. The layout picture is a PNG file.

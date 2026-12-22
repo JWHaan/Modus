@@ -210,5 +210,5 @@ def test_the_weekly_run_has_a_ci_job_for_itself() -> None:
     job = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]["gates"]
     for command, part in {"mutate": "mutation", "calibrate": "gates", "pytest": "gates", "gate --design": "gates"}.items():
         (step,) = [s for s in job["steps"] if command in s.get("run", "")]
-        assert step["if"] == f"matrix.part == '{part}'"
+        assert step["if"].split(" && ")[0] == f"matrix.part == '{part}'"
     assert job["timeout-minutes"] * 60 >= 1.5 * env.policy()["mutation"]["timeout_s"]

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -83,6 +84,29 @@ def build_prompt(template: str, package: dict, role: str, diff: str, results: li
         marker=f"UNTRUSTED-DIFF-{secrets.token_hex(8)}",
         diff=diff,
     )
+
+
+def is_picture(data: bytes) -> bool:
+    """A PNG file that is sound from its first to its last byte, so that the reviewer can open it.
+
+    Anything else is shown as text, because something may be hidden behind the first bytes of a picture.
+    """
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    kinds, pixels, at = [], zlib.decompressobj(), 8
+    while at < len(data):
+        size, kind = int.from_bytes(data[at:at + 4]), data[at + 4:at + 8]
+        body, end = data[at + 8:at + 8 + size], at + 12 + size
+        if end > len(data) or int.from_bytes(data[end - 4:end]) != zlib.crc32(kind + body):
+            return False
+        kinds.append(kind)
+        try:
+            for i in range(0, size if kind == b"IDAT" else 0, 4096):  # in small pieces: it may unpack to gigabytes
+                pixels.decompress(body[i:i + 4096])
+        except zlib.error:
+            return False
+        at = end
+    return kinds[:1] == [b"IHDR"] and kinds[-1] == b"IEND" and pixels.eof and not pixels.unused_data
 
 
 def judge(review: Review) -> GateResult:
