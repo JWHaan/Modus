@@ -3,6 +3,8 @@ name: guard
 # It reads git objects only and never runs code from the pull request.
 on:
   pull_request_target:
+    branches: [main] # with another base, that branch would supply the rules
+    types: [opened, synchronize, reopened, edited] # edited: the base of a pull request can change
   push:
     branches: [main]
 
@@ -30,8 +32,9 @@ jobs:
         run: |
           git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
             fetch --no-tags origin "refs/pull/${{ github.event.pull_request.number }}/head"
-      - name: Protected files need a human signature
+      - name: Everything but package work needs a human signature
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: ./modus guard --base "$BASE" --head "$HEAD"
+          LINEAR: ${{ github.event_name == 'push' && '--linear' || '' }} # a push may not drop commits
+        run: ./modus guard --base "$BASE" --head "$HEAD" $LINEAR

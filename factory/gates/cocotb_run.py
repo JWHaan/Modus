@@ -1,6 +1,8 @@
 """Builds or runs one cocotb simulation. Started as a confined subprocess by the `sim` gate.
 
 usage: python -P cocotb_run.py build|test CONFIG.json
+
+The repository, which holds the test benches, comes last on the import path; cocotb hands that path on.
 """
 from __future__ import annotations
 
@@ -59,4 +61,5 @@ def test(config: dict) -> None:
 
 
 if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
     {"build": build, "test": test}[sys.argv[1]](json.loads(Path(sys.argv[2]).read_text()))

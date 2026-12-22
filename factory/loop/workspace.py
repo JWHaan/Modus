@@ -21,6 +21,8 @@ from factory.result import Finding
 # candidate is judged. Cargo's `target` counts only beside a Cargo.toml.
 _CACHES = {"__pycache__", ".pytest_cache", ".DS_Store"}
 _MAX_WALK = 50_000
+_MAX_PATH = 200
+_PLAIN_NAME = re.compile(r"[ -~]+")  # printable ASCII
 
 
 def git(
@@ -29,7 +31,7 @@ def git(
     """Run git on a trusted repository. Any exit code not in `ok` raises ToolError."""
     full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     full.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", **(env or {})})
-    cmd = ["git", "-c", "core.quotePath=false", *map(str, args)]
+    cmd = ["git", "-c", "core.quotePath=false", "-c", "core.precomposeUnicode=false", *map(str, args)]
     try:
         proc = subprocess.run(cmd, cwd=repo, env=full, input=stdin, capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -106,6 +108,20 @@ def remove(root: Path, patterns: list[str]) -> list[str]:
     for rel in gone:
         _unlink(root, rel)
     return gone
+
+
+def hidden_from_tools(root: Path, package: dict) -> list[Path]:
+    """The package's hidden paths in a tree under judgement, if the package writes programs that run here.
+
+    Those programs could read and print them. RTL and protocol programs cannot, and their tests may
+    need the hidden part, such as the model that the RTL is compared with.
+    """
+    if not any(p.startswith(("tools/", "model/")) for p in package.get("writes", [])):
+        return []
+    found = [p.removesuffix("/**") for p in package.get("hides", [])]
+    if odd := [p for p in found if "*" in p]:
+        raise ToolError(f"cannot hide {odd[0]} from a program: only a file or a whole folder")
+    return [root / p for p in found]
 
 
 def _unlink(root: Path, rel: str) -> None:
@@ -221,7 +237,14 @@ class Workspace:
                 if count > _MAX_WALK:
                     violations.append(Finding("TOO_MANY_FILES", f"the workspace has more than {_MAX_WALK} entries"))
                     return
-                info = entry.stat(follow_symlinks=False)
+                if len(rel) > _MAX_PATH:
+                    yield rel, f"a path of more than {_MAX_PATH} characters"
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError as exc:
+                    yield rel, f"not readable ({exc.strerror})"
+                    continue
                 if stat.S_ISDIR(info.st_mode):
                     stack.append(rel)
                 elif stat.S_ISLNK(info.st_mode):
@@ -230,8 +253,9 @@ class Workspace:
                     yield rel, "a special file"
                 elif info.st_nlink > 1:
                     yield rel, "a hard link"
-                elif not rel.isprintable() or "\\" in rel:
-                    yield rel, "named with unprintable characters or a backslash"
+                elif rel not in self._baseline and (not _PLAIN_NAME.fullmatch(rel) or set(rel) & set("\\:~")):
+                    # Git refuses some of these names, and others mean different files on other systems.
+                    yield rel, "named with something else than plain ASCII, or with a backslash, colon or tilde"
                 else:
                     yield rel, None
 

@@ -176,7 +176,7 @@ def yosys(ctx: Context, work: Path, script: str, timeout: float, name: str = "yo
     (work / f"{name}.ys").write_text(script)
     proc = env.run(
         [env.tool("yosys"), "-Q", "-T", "-s", work / f"{name}.ys"],
-        cwd=ctx.root, timeout=timeout, writable=[work],
+        cwd=ctx.root, timeout=timeout, writable=[work], readable=[ctx.out],
     )
     (work / f"{name}.log").write_text(proc.output)
     if proc.timed_out:

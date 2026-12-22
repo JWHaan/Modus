@@ -9,6 +9,7 @@ toolchain:
   python: "3.11"
   rust: "1.100"                   # major.minor of the compiler that builds tools/asm
   template_commit: 3b87b05b738e62103995470f655c4d218d6407fb
+  template_src: 9e2daf6954daaffe248f4e5a0af7eeb58c7440c0  # git tree of src/ before the first RTL landed
   pdk: ihp-sg13cmos5l
   tt_action: ttihp27a
 
@@ -32,12 +33,17 @@ protected:
   - "LICENSE"
   - "**/conftest.py"
   - "**/pytest.ini"
+  - "**/.pytest.ini"
+  - "**/pytest.toml"
+  - "**/.pytest.toml"
   - "**/pyproject.toml"
   - "**/tox.ini"
   - "**/setup.cfg"
   - "**/sitecustomize.py"
   - "**/usercustomize.py"
   - "**/*.pth"
+  - "**/__pycache__/**"
+  - "**/*.pyc"
   - "**/.cargo/**"
   - "**/build.rs"
   - "**/rust-toolchain*"

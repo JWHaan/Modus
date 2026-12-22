@@ -6,7 +6,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-import yaml
 
 from factory import env
 from factory.gates import REGISTRY
@@ -34,7 +33,7 @@ def says(path: str, word: str) -> str:
 @pytest.fixture
 def shared(repo: Path) -> Path:
     """A has landed and its tests exist; B and C write to the same folder."""
-    write(repo, "factory/packages.yaml", yaml.safe_dump({"packages": {"A": A, "B": B, "C": C}}))
+    write(repo, "factory/packages.yaml", json.dumps({"packages": {"A": A, "B": B, "C": C}}))  # safe_dump would write aliases
     write(repo, "test/a/test_a.py", says("tools/a.py", "alpha"))
     write(repo, "test/c/test_c.py", says("tools/a.py", "gamma"))
     write(repo, "tools/a.py", "alpha\n")

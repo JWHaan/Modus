@@ -30,6 +30,10 @@ time.sleep(60)
 """
 
 
+def confined(writable: Path, token: str) -> list[str]:
+    return [env.SANDBOX, "-p", env._profile(env.Box([], [], [writable], []), token)]
+
+
 def wait_for(path: Path) -> int:
     for _ in range(200):
         if path.exists() and path.read_text():
@@ -69,7 +73,7 @@ def test_a_confined_process_that_hides_its_origin_is_found(ws: Path) -> None:
     kind = "bare" if sys.platform == "darwin" else "plain"
     command = [sys.executable, "-c", DETACH, str(pid_file), kind]
     if sys.platform == "darwin":
-        command = [env.SANDBOX, "-p", env._profile([ws]), *command]
+        command = [*confined(ws, "somebody"), *command]
     subprocess.run(command, env={**os.environ, leftovers.MARKER: "token-1"}, check=True)
     pid = wait_for(pid_file)
     time.sleep(0.2)
@@ -90,11 +94,11 @@ def test_other_processes_are_left_alone(tmp_path: Path, ws: Path) -> None:
         subprocess.Popen([*sleep, f"{leftovers.MARKER}=token-10"], cwd=ws),
     ]
     if sys.platform == "darwin":
-        for writable in ([other], [tmp_path]):  # a different session, and a sandbox around everything
-            bystanders.append(subprocess.Popen([env.SANDBOX, "-p", env._profile(writable), *sleep], cwd=ws))
+        for writable in (other, tmp_path):  # a different session, and a sandbox around everything
+            bystanders.append(subprocess.Popen([*confined(writable, "token-10"), *sleep], cwd=ws))
     time.sleep(0.5)
     try:
-        assert leftovers.stop("token-1", ws, tmp_path) == []
+        assert leftovers.stop("token-1", ws, tmp_path) == leftovers.stop("token-1") == []
         assert all(p.poll() is None for p in bystanders)
     finally:
         for p in bystanders:

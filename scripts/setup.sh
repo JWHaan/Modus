@@ -11,19 +11,19 @@ for c in python3.11 python3; do
   [ -n "$PY" ] && break
   if command -v "$c" >/dev/null && [ "$("$c" -c 'import sys; print("%d.%d" % sys.version_info[:2])')" = 3.11 ]; then PY=$c; fi
 done
-if [ ! -x .venv/bin/python ]; then
-  if [ -n "$PY" ]; then "$PY" -m venv .venv
+if [ ! -x .venv/bin/python ]; then # -I below: never import from the files in this folder
+  if [ -n "$PY" ]; then "$PY" -I -m venv .venv
   elif command -v uv >/dev/null; then uv venv -q --seed --python 3.11 .venv
   else echo "Python 3.11 is required" >&2; exit 1; fi
 fi
-if .venv/bin/python -m pip --version >/dev/null 2>&1; then
-  .venv/bin/python -m pip install -q --disable-pip-version-check -r factory/requirements.txt
+if .venv/bin/python -I -m pip --version >/dev/null 2>&1; then
+  .venv/bin/python -I -m pip install -q --disable-pip-version-check -r factory/requirements.txt
 else
   uv pip install -q --python .venv/bin/python -r factory/requirements.txt
 fi
 [ "${1:-}" = --python ] && exit 0
 
-pin() { .venv/bin/python -c "import yaml; t = yaml.safe_load(open('factory/policy.yaml'))['toolchain']; print($1)"; }
+pin() { .venv/bin/python -I -c "import yaml; t = yaml.safe_load(open('factory/policy.yaml'))['toolchain']; print($1)"; }
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) plat=darwin-arm64 ;;
   Linux-x86_64) plat=linux-x64 ;;

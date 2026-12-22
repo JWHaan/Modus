@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from factory import env
+from factory.loop.workspace import hidden_from_tools
 from factory.result import FAIL, PASS, Finding, GateResult
 
 NAME = "tests_red"
@@ -21,13 +22,14 @@ def tests_red(root: Path, out: Path, package: dict) -> GateResult:
     report = out / "tests_red.xml"
     report.unlink(missing_ok=True)
     # The same surroundings as the acceptance gate gives these tests later.
-    options = ["-P", "-m", "pytest", "-c", "/dev/null", f"--rootdir={root}", "--import-mode=importlib"]
+    options = ["-P", env.LAUNCH, "pytest", "-c", "/dev/null", f"--rootdir={root}", f"--confcutdir={root}", "--import-mode=importlib"]
     proc = env.run(
         [env.PYTHON, *options, "-q", "-p", "no:cacheprovider", f"--basetemp={out / 'tmp'}", f"--junitxml={report}", *paths],
         cwd=root,
         timeout=_TIMEOUT_S,
         writable=[out],
-        env=env.clean_env(PYTHONPATH=str(env.REPO), MODUS_ROOT=str(root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"),
+        hidden=hidden_from_tools(root, package),
+        env=env.clean_env(MODUS_ROOT=str(root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"),
     )
     log = out / "tests_red.log"
     log.write_text(proc.output)

@@ -12,7 +12,8 @@ So:
 1. **Judge from trusted code.** Gates, oracle and tests come from the committed `main`, never from
    the candidate. The candidate is an overlay of allowed files on a clean export of `main`.
 2. **Candidate code never runs in a process that decides.** Simulation writes a waveform; a separate
-   process reads it and judges. Trusted tests call candidate tools as subprocesses.
+   process reads it and judges. Trusted tests call candidate tools as subprocesses. All of it is
+   confined, see "Confinement".
 3. **Fail closed.** A missing tool, crash, timeout, empty test set, skipped test, unparsable report
    or missing required gate blocks exactly like a failure. Nothing is ever "skipped, so OK".
 4. **Every check is itself tested** against a planted defect that it must catch.
@@ -32,6 +33,28 @@ So:
 
 Python 3.11, standard library plus PyYAML. cocotb only inside simulation processes. Tests use pytest,
 live in `factory/tests/` and `oracle/tests/`, and never skip.
+
+## Confinement
+
+`env.run(cmd, writable=[...])` runs a command under `sandbox-exec` on macOS and `bwrap` (bubblewrap) on
+Linux, also on GitHub. If neither works, the check is an `error`; there is no way to run without it.
+
+- No network, and no writing outside `writable`.
+- The home directory, the repository and the shared scratch folders cannot be read, except for:
+  `factory/`, `oracle/`, the tools, the working directory, the absolute paths on the command line, and
+  what the caller lists in `readable`. A gate that needs another folder must name it there.
+- `hidden` stays closed in any case. The acceptance gate and `tests_red` pass the package's `hides`, if the
+  package writes programs (`tools/`, `model/`). Its tests cannot use those paths either. Packages that
+  write only RTL or protocol programs hold nothing that could read a file, so their tests may.
+- Whatever the command leaves running is killed, however it hides.
+- A process that is confined already relies on that sandbox, if it protects the home directory.
+
+Trusted Python code is started with `python -P factory/launch.py MODULE`, which puts the repository *last* on
+the import path. Never use `PYTHONPATH` or `python -m` for it: a planted `yaml.py` in the root would win.
+Pytest always gets its settings by name (`-c`); CI uses `factory/pytest.ini`.
+
+Rules, scenarios and manifests are read with `env.load_yaml`, which refuses a key that is written twice, and
+aliases.
 
 ## Gate
 
@@ -61,7 +84,7 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. No scenarios is an `error` |
 | `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove` |
 | `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed |
-| `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, any skip, xfail or xpass blocks. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
+| `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
 | `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 writes the last two; `isa_defs.vh` is included above a module, never inside it |
 | `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs |
@@ -254,13 +277,32 @@ first, with cycle and window), `signature`, `artifacts`, `history` (one line per
 The signature is a hash of gate, finding codes, files and scenarios, without line or cycle numbers.
 The same signature `same_failure_limit` times in a row stops the run and writes `ESCALATION.md`.
 
+File names must be plain ASCII without backslash, colon or tilde, and at most 200 characters with their path.
+
 The harness writes `docs/ai-log/<date>-<package>-<run>.md` into each branch. No package may write
-there, and it is not a protected path, so ordinary builder branches need no signature.
+there, and it needs no signature. Rejected attempts appear there with gate and finding codes only: a
+message can hold text from the candidate, and no reviewer sees the log.
 
 Before accepting, the loop also runs the tests of every package that landed earlier (`regression`).
 
 The loop never merges, never pushes to `main`, and never lands a protected path. Verifier work
 (tests, proofs) becomes a branch that waits for Han's signed commit.
+
+A package has landed when a commit on `main` carries its trailer. `This reverts commit ...` takes it back only
+if that commit leaves exactly what `git revert` makes by itself; after a conflict it still counts as landed.
+`./modus gate --design` fails if a file in `src/` differs from the template (`toolchain.template_src` in
+`policy.yaml`) and no landed package may write it.
+
+## Guard
+
+`./modus guard --base A --head B` looks at every commit in between, with the rules and keys of A. A path needs a
+signed commit unless a package may write it (`writes`) or it is in `docs/ai-log/`, and it is not protected.
+Files that belong to nobody, such as a new file in the root, therefore need a signature.
+
+- A merge of two is compared with the merge that git makes by itself without rename detection. Every
+  difference and every conflict counts as a change.
+- A merge of more than two always needs a signature.
+- `--linear`, used for a push to `main`: B must contain A, or the check fails.
 
 ## Calibration
 
