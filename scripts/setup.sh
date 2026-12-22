@@ -46,15 +46,13 @@ if [ ! -e "$stamp" ]; then
   touch "$stamp"
 fi
 
-# The suite's vvp wrapper overrides PYTHONHOME, which breaks cocotb. cocotb looks for vvp next to
-# iverilog, so both need a shim.
+# The suite's vvp wrapper overrides PYTHONHOME, which breaks cocotb. The shim is that wrapper without
+# the Python lines, because on Linux it also starts the suite's own loader. cocotb looks for vvp next
+# to iverilog, so both need a shim.
+suite=$root/.tools/oss-cad-suite
 mkdir -p .tools/shims
-vvp=$root/.tools/oss-cad-suite/libexec/vvp
-cat > .tools/shims/vvp <<EOF
-#!/bin/sh
-unset PYTHONHOME PYTHONEXECUTABLE
-exec "$vvp" "\$@"
-EOF
+sed -e '/PYTHON/d' -e "s|^release_bindir=.*|release_bindir=\"$suite/bin\"|" "$suite/bin/vvp" > .tools/shims/vvp
+grep -q '^release_bindir="/' .tools/shims/vvp || { echo "Unexpected vvp wrapper in the suite" >&2; exit 1; }
 cat > .tools/shims/iverilog <<EOF
 #!/bin/sh
 exec "$root/.tools/oss-cad-suite/bin/iverilog" "\$@"
