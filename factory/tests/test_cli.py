@@ -79,6 +79,7 @@ def test_gate_that_cannot_run(here: Path, argv: list[str]) -> None:
 def test_design_gates_follow_what_has_landed(here: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = gates_return(monkeypatch)
     assert cli.main(["gate", "--design"]) == 0 and seen == []
+    write(here, "tools/a.py", "new\n")
     commit(here, "Tool\n\nFactory-Package: P1")
     assert cli.main(["gate", "--design"]) == 2  # the stand-in returned nothing
     assert set(seen[0][0]) == {"hygiene", "acceptance"} and seen[0][1].package["tests"] == ["test/p1"]

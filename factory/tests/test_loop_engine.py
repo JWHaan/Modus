@@ -337,12 +337,14 @@ def test_preflight_blocks(repo: Path, package: str, role: str | None, reason: st
 
 
 def test_preflight_needs_an_accepted_human_gate(repo: Path) -> None:
+    GOOD(repo)
+    commit(repo, "Tool\n\nFactory-Package: P1")
     path = repo / "factory/human_gates.yaml"
     for value, blocked in (("yes please", True), (True, False)):
         gates = yaml.safe_load(path.read_text())
         gates["G1"]["accepted"] = value
         path.write_text(yaml.safe_dump(gates))
-        commit(repo, "Gate\n\nFactory-Package: P1")
+        commit(repo, "Gate")
         engine = make_engine(repo, edit("src/top.v", "module top2; endmodule\n"))
         assert (engine.run("P2").status == BLOCKED) is blocked
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from factory import env
 from factory.gates import REGISTRY
 from factory.generate import generate
-from factory.loop.board import state
+from factory.loop.board import render, state
 from factory.loop.checks import run_checks
 from factory.loop.engine import ACCEPTED, NEEDS_HUMAN, REJECTED
 from factory.loop.guard import AI_LOG
@@ -36,6 +37,7 @@ def shared(repo: Path) -> Path:
     write(repo, "factory/packages.yaml", json.dumps({"packages": {"A": A, "B": B, "C": C}}))  # safe_dump would write aliases
     write(repo, "test/a/test_a.py", says("tools/a.py", "alpha"))
     write(repo, "test/c/test_c.py", says("tools/a.py", "gamma"))
+    commit(repo, "Packages and tests")
     write(repo, "tools/a.py", "alpha\n")
     commit(repo, "Tool\n\nFactory-Package: A")
     return repo
@@ -56,6 +58,54 @@ def test_text_that_is_not_a_trailer_does_not_count(shared: Path) -> None:
     commit(shared, "B")
     commit(shared, "Notes\n\nFactory-Package: B is next.\n\nMore text.")
     assert Project(shared).landed("main") == {"A"}
+
+
+@pytest.mark.parametrize(
+    ("files", "stray"),
+    [
+        ([], "no file of the package"),
+        ([f"{AI_LOG}/run.md"], "no file of the package"),
+        (["docs/info.md"], "docs/info.md"),
+        (["tools/b.py", "src/top.v"], "src/top.v"),
+        (["tools/b.py", "test/b/test_b.py"], "test/b/test_b.py"),  # only its verifier may write that
+    ],
+)
+def test_a_trailer_on_other_work_lands_nothing(shared: Path, files: list[str], stray: str) -> None:
+    for path in files:
+        write(shared, path, "# new\n")
+    sha = commit(shared, "Tidy\n\nFactory-Package: B")
+    project = Project(shared)
+    assert project.landed("main") == {"A"}
+    text = render(project, datetime(2027, 1, 1, tzinfo=timezone.utc))
+    assert f"{sha[:12]} says that it is B" in text and f"it changes {stray}" in text
+
+
+def test_a_merge_with_a_trailer_is_judged_by_what_it_brings(shared: Path) -> None:
+    for number, path in enumerate(("docs/info.md", "tools/b.py")):
+        git(shared, "switch", "-q", "-c", f"work{number}")
+        write(shared, path, "beta\n")
+        commit(shared, "Work")
+        git(shared, "switch", "-q", "main")
+        git(shared, "merge", "-q", "--no-ff", "-m", "Merge\n\nFactory-Package: B", f"work{number}")
+        assert ("B" in Project(shared).landed("main")) is (path == "tools/b.py")
+
+
+def test_each_name_in_a_commit_needs_its_own_right_to_the_files(shared: Path) -> None:
+    packages = {"A": A, "B": B, "C": {**C, "writes": ["docs/**"]}}
+    write(shared, "factory/packages.yaml", json.dumps({"packages": packages}))
+    commit(shared)
+    write(shared, "tools/b.py", "beta\n")
+    commit(shared, "Two at once\n\nFactory-Package: B\nFactory-Package: C\nFactory-Package: Z")
+    assert Project(shared).landed("main") == {"A", "B"}
+
+
+def test_what_the_loop_commits_counts_as_landed(shared: Path) -> None:
+    write(shared, "test/b/test_b.py", says("tools/a.py", "good"))
+    commit(shared)
+    outcome = make_engine(shared, edit("tools/a.py", "good\n")).run("B")
+    assert outcome.status == ACCEPTED
+    git(shared, "merge", "-q", "--no-ff", "-m", "Merge", outcome.branch)
+    assert Project(shared).landed("main") == {"A", "B"}
 
 
 def test_a_reverted_package_has_not_landed_until_it_is_restored(shared: Path) -> None:

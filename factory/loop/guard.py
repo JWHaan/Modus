@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory.env import ToolError, parse_yaml
+from factory.loop.project import AI_LOG
 from factory.loop.workspace import Diff, covers, fold, git, tree_paths
 from factory.result import FAIL, PASS, Finding, GateResult
 
 SIGNERS = "factory/allowed_signers"
-AI_LOG = "docs/ai-log"  # one file per run, written by the engine after the change is judged
 POLICY = "factory/policy.yaml"
 PACKAGES = "factory/packages.yaml"
 _SSH_KEYGEN = "/usr/bin/ssh-keygen"

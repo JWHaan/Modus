@@ -17,6 +17,7 @@ VERIFIER = "verifier"
 PACKAGE_TRAILER = "Factory-Package"
 TESTS_TRAILER = "Factory-Tests"  # tests for a package are not the package itself
 RUN_TRAILER = "Factory-Run"
+AI_LOG = "docs/ai-log"  # one file per run, written by the engine after the change is judged
 SCENARIOS = "test/scenarios/*.yaml"
 ANY_SCENARIO = "test/scenarios/any.yaml"  # to ask whether a package's verifier may write scenarios
 _REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.M)
@@ -59,25 +60,40 @@ class Project:
         return git(self.repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
 
     def landed(self, commit: str) -> set[str]:
-        """Packages built with the factory, or named by a trailer on a commit reachable from here.
+        """Packages built with the factory, or landed by a commit reachable from here."""
+        found = {name for name, _, stray in self.claims(commit) if not stray}
+        return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
 
-        The files do not tell: several packages write to the same folder. A reverted commit does not count,
-        but only if the change is really undone: the sentence in the message proves nothing.
+    def claims(self, commit: str) -> list[tuple[str, str, list[str]]]:
+        """Each trailer that names a package: the package, its commit, and why it does not count, if so.
+
+        The files alone do not tell what landed: several packages write to the same folder. The trailer
+        alone proves nothing either: anybody can write it, so the commit must hold that package's work
+        and nothing else. A reverted commit is left out, but only if the change is really undone.
         """
         if git(self.repo, "rev-parse", "--is-shallow-repository").strip() != "false":
             raise ToolError("this is a shallow clone, so landed packages cannot be seen; fetch the full history")
         log = git(self.repo, "log", "-z", "--topo-order", f"--format=%H%x01%(trailers:key={PACKAGE_TRAILER},valueonly)%x01%B", commit)
-        found: set[str] = set()
+        found: list[tuple[str, str, list[str]]] = []
         reverted: set[str] = set()
         for entry in filter(None, log.split("\0")):  # newest first, so a revert that was itself reverted is skipped in time
             sha, trailers, body = entry.split("\x01", 2)
             if sha in reverted:
                 continue
-            found.update(line.strip() for line in trailers.splitlines())
+            names = {line.strip() for line in trailers.splitlines()} & self.packages.keys()
+            found += [(name, sha, self._not_its_work(name, sha)) for name in sorted(names)]
             for target in filter(lambda t: self._undoes(sha, t), _REVERT.findall(body)):
                 # For a merge this is everything that it brought in; 128 is a commit that is not here.
                 reverted |= {target, *git(self.repo, "rev-list", f"{target}^1..{target}", ok=(0, 128)).split()}
-        return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
+        return found
+
+    def _not_its_work(self, name: str, commit: str) -> list[str]:
+        """What a commit changes, compared with its first parent, that a run of the package may not write."""
+        package = self.packages[name]
+        allowed = [*package.get("writes", []), *package.get("rebuilds", []), *(package.get("tests", []) if package.get("role") == VERIFIER else [])]
+        options = ("--root", "--no-commit-id", "--diff-merges=first-parent", "-r", "-z", "--no-renames", "--name-only")
+        changed = [p for p in git(self.repo, "diff-tree", *options, commit).split("\0") if p and not covers([AI_LOG], p)]
+        return sorted(p for p in changed if not covers(allowed, p)) if changed else ["no file of the package"]
 
     def _undoes(self, commit: str, target: str) -> bool:
         """Whether the commit leaves exactly what `git revert` of the target makes without help."""

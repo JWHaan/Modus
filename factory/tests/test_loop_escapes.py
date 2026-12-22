@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import subprocess
 import unicodedata
 from pathlib import Path
 
 import pytest
+import yaml
 
 from factory import cli, env
 from factory.loop import packet, workspace
@@ -151,8 +154,12 @@ def test_rtl_that_no_landed_package_accounts_for_fails_the_design(here: Path, ca
     write(here, "src/evil.v", "module evil; endmodule\n")
     commit(here, "Tidy the source")
     assert cli.main(["gate", "--design"]) == 1 and "src/evil.v" in capsys.readouterr().out
+    write(here, "tools/a.py", "new\n")
     commit(here, "Gate\n\nFactory-Package: P1")  # may not write src/ either
-    assert cli.main(["gate", "--design"]) == 1
+    assert "P1" in Project(here).landed("HEAD") and cli.main(["gate", "--design"]) == 1
+    commit(here, "Chip\n\nFactory-Package: P2")  # changes nothing
+    assert Project(here).unlanded_source("HEAD") == ["src/evil.v"]
+    write(here, "src/top.v", "module top3; endmodule\n")
     commit(here, "Chip\n\nFactory-Package: P2")
     assert Project(here).unlanded_source("HEAD") == []
 
@@ -168,3 +175,32 @@ def test_a_rejected_name_is_in_the_packet(repo: Path) -> None:
     assert outcome.status == REJECTED
     (finding,) = json.loads((outcome.run_dir / "packet.json").read_text())["findings"]
     assert finding["file"] == "tools/git~1" and "tilde" in finding["message"]
+
+
+def test_ci_leaves_out_the_calibration_only_for_a_factory_that_passed_it(here: Path, tmp_path: Path) -> None:
+    """Not for a push that changes nothing: the push before it may have failed or been cancelled."""
+    workflow = Path(__file__).parents[2] / ".github/workflows/gates.yaml"  # env.REPO is the throwaway project here
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["gates"]["steps"]
+    names = [s.get("name") for s in steps]
+    calibrate, save = names.index("The gates must catch every planted bug"), names.index("Mark it as passed")
+    restore = next(s for s in steps if s.get("id") == "passed")
+    assert steps[calibrate]["if"].startswith("steps.passed.outputs.cache-hit != 'true'") and "./modus calibrate &&" in steps[calibrate]["run"]
+    assert save > calibrate and "always()" not in steps[save]["if"]
+    assert steps[save]["with"]["key"] == restore["with"]["key"] and "restore-keys" not in restore["with"]
+
+    def name() -> str:
+        out = tmp_path / "output"
+        out.unlink(missing_ok=True)
+        script = next(s["run"] for s in steps if s.get("id") == "factory")
+        subprocess.run(["bash", "-ec", script], cwd=here, check=True, env={**os.environ, "GITHUB_OUTPUT": str(out)})
+        return out.read_text()
+
+    first = name()
+    write(here, "docs/info.md", "# News\n")
+    commit(here)
+    assert name() == first
+    for path in ("factory/policy.yaml", "oracle/judge.py", "test/p1/test_a.py", "modus", ".github/workflows/x.yaml", "scripts/x.sh"):
+        before = name()
+        write(here, path, "changed\n")
+        commit(here)
+        assert name() != before, path

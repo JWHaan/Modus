@@ -45,17 +45,27 @@ jobs:
       - run: ./modus doctor --ci
       - name: Factory and oracle tests
         run: .venv/bin/python -I factory/launch.py pytest -c factory/pytest.ini -q factory/tests oracle/tests
+      # The calibration is slow and judges only the factory. It is left out if exactly this factory has
+      # passed it before. A run that failed or was cancelled leaves no mark, so the next one repeats it.
+      - name: Name the factory by its content
+        id: factory
+        run: echo "hash=$(git ls-tree HEAD factory oracle scripts test modus .github | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - name: Look for a mark that it has passed
+        id: passed
+        uses: actions/cache/restore@v6
+        with:
+          path: .factory/calibrated
+          key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
+          lookup-only: true
       - name: The gates must catch every planted bug
-        # Slow, and it judges only the factory. Skipped when a push is known to change nothing it depends on.
-        env:
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: |
-          if [ -n "$BEFORE" ] && git merge-base --is-ancestor "$BEFORE" HEAD 2>/dev/null &&
-             git diff --quiet "$BEFORE" HEAD -- factory oracle scripts test modus .github; then
-            echo "Nothing that the calibration judges has changed since $BEFORE"
-          else
-            ./modus calibrate
-          fi
+        if: steps.passed.outputs.cache-hit != 'true' || github.event_name == 'schedule'
+        run: ./modus calibrate && mkdir -p .factory && touch .factory/calibrated
+      - name: Mark it as passed
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .factory/calibrated
+          key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
       - name: Gates on the current design
         run: ./modus gate --design
       - name: Mutation run

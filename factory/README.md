@@ -193,7 +193,9 @@ equivalent. A session can end slightly above its limit, and several runs at once
   chip build on GitHub, judged by `gds-check`, has the real numbers.
 - **Two good changes that clash.** Regression runs the earlier tests on the state of `main` when the run began.
   If `main` has moved since, only the checks on GitHub after the merge see the combination.
-- **A commit that claims to be a package.** A package has landed when a commit says so (`Factory-Package: W2`).
-  Anyone whose pull request you merge can write that line. Read the commit messages before you merge.
+- **A commit that claims to be a package.** A package has landed when a commit says so (`Factory-Package: W2`)
+  and changes only files of that package. Whether the loop really made that commit cannot be seen, so a small
+  edit to W2's files with this line would count as W2. The gates on GitHub then run on it, except the review and
+  `mutation`. Look for the matching report in `docs/ai-log/` before you merge.
 - **Your own computer.** The sandbox confines the factory's agents. It does not confine other assistants that
   you start yourself in this folder.

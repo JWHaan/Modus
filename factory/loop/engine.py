@@ -16,8 +16,8 @@ from string import Template
 from factory.env import ToolError
 from factory.loop import packet as packets
 from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
-from factory.loop.guard import AI_LOG, check_diff
-from factory.loop.project import MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
+from factory.loop.guard import check_diff
+from factory.loop.project import AI_LOG, MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
 from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, judge
 from factory.loop.runner import ERROR as SESSION_ERROR, KIT, Generator, GeneratorResult, Limits
 from factory.loop.workspace import Diff, Workspace, covers, export, git, overlay, remove, tree_paths, write_tree

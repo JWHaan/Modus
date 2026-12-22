@@ -307,7 +307,10 @@ Before accepting, the loop also runs the tests of every package that landed earl
 The loop never merges, never pushes to `main`, and never lands a protected path. Verifier work
 (tests, proofs) becomes a branch that waits for Han's signed commit.
 
-A package has landed when a commit on `main` carries its trailer. `This reverts commit ...` takes it back only
+A package has landed when a commit on `main` carries its trailer (`Factory-Package: W2`), changes at least one
+file that a run of the package may write, and changes nothing else apart from `docs/ai-log/`. A merge is
+compared with its first parent. A trailer on any other commit does not count, and `./modus status` names it.
+Work that needs a protected file changed as well therefore takes two commits. `This reverts commit ...` takes it back only
 if that commit leaves exactly what `git revert` makes by itself; after a conflict it still counts as landed.
 `./modus gate --design` fails if a file in `src/` differs from the template (`toolchain.template_src` in
 `policy.yaml`) and no landed package may write it.
@@ -330,3 +333,6 @@ Files that belong to nobody, such as a new file in the root, therefore need a si
 `expect: {gate: lint, code: ...}`. `./modus calibrate` runs all of them and fails if a bad design
 passes, a good one fails, or a bad one is caught by the wrong gate or code.
 Fixture designs are never part of the chip.
+
+On GitHub it is left out if exactly the same factory (`factory`, `oracle`, `scripts`, `test`, `modus`,
+`.github`) has passed it before. A run that failed or was cancelled does not count. The weekly run always does it.
