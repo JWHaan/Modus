@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--root", type=Path, default=env.REPO)
     sub.add_argument("--package", help="the package whose tests the acceptance gate runs")
     sub.add_argument("--earlier", nargs="+", default=[], metavar="PATH", help="tests of landed packages, for the regression check")
+    sub.add_argument("--landed", nargs="+", metavar="ID", help="run only scenarios of these packages and of --package; default: all")
     sub.add_argument("--design", action="store_true", help="every gate of the packages that have landed")
     sub.add_argument("--out", type=Path, default=env.STATE / "gate", help="where results and logs go")
     sub = add("gen", _gen, "write the encoding tables from spec/isa.yaml")
@@ -170,7 +171,7 @@ def _gate(args: argparse.Namespace) -> int:
         raise ValueError("name at least one gate, or give --package or --design")
     if args.package:
         tests = project.own_tests(package) if TESTS_RED in names else package.get("tests", [])
-        package = {**package, "tests": tests, "earlier_tests": args.earlier}
+        package = {**package, "tests": tests, "earlier_tests": args.earlier, "landed": args.landed}
     return _judge(names, args.root.resolve(), args.out.resolve(), package, {})
 
 
@@ -185,7 +186,7 @@ def _design_gates(project) -> tuple[list[str], dict]:
     if unknown:
         raise env.ToolError(f"unknown gates in packages.yaml: {', '.join(sorted(unknown))}")
     tests = list(dict.fromkeys(t for p in packages for t in p.get("tests", [])))
-    return [g for g in REGISTRY if g in wanted], {"id": "design", "title": "All landed packages", "tests": tests}
+    return [g for g in REGISTRY if g in wanted], {"id": "design", "title": "All landed packages", "tests": tests, "landed": sorted(landed)}
 
 
 def _mutate(args: argparse.Namespace) -> int:
@@ -198,7 +199,7 @@ def _mutate(args: argparse.Namespace) -> int:
         print("No RTL package has landed, so there is nothing to mutate yet.")
         return PASSED
     tests = list(dict.fromkeys(t for p in packages for t in p.get("tests", [])))
-    package = {"id": "design", "title": "All landed packages", "tests": tests}
+    package = {"id": "design", "title": "All landed packages", "tests": tests, "landed": sorted(landed)}
     return _judge(["mutation"], env.REPO, env.STATE / "mutate", package, {"seed": args.seed})
 
 

@@ -53,7 +53,7 @@ class Bench:
 @gate
 def run(ctx: Context, report: Report) -> list[Finding]:
     require_clean_rtl(ctx)
-    scenarios = load_scenarios(ctx)
+    scenarios = load_scenarios(ctx, report)
     design = load_design(ctx)
     models = [macro_file("model", m) for m in design.macros]
     sources = [*models, *(ctx.root / s for s in design.sources)]
@@ -78,32 +78,60 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     return findings
 
 
-def load_scenarios(ctx: Context) -> list[Scenario]:
-    """The scenarios to run. They are trusted files: guard keeps candidates out of test/."""
+def load_scenarios(ctx: Context, report: Report) -> list[Scenario]:
+    """The scenarios to run. They are trusted files: guard keeps candidates out of test/.
+
+    Each belongs to a package. With `package["landed"]`, only those of landed packages and of the one
+    being judged run: the others need a design or a program that does not exist yet.
+    """
     given = ctx.options.get("scenarios")
+    package = ctx.package or {}
+    judged = None if given or package.get("landed") is None else {package["id"], *package["landed"]}
+    known = env.load_yaml(env.REPO / "factory" / "packages.yaml")["packages"]
     paths = [ctx.root / p for p in given] if given else sorted((ctx.root / "test" / "scenarios").glob("*.yaml"))
     if not paths:
         raise GateError("NO_SCENARIOS", "no scenario to run: test/scenarios/ has no .yaml file")
-    scenarios = []
+    scenarios, names, left_out = [], [], []
     for path in paths:
-        try:
-            data = env.load_yaml(path)
-        except Exception as exc:
-            raise GateError("BAD_SCENARIO", f"cannot read scenario {path}: {exc}")
-        name, testbench, cycles = data.get("name"), data.get("testbench"), data.get("max_cycles")
-        if not (isinstance(name, str) and isinstance(testbench, str) and type(cycles) is int and cycles > 0):
-            raise GateError("BAD_SCENARIO", f"{path} needs name, testbench and a positive max_cycles")
-        if not (env.REPO / (testbench.replace(".", "/") + ".py")).is_file():
+        data = read_scenario(path)
+        name, testbench, owner = data["name"], data["testbench"], data.get("package")
+        names.append(name)
+        if not given and not (isinstance(owner, str) and owner in known):
+            raise GateError("BAD_SCENARIO", f"{path}: `package` must name the package it belongs to, not {owner!r}")
+        if not any((folder / (testbench.replace(".", "/") + ".py")).is_file() for folder in _bench_folders(ctx)):
             raise GateError("BAD_SCENARIO", f"{path}: testbench {testbench} is not in the trusted repository")
+        if judged is not None and owner not in judged:
+            left_out.append(f"{name} ({owner})")
+            continue
         program = data.get("program")
         if program is not None and not (ctx.root / program).is_file():
             message = f"scenario {name} needs the program {program}, which does not exist"
             raise CandidateError(Finding("PROGRAM_MISSING", message, program, scenario=name))
         plusargs = [f"+{key}={value}" for key, value in (data.get("plusargs") or {}).items()]
         scenarios.append(Scenario(path, name, testbench, plusargs))
-    if len({s.name for s in scenarios}) != len(scenarios):
+    if len(set(names)) != len(names):
         raise GateError("BAD_SCENARIO", "two scenarios have the same name")
+    if left_out:
+        report.metrics["left_out"] = "; ".join(left_out)
+    if not scenarios:
+        raise GateError("NO_SCENARIOS", f"no scenario belongs to {', '.join(sorted(judged or []))}")
     return scenarios
+
+
+def read_scenario(path: Path) -> dict:
+    try:
+        data = env.load_yaml(path)
+    except Exception as exc:
+        raise GateError("BAD_SCENARIO", f"cannot read scenario {path}: {exc}")
+    cycles = data.get("max_cycles")
+    if not (isinstance(data.get("name"), str) and isinstance(data.get("testbench"), str) and type(cycles) is int and cycles > 0):
+        raise GateError("BAD_SCENARIO", f"{path} needs name, testbench and a positive max_cycles")
+    return data
+
+
+def _bench_folders(ctx: Context) -> list[Path]:
+    """Where test benches come from. As in the acceptance gate, a verifier is judged by its own."""
+    return [ctx.root, env.REPO] if (ctx.package or {}).get("role") == "verifier" else [env.REPO]
 
 
 def build(ctx: Context, simulator: str, top: str, sources: list[Path], work: Path) -> Bench:
@@ -184,7 +212,7 @@ def _drive(ctx: Context, work: Path, action: str, config: dict) -> env.Proc:
     proc = env.run(
         [env.PYTHON, "-P", DRIVER, action, path],
         cwd=work, timeout=ctx.policy["sim"]["timeout_s"], writable=[work],
-        env=env.clean_env(PYTHONPATH=str(env.REPO)),
+        env=env.clean_env(PYTHONPATH=":".join(map(str, _bench_folders(ctx)))),
     )  # fmt: skip
     (work / f"{action}.log").write_text(proc.output)
     return proc

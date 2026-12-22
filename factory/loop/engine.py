@@ -15,7 +15,7 @@ from string import Template
 
 from factory.env import ToolError
 from factory.loop import packet as packets
-from factory.loop.checks import REGRESSION, run_checks
+from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
 from factory.loop.guard import AI_LOG, check_diff
 from factory.loop.project import MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
 from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, judge
@@ -98,6 +98,8 @@ class Engine:
         """Tables that the `generated` gate will reject and that this package may not write itself."""
         from factory.generate import generate  # late, like the gates
 
+        if covers(plan.allowed, "spec/isa.yaml"):
+            return []  # they follow from this package's own work, and the gate judges them after it
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "root"
             export(self.repo, base, root)
@@ -127,6 +129,8 @@ class Engine:
         if plan.earlier_tests:
             command += f" --earlier {' '.join(plan.earlier_tests)}"
             gates += f" ({REGRESSION}: the tests of packages that landed before must still pass)"
+        if plan.landed:
+            command += f" --landed {' '.join(plan.landed)}"
         job = f"Do {package['id']}."
         if plan.writes_tests_for_builder:
             job = f"Write the acceptance tests for {package['id']}. Another agent will implement it later and cannot change your tests."
@@ -174,7 +178,7 @@ class Engine:
     ) -> Outcome:
         rules = self.project.policy["loop"]
         allowed_attempts = min(max_attempts or rules["max_attempts"], rules["max_attempts"])
-        prompt, last, last_signature, repeats = task, None, None, 0
+        prompt, last, last_signature, repeats, fault = task, None, None, 0, None
         reason = f"no accepted result after {allowed_attempts} attempts"
         for attempt in range(1, allowed_attempts + 1):
             if self._remaining(record) <= 0:
@@ -195,6 +199,10 @@ class Engine:
             for target in (directory, run_dir):
                 (target / "packet.json").write_text(json.dumps(last, indent=1) + "\n")
             record.history.append(packets.history_line(last))
+            fault = None if plan.role == VERIFIER else tests_at_fault(results)
+            if fault:
+                reason = fault
+                break
             repeats = repeats + 1 if last["signature"] == last_signature else 1
             last_signature = last["signature"]
             if repeats >= rules["same_failure_limit"]:
@@ -203,8 +211,8 @@ class Engine:
             prompt = packets.next_prompt(task, last)
         text = packets.escalation(record.package, record.run_id, reason, last, record.history)
         (run_dir / "ESCALATION.md").write_text(text)
-        # A check that could not run says nothing about the candidate.
-        undecided = last is not None and last["status"] == ERROR
+        # A check that could not run, or a gap in the tests, says nothing about the candidate.
+        undecided = fault is not None or (last is not None and last["status"] == ERROR)
         return Outcome(BLOCKED if undecided else REJECTED, f"{reason}; see {run_dir / 'ESCALATION.md'}", run_dir)
 
     def _remaining(self, record: Record) -> float:

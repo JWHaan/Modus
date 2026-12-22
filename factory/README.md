@@ -23,7 +23,8 @@ agent cannot change all pass. You decide what gets in. [CONTRACTS.md](CONTRACTS.
 ```
 
 Two roles, always in separate runs. The **verifier** writes a package's tests from the specification,
-without seeing the implementation. The **builder** then has to pass them and cannot change them.
+without seeing the implementation. They must fail while it is absent, and every scenario is tried on a chip
+that does nothing. The **builder** then has to pass them and cannot change them.
 
 A run never merges, never pushes by itself, and never changes the files you are working on.
 
@@ -104,7 +105,13 @@ You can run several packages at once, each in its own terminal.
 | `accepted` | All gates and the reviewer said yes | Read it with `git show BRANCH`, then merge |
 | `needs_human` | Tests or proofs that wait for you | Read every line, sign it, then merge |
 | `rejected` | The agent did not manage it | Read `ESCALATION.md` in the run's folder |
-| `blocked` | Something was missing, or a check could not run | Read the reason; it is not a verdict on the work |
+| `blocked` | Something was missing, a check could not run, or the tests need work | Read the reason; it is not a verdict on the work |
+
+"The tests need work" means that everything else passed, but some planted bugs went unnoticed. Run the
+verifier again (`./modus run W7 --role verifier`) for stronger scenarios. If a place that `ESCALATION.md` names
+is logic that nothing asks for, the design is at fault instead: run the builder again. "The proofs need work" means that
+`formal/manifest.yaml` plants a bug in text that the design does not have; correct the quote and sign it.
+The rejected design is in the run's folder, under `attempt-N/candidate/`.
 
 **To sign a verifier's branch:**
 
@@ -118,8 +125,8 @@ git switch main
 checks are green, and use **Create a merge commit**. Do not use squash or rebase: both make new commits,
 and your signature does not carry over.
 
-**After you accept G1**, and after every change to `spec/isa.yaml`, run `./modus gen` and commit the tables that
-it writes. Later packages are blocked until these are up to date.
+**After you change `spec/isa.yaml` yourself**, run `./modus gen` and commit the tables that it writes. Later
+packages are blocked until these are up to date. A run of W1 brings them along.
 
 **To take a package back**, use `git revert` on its commit. `./modus status` then no longer counts it as landed.
 GitHub's own Revert button with a squash merge hides the commit number, so the factory cannot see it.
@@ -147,7 +154,7 @@ Only `run` without `--dry-run` starts an agent.
 | `./modus goals` | Checks your five deliverables against evidence |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
 | `./modus gate hygiene lint` | Runs gates by name on the current files |
-| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation, and names the scenarios that wait for a later package |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
 | `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |

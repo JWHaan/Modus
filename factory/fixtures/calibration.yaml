@@ -348,6 +348,13 @@ question_left_open:
     - {file: spec/architecture.md, find: "Loops need a bound", replace: "TBD: loops need a bound"}
   expect: {gate: spec, code: QUESTION_OPEN}
 
+interfaces_left_open:
+  base: spec/valid
+  gates: [spec]
+  patch:
+    - {file: spec/architecture.md, find: "`src/pin_regs.v`", replace: "W6 decides"}
+  expect: {gate: spec, code: INTERFACES_OPEN}
+
 # --- generated tables and programs --------------------------------------------------------------------
 
 encoding_typed_by_hand:

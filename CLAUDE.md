@@ -2,7 +2,9 @@
 
 An open-source programmable protocol emulator chip for the Jane Street x Tiny Tapeout competition,
 and the software factory that builds it. `HANDOFF.md` is the brief. `factory/CONTRACTS.md` defines
-the factory's interfaces. `factory/README.md` explains how to run it.
+the factory's interfaces. `factory/README.md` explains how to run it. `HANDOFF.md` was written before the
+factory: where the two differ, for example in names, files, order of work or limits, `CONTRACTS.md` and
+`factory/packages.yaml` win.
 
 ## Rules for every agent
 
