@@ -1,17 +1,19 @@
-"""pytest plugin of the `acceptance` gate: only a plain pass counts, and the report is sealed.
+"""pytest plugin of the `acceptance` gate: only a plain pass counts, and results never touch a file.
 
-A candidate tool runs below pytest and may write to the same scratch directory, so it could replace
-the JUnit file. The last line on stdout, which only pytest itself can write, carries its hash.
+A candidate tool runs below pytest and may write to the same scratch directory, so any report file
+could be replaced. The outcome is kept in pytest's own memory and printed as its last line.
 """
 from __future__ import annotations
 
-import hashlib
+import json
 import sys
-from pathlib import Path
 
 import pytest
 
-SEAL = "MODUS-JUNIT-SHA256 "
+RESULT = "MODUS-RESULT "
+_ran: set[str] = set()
+_failed: dict[str, str] = {}
+_skipped: dict[str, str] = {}
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -24,9 +26,26 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
     return report
 
 
+def _record(report: pytest.TestReport | pytest.CollectReport) -> None:
+    crash = getattr(report.longrepr, "reprcrash", None)
+    text = f"{report.nodeid} ({getattr(report, 'when', 'collect')}): {crash.message if crash else report.longrepr}"[:600]
+    if report.failed:
+        _failed.setdefault(report.nodeid, text)
+    elif report.skipped:
+        _skipped.setdefault(report.nodeid, text)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    _ran.add(report.nodeid)
+    _record(report)
+
+
+def pytest_collectreport(report: pytest.CollectReport) -> None:
+    _record(report)
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_unconfigure(config: pytest.Config) -> None:
-    path = config.getoption("xmlpath")
-    if path and Path(path).is_file():
-        sys.__stdout__.write(f"\n{SEAL}{hashlib.sha256(Path(path).read_bytes()).hexdigest()}\n")
-        sys.__stdout__.flush()
+    result = {"tests": len(_ran), "failed": list(_failed.values()), "skipped": list(_skipped.values())}
+    sys.__stdout__.write(f"\n{RESULT}{json.dumps(result)}\n")
+    sys.__stdout__.flush()

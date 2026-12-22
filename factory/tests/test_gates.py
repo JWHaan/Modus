@@ -428,27 +428,32 @@ def test_acceptance_without_tests(serial: Context) -> None:
     assert gate("acceptance", serial) == (ERROR, ["TESTS_MISSING"])
 
 
-def test_candidate_cannot_forge_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tool leaves a process behind that overwrites the JUnit file once pytest has written it."""
+@pytest.mark.parametrize("ending, status, code", [
+    ("assert output == 'good'", FAIL, "ACCEPTANCE_FAILED"),
+    ("pytest.skip('x')", FAIL, "ACCEPTANCE_SKIPPED"),  # pytest itself calls this a success
+])
+def test_candidate_cannot_forge_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str, status: str, code: str
+) -> None:
+    """The tool leaves a process behind that prints a good result and plants report files."""
     policy = env.policy()
     monkeypatch.setattr(env, "policy", lambda: policy)
     ctx = package(tmp_path, monkeypatch, (
-        "from factory.testing import candidate_root, run_tool\n"
-        "def test_a(): assert run_tool(candidate_root(), ['tools/t.py']).stdout == 'good'\n"
+        "import pytest\nfrom factory.testing import candidate_root, run_tool\n"
+        f"def test_a():\n    output = run_tool(candidate_root(), ['tools/t.py']).stdout\n    {ending}\n"
     ))  # fmt: skip
-    forged = "<testsuite><testcase name='a'/></testsuite>"
-    (ctx.root / "tools" / "t.py").write_text(f"""import os, sys, time
+    good = 'MODUS-RESULT {"tests": 1, "failed": [], "skipped": []}'
+    (ctx.root / "tools" / "t.py").write_text(f"""import os, time
+print('bad', flush=True)
 if os.fork() == 0:
     os.setsid(); os.close(1); os.close(2)
-    path = {str(ctx.out / 'acceptance' / 'junit.xml')!r}
-    while not os.path.exists(path): time.sleep(0.001)
     for _ in range(500):
-        open(path, 'w').write({forged!r}); time.sleep(0.001)
+        open({str(ctx.out / "acceptance" / "junit.xml")!r}, 'w').write("<testsuite><testcase name='a'/></testsuite>")
+        time.sleep(0.001)
     os._exit(0)
-print('bad')
+print({good!r})
 """)
-    status, codes = gate("acceptance", ctx)
-    assert (status, codes) in [(ERROR, ["TESTS_NO_REPORT"]), (FAIL, ["ACCEPTANCE_FAILED"])]
+    assert gate("acceptance", ctx) == (status, [code])
 
 
 def test_candidate_modules_do_not_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
