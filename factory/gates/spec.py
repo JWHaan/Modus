@@ -103,7 +103,7 @@ def _check_instruction(item: object, period: object) -> list[tuple[str, str]]:
     encoding, operands = item["encoding"], item["operands"]
     if not isinstance(encoding, str) or not re.fullmatch(r"[01A-Za-z]{16}", encoding):
         problems.append(("ISA_ENCODING", "encoding must be text of 16 characters: 0, 1 or a field letter"))
-    elif not isinstance(operands, dict) or not all(operands.values()):
+    elif not isinstance(operands, dict) or not all(isinstance(v, str) and v.strip() for v in operands.values()):
         problems.append(("ISA_OPERANDS", "operands must describe each field letter"))
     elif set(operands) != set(encoding) - set("01"):
         problems.append(("ISA_OPERANDS", f"operands defines {sorted(map(str, operands))}, encoding uses"

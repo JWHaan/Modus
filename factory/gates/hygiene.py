@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from factory import env
 from factory.gates import rust, verilog
 from factory.gates.common import (
     HEADER_SUFFIXES,
@@ -20,6 +21,7 @@ from factory.gates.common import (
     GateError,
     Report,
     gate,
+    macro_file,
     read_text,
     read_yaml,
     rel,
@@ -45,13 +47,17 @@ _TOOL_COMMENT = re.compile(
     r"(?:off|on|attribute|black_?box|syn_\w+))\b",
     re.I,
 )
-_SAFE_ATTRIBUTES = {
-    "keep", "keep_hierarchy", "fsm_encoding", "ram_style", "rom_style", "syn_keep", "syn_preserve",
-    "preserve", "dont_touch", "async_reg", "max_fanout", "mark_debug", "unused",
-}  # fmt: skip
 _DIRECTIVES = {"define", "default_nettype", "timescale", "include", "ifndef", "endif"}
 _CONDITIONALS = {"ifdef", "ifndef", "else", "elsif", "endif", "undef", "undefineall"}
+# Defined by a tool or by its command line. Verilator then ignores a `define.
+_TOOL_MACROS = {"SYNTHESIS", "VERILATOR", "YOSYS", "COCOTB_SIM", "TOP"}
+# A macro is a value: names, numbers and these, with balanced brackets.
+_MACRO_OPERATORS = set("( ) [ ] { } + - * / % & | ^ ~ ! < > ? : , == != <= >=".split())
+_THREE_STATE = """inout tri tri0 tri1 triand trior trireg wand wor supply0 supply1 pullup pulldown bufif0 bufif1
+    notif0 notif1 tran tranif0 tranif1 rtran rtranif0 rtranif1 nmos pmos cmos rnmos rpmos rcmos
+    highz0 highz1 strong0 strong1 pull0 pull1 weak0 weak1""".split()
 _BANNED_WORDS = {
+    **dict.fromkeys(_THREE_STATE, "a wire inside the chip has one driver that is always on; select with a multiplexer"),
     "initial": "registers have no initial value in silicon; use rst_n",
     "final": "it only exists in simulation",
     "force": "it only exists in simulation",
@@ -82,7 +88,7 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     report.metrics["python_files"] = len(_python_files(ctx.root))
     crates = rust.check(ctx.root)
     report.metrics["rust_files"] = len(rust.files(ctx.root))
-    return _check_files(ctx.root) + rtl + python + crates
+    return _check_files(ctx.root) + _check_bytecode(ctx.root) + rtl + python + crates
 
 
 def require_clean_rtl(ctx: Context) -> None:
@@ -130,6 +136,25 @@ def _check_files(root: Path) -> list[Finding]:
     return findings
 
 
+def _check_bytecode(root: Path) -> list[Finding]:
+    """Python runs a .pyc file instead of the source beside it, and nobody can read one.
+
+    A working checkout has harmless ones of its own, so there only the files that git tracks count.
+    """
+    if (root / ".git").exists():
+        listing = env.run([env.tool("git"), "ls-files", "-z"], cwd=root, timeout=60)
+        if listing.returncode != 0:
+            raise GateError("GIT_FAILED", f"cannot list the tracked files: {listing.output[-300:]}")
+        names = [Path(name) for name in listing.output.split("\0") if name]
+    else:
+        names = [p.relative_to(root) for p in root.rglob("*") if p.relative_to(root).parts[0] not in _NOT_CANDIDATE]
+    return [
+        Finding("HYG_BYTECODE", f"{name} is compiled Python, which would run instead of its source", str(name))
+        for name in sorted(names)
+        if "__pycache__" in [part.lower() for part in name.parts] or name.suffix.lower() in (".pyc", ".pyo")
+    ]
+
+
 def _files(root: Path, tops: tuple[str, ...], suffixes: tuple[str, ...]) -> list[Path]:
     found = [p for top in tops for p in sorted((root / top).rglob("*"))]
     return [p for p in found if p.is_file() and not p.is_symlink() and p.suffix.lower() in suffixes]
@@ -151,15 +176,68 @@ def check_rtl(ctx: Context) -> list[Finding]:
             scans[rel(ctx.root, path)] = verilog.scan(read_text(ctx.root, path))
         except CandidateError as exc:
             findings += exc.findings
-    macros = {
-        scan.text(i + 1) for scan in scans.values() for i, t in enumerate(scan.tokens) if t.text == "`define"
-    }
+    macros, bad_macros = _check_macros(scans)
     scopes = set(_TEST_BENCH_SCOPES)
     for scan in scans.values():
         scopes |= set(scan.modules) | {scan.text(inst) for _, inst in scan.instances()}
     for name, scan in scans.items():
         findings += _check_scan(ctx, name, scan, macros, scopes)
-    return findings
+    return findings + bad_macros
+
+
+def _check_macros(scans: dict[str, verilog.Scan]) -> tuple[set[str], list[Finding]]:
+    """The macros that may be used, and what is wrong with the definitions."""
+    valued: set[str] = set()  # an empty macro only marks an include guard
+    defined: set[str] = set()
+    findings = []
+    for name, scan in scans.items():
+        for i, macro, body in _definitions(scan):
+            line = scan.tokens[i].line
+            if macro in defined:
+                message = f"macro {macro} is defined twice in src/: which value counts depends on the tool"
+                findings.append(Finding("HYG_MACRO", message, name, line))
+            if problem := _macro_problem(macro, body):
+                findings.append(Finding("HYG_MACRO", f"macro {macro} {problem}", name, line))
+            defined.add(macro)
+            valued |= {macro} if body else set()
+    return valued, findings
+
+
+def _definitions(scan: verilog.Scan) -> Iterator[tuple[int, str, list[verilog.Token]]]:
+    """Index, name and body of every `define. A name on the next line counts as missing."""
+    end = 0
+    for i, token in enumerate(scan.tokens):
+        if i >= end and token.text == "`define":
+            end = i + 1
+            while end < len(scan.tokens) and scan.tokens[end].line == token.line:
+                end += 1
+            yield i, scan.text(i + 1) if end > i + 1 else "", scan.tokens[i + 2 : end]
+
+
+def _macro_problem(name: str, body: list[verilog.Token]) -> str | None:
+    """Why a macro could join with the text around it into something this scanner has not seen."""
+    if not re.fullmatch(r"[A-Za-z_]\w*", name):
+        return "needs a plain name on the same line"
+    if name in _DIRECTIVES | _CONDITIONALS | _TOOL_MACROS or name.startswith("__"):
+        return "has a name that belongs to the tools"
+    depth = 0
+    for token in body:
+        plain = (
+            token.kind in ("number", "system")
+            or (token.kind == "op" and token.text in _MACRO_OPERATORS)
+            or (token.kind == "ident" and token.text not in verilog.KEYWORDS)
+            or (token.kind == "directive" and token.text[1:] not in _DIRECTIVES | _CONDITIONALS)
+        )
+        if not plain:
+            return f"contains `{token.text}`; a macro may only hold a value, on one line"
+        depth += (token.text in ("(", "[", "{")) - (token.text in (")", "]", "}"))
+        if depth < 0:
+            break
+    if depth:
+        return "has unbalanced brackets"
+    if body and {body[0].text, body[-1].text} & {"*", "/"}:
+        return "begins or ends with an operator that could join with its neighbour"
+    return None
 
 
 def _check_source_list(ctx: Context) -> list[Finding]:
@@ -200,12 +278,15 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
     for attribute, line, target in scan.attributes:
         # A hard macro has no contents we can give, so its declaration must be a black box.
         macro_stub = attribute == "blackbox" and scan.text(target) == "module" and scan.text(target + 1) in policy_macros
-        if attribute not in _SAFE_ATTRIBUTES and not macro_stub:
+        if attribute not in ctx.policy["hygiene"]["allowed_attributes"] and not macro_stub:
             found.append((line, "HYG_ATTRIBUTE", f"attribute (* {attribute} *) can hide or change logic"))
     declared = scan.modules
     for macro in sorted(set(declared) & set(policy_macros)):
-        if len(declared) > 1 or "blackbox" not in [a for a, _, _ in scan.attributes]:
-            message = f"declare {macro} alone in its file, as a (* blackbox *) module with ports only"
+        # The RTL gates use the trusted declaration, so nobody would see what else is in this file.
+        trusted = verilog.scan(macro_file("stub", macro).read_text())
+        if _without_nettype(scan) != _without_nettype(trusted):
+            path = macro_file("stub", macro).relative_to(env.REPO)
+            message = f"declare {macro} exactly as {path} does, without its comments and with nothing else in the file"
             found.append((scan.tokens[declared[macro]].line, "HYG_MACRO_FILE", message))
 
     allowed_system = set(ctx.policy["hygiene"]["allowed_system_functions"])
@@ -218,6 +299,9 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
             found.append((token.line, "HYG_CONSTRUCT", "token pasting (``) is not allowed: it hides names"))
         elif token.kind == "system" and token.text not in allowed_system:
             found.append((token.line, "HYG_SYSTEM_CALL", f"{token.text} is not in allowed_system_functions"))
+    for i in scan.undriven_values():
+        message = f"{scan.text(i)}: no wire in the chip floats, and synthesis would pick a value; ? is fine as a casez label"
+        found.append((scan.tokens[i].line, "HYG_FLOATING", message))
     for i in scan.delays():
         found.append((scan.tokens[i].line, "HYG_CONSTRUCT", "`#` delay: silicon does not have it (parameters are fine as #(...))"))
     for i in scan.initialised_variables():
@@ -231,6 +315,11 @@ def _check_scan(ctx: Context, name: str, scan: verilog.Scan, macros: set[str], s
     found += _check_directives(ctx, name, scan, macros)
     found += _check_names(ctx, name, scan)
     return [Finding(code, message, name, line) for line, code, message in sorted(set(found))]
+
+
+def _without_nettype(scan: verilog.Scan) -> tuple[list[str], list[str]]:
+    words = [t.text for i, t in enumerate(scan.tokens) if "`default_nettype" not in (t.text, scan.text(i - 1))]
+    return words, [attribute for attribute, _, _ in scan.attributes]
 
 
 def _check_directives(ctx: Context, name: str, scan: verilog.Scan, macros: set[str]) -> list[tuple[int, str, str]]:
@@ -256,7 +345,8 @@ def _check_directives(ctx: Context, name: str, scan: verilog.Scan, macros: set[s
             if nettype != "none" and not module_names:
                 found.append((token.line, "HYG_NETTYPE", "a file without modules must not change `default_nettype"))
         elif word == "include" and not _include_ok(ctx.root, name, scan, i):
-            found.append((token.line, "HYG_INCLUDE", "`include must name a .vh, .svh, .v or .sv file inside src/"))
+            message = "`include must give the plain name of a .vh, .svh, .v or .sv file directly in src/, without a folder"
+            found.append((token.line, "HYG_INCLUDE", message))
     return found
 
 
@@ -284,15 +374,13 @@ def _include_ok(root: Path, name: str, scan: verilog.Scan, i: int) -> bool:
     if i + 1 >= len(scan.tokens) or scan.tokens[i + 1].kind != "string":
         return False
     target = scan.text(i + 1)[1:-1]
-    src = (root / "src").resolve()
-    # Tools search beside the including file and in src/; both must agree on an existing file.
-    candidates = {(src / target).resolve(), ((root / name).parent / target).resolve()}
-    present = [p for p in candidates if p.is_file()]
+    # Tools also look in their working directory and beside the including file. Only one may have it.
+    elsewhere = {root / target, (root / name).parent / target} - {root / "src" / target}
     return (
-        ".." not in Path(target).parts
-        and len(present) == 1
-        and present[0].is_relative_to(src)
-        and present[0].suffix in VERILOG_SUFFIXES + HEADER_SUFFIXES
+        re.fullmatch(r"\w[\w.-]*", target) is not None
+        and Path(target).suffix in VERILOG_SUFFIXES + HEADER_SUFFIXES
+        and (root / "src" / target).is_file()
+        and not any(path.exists() for path in elsewhere)
     )
 
 

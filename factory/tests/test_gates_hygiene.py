@@ -1,13 +1,16 @@
 """hygiene: what must be refused, and reasonable RTL that must not be."""
 from __future__ import annotations
 
+import re
+import time
 from pathlib import Path
 
 import pytest
 
 from factory import env
 from factory.gates import Context, run_gates
-from factory.gates.hygiene import protocol_word
+from factory.gates.common import macro_file
+from factory.gates.hygiene import _definitions, protocol_word
 from factory.gates.verilog import scan
 
 HEAD = "`default_nettype none\n"
@@ -244,12 +247,131 @@ def test_source_list_must_match(tmp_path: Path) -> None:
     assert codes(root) == {"HYG_SOURCE_LIST"}
 
 
+MACRO = "RM_IHPSG13_1P_256x16_c2_bm_bist"
+STUB = re.sub(r"/\*.*?\*/|//.*", "", macro_file("stub", MACRO).read_text())  # without the comments
+
+
 def test_policy_macro_stub(tmp_path: Path) -> None:
-    macro = "RM_IHPSG13_1P_256x16_c2_bm_bist"
-    stub = f"(* blackbox *)\nmodule {macro} (input wire A_CLK); endmodule\n"
-    assert codes(project(tmp_path / "1", HEAD + stub)) == set()
-    assert codes(project(tmp_path / "2", HEAD + stub.replace("(* blackbox *)", ""))) == {"HYG_MACRO_FILE"}
-    assert codes(project(tmp_path / "3", HEAD + stub + "module a; endmodule")) == {"HYG_MACRO_FILE"}
+    variants = {
+        STUB: True,
+        "// my own comment\n" + STUB: True,
+        STUB.replace("(* blackbox *)", ""): False,
+        STUB.replace("(* blackbox *)", "(* blackbox, keep *)"): False,
+        STUB.replace("input  wire        A_DLY", "input  wire        A_FAST"): False,
+        STUB + HEAD + "module a; endmodule\n": False,
+        # Only the build of the real chip would see this line, because our gates use their own declaration.
+        "`define HOLD 1\n" + STUB: False,
+    }
+    assert len(variants) == 7
+    for i, (text, clean) in enumerate(variants.items()):
+        assert codes(project(tmp_path / str(i), text)) == (set() if clean else {"HYG_MACRO_FILE"}), text[:40]
+
+
+def test_escaped_macro_name_is_the_same_name(tmp_path: Path) -> None:
+    """Tools take \\NAME for NAME, so a model of the memory by the candidate must not count as another module."""
+    fake = STUB.replace(f"module {MACRO} ", f"module \\{MACRO} ").replace("(* blackbox *)", "")
+    assert codes(project(tmp_path, fake)) == {"HYG_ESCAPED", "HYG_MACRO_FILE"}
+    assert list(scan(fake).modules) == [MACRO]
+
+
+def test_bytecode(tmp_path: Path) -> None:
+    root = project(tmp_path, HEAD + "module a; endmodule")
+    cache = root / "model" / "__pycache__" / "helper.cpython-311.pyc"
+    cache.parent.mkdir(parents=True)
+    cache.write_bytes(b"\x00")
+    assert codes(root) == {"HYG_BYTECODE"}
+    # In a checkout, running Python leaves such files. They count from the moment that git tracks them.
+    git = [env.tool("git"), "-c", "core.excludesFile=/dev/null"]
+    assert env.run([*git, "init", "-q"], cwd=root, timeout=60).returncode == 0
+    assert codes(root) == set()
+    assert env.run([*git, "add", "-f", cache], cwd=root, timeout=60).returncode == 0
+    assert codes(root) == {"HYG_BYTECODE"}
+
+
+def test_included_file_is_the_same_for_every_tool(tmp_path: Path) -> None:
+    root = project(tmp_path, HEAD + '`include "defs.vh"\nmodule a; endmodule')
+    (root / "src" / "defs.vh").write_text("`define W 8\n")
+    assert codes(root) == set()
+    (root / "defs.vh").write_text("`define W 9\n")  # three tools look in their working directory first
+    assert codes(root) == {"HYG_INCLUDE"}
+
+
+def test_include_names_no_folder(tmp_path: Path) -> None:
+    for i, target in enumerate(["src/defs.vh", "./defs.vh", "../src/defs.vh"]):
+        root = project(tmp_path / str(i), HEAD + f'`include "{target}"\nmodule a; endmodule')
+        (root / "src" / "defs.vh").write_text("`define W 8\n")
+        assert codes(root) == {"HYG_INCLUDE"}
+
+
+def test_macro_has_one_value(tmp_path: Path) -> None:
+    """Tools read the files in another order, so with two definitions they build different chips."""
+    root = project(tmp_path, HEAD + "`define HOLD 1\nmodule a; endmodule")
+    (root / "src" / "defs.vh").write_text("`define HOLD 2\n")
+    assert codes(root) == {"HYG_MACRO"}
+
+
+@pytest.mark.parametrize("text", [
+    "`define OPEN (* keep", "`define OPEN (", "`define A ) + (", "`define A begin", "`define A x = 1", "`define A #1",
+    "`define A 1;", "`define A 1 \\\n + 2", "`define A \"text\"", "`define A(x) 1", "`define A * 2", "`define A 1 /",
+    "`define\nA 1", "`define VERILATOR 1", "`define __pnr__ 1", "`define include 1", "`define A `define B 1", "`define 5 1",
+])  # fmt: skip
+def test_macro_is_only_a_value(tmp_path: Path, text: str) -> None:
+    assert "HYG_MACRO" in codes(project(tmp_path, HEAD + text + "\nmodule a; endmodule"))
+
+
+def test_macro_values(tmp_path: Path) -> None:
+    text = "`define A 8\n`define B (`A + 4'd2)\n`define C {`A, 1'b0} // why\n`define D $clog2(`A)\nmodule a; endmodule"
+    assert codes(project(tmp_path, HEAD + text)) == set()
+
+
+@pytest.mark.parametrize("text", [
+    "`define HINT parallel_case\nmodule a; always @* (* `HINT *) case (1'b1) default: ; endcase endmodule",
+    "module a; (* keep\n*) wire x; endmodule",
+    "module a; (* keep = (1) *) wire x; endmodule",
+    "module a; (* \\keep *) wire x; endmodule",
+    "module a; (* keep wire x; endmodule",
+    "module a; always @(*/**/) begin end endmodule",
+    "module a; always @(*/* ) */) begin end endmodule",
+])  # fmt: skip
+def test_attributes_are_written_out(tmp_path: Path, text: str) -> None:
+    assert "HYG_AMBIGUOUS" in codes(project(tmp_path, HEAD + text))
+
+
+def test_attribute_never_hides_code(tmp_path: Path) -> None:
+    """The scanner once skipped everything between two halves of an attribute in unused macros."""
+    text = "`define A (* keep\nmodule a; initial $finish; endmodule\n`define B (* keep *)\n"
+    assert {"HYG_AMBIGUOUS", "HYG_CONSTRUCT", "HYG_SYSTEM_CALL"} <= codes(project(tmp_path, HEAD + text))
+
+
+@pytest.mark.parametrize("text, code", [
+    ("wire y = x ? 1'b1 : 1'bz;", "HYG_FLOATING"),
+    ("wire [3:0] y = 4'b1Z00;", "HYG_FLOATING"),
+    ("wire [3:0] y = 'z;", "HYG_FLOATING"),
+    ("wire y = 1'b?;", "HYG_FLOATING"),
+    ("reg y; always @* case (x) 1'b?: y = 1; default: y = 0; endcase", "HYG_FLOATING"),
+    ("reg y; always @* casez (x) 2'b1?: y = 1'b?; default: y = 0; endcase", "HYG_FLOATING"),
+    ("reg y; always @* casez ({x, 1'b?}) 2'b1?: y = 1; default: y = 0; endcase", "HYG_FLOATING"),
+    ("reg y; always @* casez (x) 2'b1?, 2'b?1: begin y = 1; end 2'b?0: y = 0; default: y = 0; endcase", None),
+    ("tri y;", "HYG_CONSTRUCT"), ("wand y;", "HYG_CONSTRUCT"), ("bufif1 (y, x, e);", "HYG_CONSTRUCT"),
+    ("pullup (y);", "HYG_CONSTRUCT"), ("supply1 y;", "HYG_CONSTRUCT"),
+])  # fmt: skip
+def test_no_floating_wires(tmp_path: Path, text: str, code: str | None) -> None:
+    assert codes(project(tmp_path, HEAD + f"module a; {text} endmodule")) == ({code} if code else set())
+
+
+@pytest.mark.parametrize("text", ["module a; wire \\x ; endmodule", "module a; b \\u+1 (); endmodule"])
+def test_no_escaped_names(tmp_path: Path, text: str) -> None:
+    assert codes(project(tmp_path, HEAD + text)) == {"HYG_ESCAPED"}
+
+
+def test_scan_takes_linear_time() -> None:
+    """The scan runs in the process that judges, which has no time limit. These took minutes."""
+    started = time.monotonic()
+    for text in ("(", "[(", "(* a, ", "reg [", "reg a, ", "\"\\\n", "`define A ("):
+        result = scan(text * 40_000)
+        list(result.initialised_variables()), list(result.delays()), list(result.undriven_values())
+        list(_definitions(result))
+    assert time.monotonic() - started < 60
 
 
 def test_files(tmp_path: Path) -> None:
