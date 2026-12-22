@@ -30,6 +30,7 @@ A run never merges, never pushes by itself, and never changes the files you are 
 ## First-time setup
 
 1. Install Rust from <https://rustup.rs> and [Claude Code](https://code.claude.com). Log in to Claude once.
+   On Linux also run `sudo apt-get install bubblewrap`: it confines the code that agents write.
 2. Run these in the repository:
 
    ```bash
@@ -46,6 +47,8 @@ A run never merges, never pushes by itself, and never changes the files you are 
 
 The tests, the gates and the rules are *protected files* (listed in `policy.yaml`). A commit that
 changes one counts only if you signed it. The signature proves that you, not an agent, made the commit.
+The same goes for every file that no package in `packages.yaml` may write, such as `HANDOFF.md` or a new file
+in the main folder.
 
 **Make the key.** Choose a long passphrase when asked. Do not leave it empty.
 
@@ -116,13 +119,16 @@ git switch main
 
 **To merge**, push the branch and open a pull request (`./modus run W1 --push` does both), wait until all
 checks are green, and use **Create a merge commit**. Do not use squash or rebase: both make new commits,
-and your signature does not carry over.
+and your signature does not carry over. Never force-push `main`: the guard then fails, because commits are lost.
+If the merge has a conflict, resolve it in a signed commit.
 
 **After you accept G1**, and after every change to `spec/isa.yaml`, run `./modus gen` and commit the tables that
 it writes. Later packages are blocked until these are up to date.
 
 **To take a package back**, use `git revert` on its commit. `./modus status` then no longer counts it as landed.
-GitHub's own Revert button with a squash merge hides the commit number, so the factory cannot see it.
+This works only if git makes the revert by itself. If you had to resolve a conflict, or changed something else in
+the same commit, the package still counts as landed. GitHub's own Revert button with a squash merge hides the
+commit number, so the factory cannot see it.
 
 Each accepted run leaves a short report in `docs/ai-log/`, which the competition asks for.
 
@@ -147,11 +153,11 @@ Only `run` without `--dry-run` starts an agent.
 | `./modus goals` | Checks your five deliverables against evidence |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
 | `./modus gate hygiene lint` | Runs gates by name on the current files |
-| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; fails on RTL that no landed package accounts for |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
 | `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |
-| `./modus guard --base main --head BRANCH` | Lists protected changes that are not signed |
+| `./modus guard --base main --head BRANCH` | Lists changes outside the packages' own files that are not signed |
 | `./modus gds-check FILE` | Judges the `metrics.csv` of a chip build |
 | `./modus packet RUN` | Shows why the last attempt of a run was rejected |
 
@@ -176,5 +182,7 @@ equivalent. A session can end slightly above its limit, and several runs at once
   chip build on GitHub, judged by `gds-check`, has the real numbers.
 - **Two good changes that clash.** Regression runs the earlier tests on the state of `main` when the run began.
   If `main` has moved since, only the checks on GitHub after the merge see the combination.
+- **A commit that claims to be a package.** A package has landed when a commit says so (`Factory-Package: W2`).
+  Anyone whose pull request you merge can write that line. Read the commit messages before you merge.
 - **Your own computer.** The sandbox confines the factory's agents. It does not confine other assistants that
   you start yourself in this folder.

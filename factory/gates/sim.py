@@ -142,7 +142,7 @@ def simulate(ctx: Context, bench: Bench, scenario: Scenario, work: Path) -> list
             "MODUS_ROOT": str(ctx.root),
             "MODUS_CLOCK_HZ": str(ctx.policy["chip"]["clock_hz"]),
         },
-    })  # fmt: skip
+    }, scenario.path)  # fmt: skip
     label = f"{scenario.name} on {bench.simulator}"
     if proc.timed_out:
         raise GateError("SIM_TIMEOUT", f"{label} did not finish in time")
@@ -164,9 +164,9 @@ def simulate(ctx: Context, bench: Bench, scenario: Scenario, work: Path) -> list
 def judge(ctx: Context, scenario: Scenario, work: Path) -> list[Finding]:
     verdict = work / "oracle.json"
     proc = env.run(
-        [env.PYTHON, "-m", "oracle", "judge", scenario.path, work / "dump.vcd",
+        [env.PYTHON, "-P", env.LAUNCH, "oracle", "judge", scenario.path, work / "dump.vcd",
          "--json", verdict, "--junit", work / "oracle.xml"],
-        cwd=env.REPO, timeout=ctx.policy["sim"]["timeout_s"], writable=[work],
+        cwd=work, timeout=ctx.policy["sim"]["timeout_s"], writable=[work],
     )  # fmt: skip
     try:
         findings = [Finding(**f) for f in json.loads(verdict.read_text())["findings"]]
@@ -177,14 +177,13 @@ def judge(ctx: Context, scenario: Scenario, work: Path) -> list[Finding]:
     return findings
 
 
-def _drive(ctx: Context, work: Path, action: str, config: dict) -> env.Proc:
+def _drive(ctx: Context, work: Path, action: str, config: dict, *readable: Path) -> env.Proc:
     path = work / f"{action}.json"
     path.write_text(json.dumps(config, indent=2))
     # The build directory is shared by all runs of one simulator and is only written by the build.
     proc = env.run(
         [env.PYTHON, "-P", DRIVER, action, path],
-        cwd=work, timeout=ctx.policy["sim"]["timeout_s"], writable=[work],
-        env=env.clean_env(PYTHONPATH=str(env.REPO)),
+        cwd=work, timeout=ctx.policy["sim"]["timeout_s"], writable=[work], readable=[ctx.root, work.parent, *readable],
     )  # fmt: skip
     (work / f"{action}.log").write_text(proc.output)
     return proc

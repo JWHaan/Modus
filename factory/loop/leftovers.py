@@ -1,4 +1,4 @@
-"""Finds and stops what an agent's session left running. Never touches any other process of the user."""
+"""Finds and stops what a session or a confined command left running, and no other process of the user."""
 from __future__ import annotations
 
 import ctypes
@@ -13,14 +13,19 @@ MARKER = "MODUS_SESSION"  # set to a random value for each session, and inherite
 _PATIENCE_S = 10.0
 
 
-def stop(token: str, writable: Path, forbidden: Path) -> list[int]:
-    """Kill the session's surviving processes. Returns those that would not die.
+def sandbox_name(token: str) -> str:
+    """A service that does not exist. Our own macOS sandboxes forbid it by name, which marks their processes."""
+    return f"modus.{token}"
 
-    `writable` is the session's own directory and `forbidden` its parent, where its sandbox may not
-    write. Killing is repeated because a process can fork while it is being looked for.
+
+def stop(token: str, writable: Path | None = None, forbidden: Path | None = None) -> list[int]:
+    """Kill the surviving processes. Returns those that would not die.
+
+    The sandbox of an agent's session is not ours and carries no name. It is known by `writable`, the
+    session's own directory, and `forbidden`, its parent, where it may not write. Killing is repeated because a process can fork while it is being looked for.
     """
     give_up = time.monotonic() + _PATIENCE_S
-    while found := _find(f"{MARKER}={token}", writable, forbidden):
+    while found := _find(token, writable, forbidden):
         if time.monotonic() > give_up:
             return found
         for pid in found:
@@ -32,9 +37,13 @@ def stop(token: str, writable: Path, forbidden: Path) -> list[int]:
     return []
 
 
-def _find(mark: str, writable: Path, forbidden: Path) -> list[int]:
+def _find(token: str, writable: Path | None, forbidden: Path | None) -> list[int]:
     environments = _linux_environments() if sys.platform == "linux" else _mac_environments()
-    return [pid for pid, words in environments.items() if pid != os.getpid() and (mark in words or _in_sandbox(pid, writable, forbidden))]
+    mark = f"{MARKER}={token}"
+    return [
+        pid for pid, words in environments.items()
+        if pid != os.getpid() and (mark in words or _in_sandbox(pid, token, writable, forbidden))
+    ]  # fmt: skip
 
 
 def _linux_environments() -> dict[int, list[str]]:
@@ -55,21 +64,26 @@ def _mac_environments() -> dict[int, list[str]]:
     return {int(row[0]): row[1:] for row in rows if row}
 
 
-def _in_sandbox(pid: int, writable: Path, forbidden: Path) -> bool:
-    """Whether macOS confines the process to this session's directory.
+def _in_sandbox(pid: int, token: str, writable: Path | None, forbidden: Path | None) -> bool:
+    """Whether macOS confines the process to the sandbox that is looked for.
 
     Children inherit the sandbox and cannot leave it, so this also finds a process that cleared its
-    environment and changed directory. An ordinary process may write to both paths, and one in any
-    other sandbox may not write to `writable`.
+    environment and changed directory. An ordinary process may do everything that is asked about here,
+    and another sandbox differs in one of the two answers.
     """
     if sys.platform != "darwin":
         return False
     library = ctypes.CDLL("/usr/lib/libSystem.dylib")
     check = library.sandbox_check
     check.argtypes, check.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
-    by_path = 1 | ctypes.c_int.in_dll(library, "SANDBOX_CHECK_NO_REPORT").value
+    by_path, by_name = (kind | ctypes.c_int.in_dll(library, "SANDBOX_CHECK_NO_REPORT").value for kind in (1, 2))
 
-    def denied(path: Path) -> int:
-        return check(pid, b"file-write-data", by_path, ctypes.c_char_p(os.fsencode(path.resolve())))
+    def denied(what: bytes, kind: int, target: str) -> int:
+        return check(pid, what, kind, ctypes.c_char_p(os.fsencode(target)))
 
-    return denied(writable) == 0 and denied(forbidden) == 1
+    names = (sandbox_name(token), sandbox_name("other"))
+    if [denied(b"mach-lookup", by_name, name) for name in names] == [1, 0]:
+        return True
+    if writable is None or forbidden is None:
+        return False
+    return [denied(b"file-write-data", by_path, str(p.resolve())) for p in (writable, forbidden)] == [0, 1]

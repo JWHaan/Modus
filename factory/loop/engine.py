@@ -53,6 +53,7 @@ class Record:
     cost_usd: float = 0.0
     models: list[str] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
+    rejected: list[str] = field(default_factory=list)  # the same without any text from the candidate
     attempts: int = 0
     gates: list[dict] = field(default_factory=list)
     branch: str | None = None
@@ -195,6 +196,7 @@ class Engine:
             for target in (directory, run_dir):
                 (target / "packet.json").write_text(json.dumps(last, indent=1) + "\n")
             record.history.append(packets.history_line(last))
+            record.rejected.append(packets.log_line(last))
             repeats = repeats + 1 if last["signature"] == last_signature else 1
             last_signature = last["signature"]
             if repeats >= rules["same_failure_limit"]:
@@ -337,7 +339,7 @@ class Engine:
             lines.append(f"- {REGRESSION} ran the tests of packages that landed before: {', '.join(plan.earlier_tests)}")
         if package.get("ci_only"):
             lines.append(f"- Not checked in this run, only in CI: {', '.join(package['ci_only'])}")
-        lines += [f"- Rejected {line}" for line in record.history]
+        lines += [f"- Rejected {line}" for line in record.rejected]
         lines.append("- Human review: none when this entry was written")
         return "\n".join(lines) + "\n"
 

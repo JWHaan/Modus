@@ -8,10 +8,13 @@ candidate, and the loop then holds the result for Han.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 from factory import env
 from factory.gates import strict_pytest
 from factory.gates.common import Context, GateError, Report, gate, workdir
+from factory.loop.workspace import hidden_from_tools
 from factory.result import Finding
 
 TIMEOUT_S = 1800
@@ -27,20 +30,20 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     if missing:
         raise GateError("TESTS_MISSING", f"acceptance tests do not exist yet: {', '.join(missing)}")
 
+    folders = [source / Path(t).parts[0] for t in tests]
     work = workdir(ctx, "acceptance")
     config = work / "pytest.ini"
     config.write_text("[pytest]\naddopts =\n")
     proc = env.run(
         [
             # -P keeps the working directory, which is the candidate, off the import path.
-            env.PYTHON, "-P", "-m", "pytest", "-c", config, f"--rootdir={source}", "--import-mode=importlib",
-            "-p", "no:cacheprovider", "-p", "factory.gates.strict_pytest", "-q", "-ra",
+            env.PYTHON, "-P", env.LAUNCH, "pytest", "-c", config, f"--rootdir={source}", "--import-mode=importlib",
+            f"--confcutdir={os.path.commonpath(folders)}", "-p", "no:cacheprovider", "-p", "factory.gates.strict_pytest", "-q", "-ra",
             f"--basetemp={work / 'tmp'}", *(source / t for t in tests),
         ],
         cwd=ctx.root, timeout=TIMEOUT_S, writable=[work],
-        env=env.clean_env(
-            PYTHONPATH=str(env.REPO), MODUS_ROOT=str(ctx.root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"
-        ),
+        readable=folders, hidden=hidden_from_tools(ctx.root, ctx.package),
+        env=env.clean_env(MODUS_ROOT=str(ctx.root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"),
     )  # fmt: skip
     (work / "pytest.log").write_text(proc.output)
     report.artifacts.append(str(work / "pytest.log"))

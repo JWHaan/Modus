@@ -64,9 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = add("mutate", _mutate, "plant bugs in the design and require the tests to catch them")
     sub.add_argument("--seed", type=int, default=1)
     sub.add_argument("--design", action="store_true", help="succeed when no RTL has landed yet")
-    sub = add("guard", _guard, "require a signed commit for every change to a protected file")
+    sub = add("guard", _guard, "require a signed commit for every change outside the packages' own files")
     sub.add_argument("--base", required=True)
     sub.add_argument("--head", required=True)
+    sub.add_argument("--linear", action="store_true", help="for a push: also refuse a head that does not contain the base")
     sub = add("gds-check", _gds_check, "judge a Tiny Tapeout stats/metrics.csv")
     sub.add_argument("path", type=Path)
     sub = add("packet", _packet, "print the last feedback packet of a run")
@@ -163,6 +164,9 @@ def _gate(args: argparse.Namespace) -> int:
         if names:
             raise ValueError("--design chooses the gates itself; leave out names and --package")
         names, package = _design_gates(project)
+        if unknown := project.unlanded_source(project.commit("HEAD")):
+            print(f"No landed package accounts for {', '.join(unknown[:8])}, so nothing has judged this design.")
+            return REJECTED
         if not names:
             print("No package with gates has landed, so there is no design to judge yet.")
             return PASSED
@@ -263,7 +267,7 @@ def _calibrate(args: argparse.Namespace) -> int:
 def _guard(args: argparse.Namespace) -> int:
     from factory.loop.guard import check_commits
 
-    reports = check_commits(env.REPO, args.base, args.head)
+    reports = check_commits(env.REPO, args.base, args.head, linear=args.linear)
     for r in reports:
         if r.protected:
             shown = ", ".join(r.protected[:8]) + (f" and {len(r.protected) - 8} more" if len(r.protected) > 8 else "")

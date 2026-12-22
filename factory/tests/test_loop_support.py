@@ -1,6 +1,7 @@
 """A throwaway project and stand-ins for the paid parts of the loop."""
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 
@@ -62,6 +63,10 @@ def make_repo(root: Path) -> Path:
     git(root, "init", "-q", "-b", "main")
     for key, value in {"user.name": "Test", "user.email": "test@example.com", "commit.gpgSign": "false", "core.hooksPath": "/dev/null"}.items():
         git(root, "config", key, value)
+    git(root, "add", "-A")
+    policy = (root / "factory/policy.yaml").read_text()
+    source = git(root, "write-tree", "--prefix=src/").strip()
+    write(root, "factory/policy.yaml", re.sub(r"template_src: \w+", f"template_src: {source}", policy))
     commit(root, "Start")
     return root
 

@@ -56,7 +56,8 @@ class Project:
     def landed(self, commit: str) -> set[str]:
         """Packages built with the factory, or named by a trailer on a commit reachable from here.
 
-        The files do not tell: several packages write to the same folder. A reverted commit does not count.
+        The files do not tell: several packages write to the same folder. A reverted commit does not count,
+        but only if the change is really undone: the sentence in the message proves nothing.
         """
         if git(self.repo, "rev-parse", "--is-shallow-repository").strip() != "false":
             raise ToolError("this is a shallow clone, so landed packages cannot be seen; fetch the full history")
@@ -68,10 +69,25 @@ class Project:
             if sha in reverted:
                 continue
             found.update(line.strip() for line in trailers.splitlines())
-            for target in _REVERT.findall(body):
+            for target in filter(lambda t: self._undoes(sha, t), _REVERT.findall(body)):
                 # For a merge this is everything that it brought in; 128 is a commit that is not here.
                 reverted |= {target, *git(self.repo, "rev-list", f"{target}^1..{target}", ok=(0, 128)).split()}
         return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
+
+    def _undoes(self, commit: str, target: str) -> bool:
+        """Whether the commit leaves exactly what `git revert` of the target makes without help."""
+        parent = f"{commit}^1"
+        if git(self.repo, "merge-base", "--all", target, parent, ok=(0, 1, 128)).split() != [target]:
+            return False  # not an earlier commit of this history
+        reverted = git(self.repo, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={target}", parent, f"{target}^1", ok=(0, 1, 128))
+        return reverted.split()[:1] == git(self.repo, "rev-parse", f"{commit}^{{tree}}").split()
+
+    def unlanded_source(self, commit: str) -> list[str]:
+        """Files in src/ that differ from the template chip although no landed package may write them."""
+        landed = self.landed(commit)
+        writes = [w for n, p in self.packages.items() if n in landed for w in p.get("writes", [])]
+        names = git(self.repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", self.policy["toolchain"]["template_src"], f"{commit}:src")
+        return [path for path in (f"src/{n}" for n in names.split("\0") if n) if not covers(writes, path)]
 
     def missing_tests(self, package: dict, commit: str) -> list[str]:
         """Acceptance test paths that hold no committed file. A verifier package writes its own."""

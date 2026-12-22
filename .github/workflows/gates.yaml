@@ -34,12 +34,17 @@ jobs:
         with:
           path: .tools
           key: tools-${{ runner.os }}-${{ hashFiles('factory/policy.yaml', 'scripts/setup.sh') }}
+      - name: Install the sandbox for candidate code
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          # Ubuntu lets only listed programs make user namespaces. If bwrap is not listed, allow them all.
+          bwrap --unshare-all --ro-bind / / true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/setup.sh
       - name: Give main its name, which a branch checkout lacks
         run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - run: ./modus doctor --ci
       - name: Factory and oracle tests
-        run: .venv/bin/python -m pytest -q factory/tests oracle/tests
+        run: .venv/bin/python -I factory/launch.py pytest -c factory/pytest.ini -q factory/tests oracle/tests
       - name: The gates must catch every planted bug
         run: ./modus calibrate
       - name: Gates on the current design

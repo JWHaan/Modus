@@ -82,7 +82,7 @@ def build_assembler(root: Path, out: Path) -> Path:
     env.tool("rustc")
     proc = env.run(
         [env.tool("cargo"), "build", "--release", "--offline", "--locked", "--manifest-path", crate / "Cargo.toml"],
-        cwd=out, timeout=BUILD_TIMEOUT_S, writable=[out],
+        cwd=out, timeout=BUILD_TIMEOUT_S, writable=[out], readable=[crate],
         env=env.clean_env(
             CARGO_HOME=str(out / "cargo-home"), CARGO_TARGET_DIR=str(target), CARGO_TERM_COLOR="never",
             RUSTFLAGS="-D warnings",

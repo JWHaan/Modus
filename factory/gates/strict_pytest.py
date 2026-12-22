@@ -1,7 +1,8 @@
 """pytest plugin of the `acceptance` gate: only a plain pass counts, and results never touch a file.
 
 A candidate tool runs below pytest and may write to the same scratch directory, so any report file
-could be replaced. The outcome is kept in pytest's own memory and printed as its last line.
+could be replaced. The outcome is kept in pytest's own memory and printed as its last line. It also
+sets the exit code, which a tool that finds a way to print after pytest cannot change.
 """
 from __future__ import annotations
 
@@ -42,6 +43,16 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 def pytest_collectreport(report: pytest.CollectReport) -> None:
     _record(report)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    if not _failed:
+        for item in session.items:  # pytest.exit() ends a run early, with an exit code of its choice
+            if item.nodeid not in _ran:
+                _skipped.setdefault(item.nodeid, f"{item.nodeid} was collected but never ran")
+    if session.exitstatus == 0 and (_failed or _skipped or not _ran):
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.hookimpl(trylast=True)

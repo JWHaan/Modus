@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from factory.result import Finding, GateResult
 
@@ -43,6 +44,12 @@ def build(package: str, attempt: int, attempts_left: int, results: list[GateResu
 def history_line(packet: dict) -> str:
     first = packet["findings"][0] if packet["findings"] else {"code": "NO_FINDING", "message": "no detail"}
     return f"attempt {packet['attempt']}: {packet['gate']} {packet['status']}, {first['code']}: {_cut(first['message'], 160)}"
+
+
+def log_line(packet: dict) -> str:
+    """For the log that is committed: gate and codes only, because a message may hold what the candidate printed."""
+    codes = dict.fromkeys(c for c in (f["code"] for f in packet["findings"]) if re.fullmatch(r"[A-Z0-9_]+", c))
+    return f"attempt {packet['attempt']}: {packet['gate']} {packet['status']}, {', '.join(codes) or 'no code'}"
 
 
 def next_prompt(task: str, packet: dict) -> str:

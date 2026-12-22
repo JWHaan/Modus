@@ -5,7 +5,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
+from factory import env
 from factory.env import ToolError
 from factory.loop.guard import check_commits, check_diff
 from factory.loop.workspace import Diff, git
@@ -163,7 +165,7 @@ def diverge(repo: Path, base: str) -> None:
     write(repo, "tools/a.py", "work\n")
     commit(repo, "work")
     git(repo, "switch", "-q", "main")
-    write(repo, "docs/info.md", "# News\n")
+    write(repo, "src/top.v", "module top2; endmodule\n")
     commit(repo, "main moves")
 
 
@@ -203,16 +205,97 @@ def test_a_resolved_conflict_in_a_protected_file_needs_a_signature(repo: Path, b
     assert [r.ok for r in check_commits(repo, base, "HEAD")].count(False) == 1
 
 
-def test_an_octopus_merge_is_compared_with_its_first_parent(repo: Path, base: str, han: Path) -> None:
-    for name, path in (("a", "tools/x.py"), ("b", "oracle/y.py")):
-        git(repo, "switch", "-q", "-c", name, base)
-        write(repo, path, "x\n")
-        signed(repo, han)
-    git(repo, "switch", "-q", "main")
-    write(repo, "docs/info.md", "# News\n")
-    commit(repo)
-    git(repo, "merge", "-q", "-m", "octopus", "a", "b")
-    assert not ok(repo, base)
+@pytest.mark.parametrize("content", ["old", "bare"])
+def test_a_merge_of_three_always_needs_a_signature(repo: Path, base: str, han: Path, content: str) -> None:
+    """Its first parent may be an old commit, and what it leaves out does not show up in its content."""
+    old = commit_tree(repo, f"{base}~1^{{tree}}", f"{base}~1")
+    tree = old if content == "old" else subtree(repo, base, "tools")
+    parents = (old, base, commit_tree(repo, f"{base}^{{tree}}", base))
+    assert not ok(repo, base, commit_tree(repo, f"{tree}^{{tree}}", *parents))
+    assert ok(repo, base, commit_tree(repo, f"{base}^{{tree}}", *parents, key=han))
+
+
+def commit_tree(repo: Path, tree: str, *parents: str, key: Path | None = None) -> str:
+    """A commit made by hand, with any content and any parents."""
+    sign = ("-c", "gpg.format=ssh", "-c", f"user.signingKey={key}", "commit-tree", "-S") if key else ("commit-tree",)
+    return git(repo, *sign, *(a for p in parents for a in ("-p", p)), "-m", "by hand", tree).strip()
+
+
+def subtree(repo: Path, commit: str, *paths: str) -> str:
+    """The tree that holds only these paths of a commit."""
+    return make_tree(repo, {p: git(repo, "show", f"{commit}:{p}") for name in paths for p in git(repo, "ls-tree", "-r", "--name-only", commit, name).split()})
+
+
+def make_tree(repo: Path, files: dict[str, str]) -> str:
+    index = {"GIT_INDEX_FILE": str(repo / ".git" / "by-hand")}
+    git(repo, "read-tree", "--empty", env=index)
+    for path, text in files.items():
+        blob = git(repo, "hash-object", "-w", "--stdin", stdin=text.encode()).strip()
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=index)
+    return git(repo, "write-tree", env=index).strip()
+
+
+def merge_by_git(repo: Path, one: str, two: str) -> str:
+    """What `git merge-tree` makes of two commits by itself, with rename detection as it is by default."""
+    tree = git(repo, "merge-tree", "--write-tree", "--no-messages", "--allow-unrelated-histories", one, two, ok=(0, 1)).split()[0]
+    return commit_tree(repo, tree, one, two)
+
+
+def test_a_rename_cannot_carry_an_edit_into_a_protected_file(repo: Path, base: str) -> None:
+    """tools/notes.txt starts as a copy of the protected file, disappears, and its edit is merged in later."""
+    target = "factory/allowed_signers"
+    text = git(repo, "show", f"{base}:{target}")
+    copy = commit_tree(repo, make_tree(repo, {"tools/notes.txt": text}))
+    evil = commit_tree(repo, make_tree(repo, {"tools/notes.txt": "eve@example.com ssh-ed25519 AAAA\n"}), copy)
+    joined = merge_by_git(repo, copy, base)
+    kept = {p: git(repo, "show", f"{joined}:{p}") for p in git(repo, "ls-tree", "-r", "--name-only", joined).split() if p != "tools/notes.txt"}
+    head = merge_by_git(repo, commit_tree(repo, make_tree(repo, kept), joined), evil)
+    assert "eve" in git(repo, "show", f"{head}:{target}")  # the trick works on git
+    assert not ok(repo, base, head)
+
+
+def test_a_conflict_left_as_git_wrote_it_needs_a_signature(repo: Path, base: str) -> None:
+    """The markers would make the protected file useless."""
+    old = commit_tree(repo, make_tree(repo, {"tools/x.py": "x\n"}))
+    other = commit_tree(repo, make_tree(repo, {"tools/x.py": "x\n", "oracle/judge.py": "strict = False\n"}), old)
+    head = merge_by_git(repo, base, other)
+    assert "<<<<" in git(repo, "show", f"{head}:oracle/judge.py")
+    (merge,) = [r for r in check_commits(repo, base, head) if r.commit == head]
+    assert merge.protected == ["oracle/judge.py"] and not merge.ok
+
+
+def test_a_push_may_not_drop_commits(repo: Path, base: str, han: Path) -> None:
+    write(repo, "factory/policy.yaml", (repo / "factory/policy.yaml").read_text() + "# stricter\n")
+    signed(repo, han)
+    now = git(repo, "rev-parse", "HEAD").strip()
+    rewritten = commit_tree(repo, f"{base}^{{tree}}", base)
+    assert ok(repo, now, rewritten)  # for a pull request this is only a branch that is behind
+    with pytest.raises(ToolError, match="rewritten"):
+        check_commits(repo, now, rewritten, linear=True)
+    write(repo, "tools/a.py", "new\n")
+    assert all(r.ok for r in check_commits(repo, now, commit(repo), linear=True))
+
+
+@pytest.mark.parametrize(
+    ("path", "free"),
+    [
+        ("yaml.py", False), ("json/__init__.py", False), ("pytest.toml", False), (".pytest.ini", False), ("Makefile", False),
+        (".mcp.json", False), ("HANDOFF.md", False), ("docs/other.md", False), ("SRC/a.v", False), ("tools/__pycache__/a.pyc", False),
+        ("tools/new.py", True), ("src/new.v", True), ("docs/ai-log/2026-12-22-P1-x.md", True),
+    ],
+)  # fmt: skip
+def test_only_the_files_of_packages_and_the_log_go_unsigned(repo: Path, base: str, han: Path, path: str, free: bool) -> None:
+    files = {p: git(repo, "show", f"{base}:{p}") for p in git(repo, "ls-tree", "-r", "--name-only", base).split()}
+    tree = make_tree(repo, {**files, path: "x\n"})
+    assert ok(repo, base, commit_tree(repo, tree, base)) is free
+    assert ok(repo, base, commit_tree(repo, tree, base, key=han))
+
+
+def test_the_workflow_judges_only_pull_requests_to_main_and_every_change_of_their_base() -> None:
+    text = (env.REPO / ".github/workflows/guard.yaml").read_text()
+    on = yaml.safe_load(text)[True]  # YAML reads the word `on` as true
+    assert on["pull_request_target"] == {"branches": ["main"], "types": ["opened", "synchronize", "reopened", "edited"]}
+    assert "github.event_name == 'push' && '--linear'" in text and '--head "$HEAD" $LINEAR' in text
 
 
 # Cannot check
@@ -227,7 +310,7 @@ def test_unusable_revisions_raise(repo: Path, base: str, base_ref: str, head: st
 def test_a_base_without_rules_raises(repo: Path, base: str) -> None:
     write(repo, "factory/policy.yaml", "protected: []\n")
     empty = commit(repo)
-    with pytest.raises(ToolError, match="no protected paths"):
+    with pytest.raises(ToolError, match="no protected"):
         check_commits(repo, empty, "HEAD")
 
 
