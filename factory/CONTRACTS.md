@@ -78,12 +78,16 @@ bidirectional pads. It dumps `dump.vcd` with these signals under scope `tb`:
 `pad[7:0]` (resolved: DUT if `uio_oe`, else peer if `peer_oe`, else pull-up 1), `peer_oe[7:0]`,
 `peer_out[7:0]`, `conflict[7:0]` (both drive, with different values).
 
-A scenario is trusted YAML:
+A test bench gives reset exactly once and then always runs for `max_cycles` cycles. It never stops because the
+design is silent: the oracle refuses a dump that has fewer cycles after reset. Every clock costs simulation time,
+so choose `max_cycles` a little above what the scenario needs. A program's own bench follows the same rule.
+
+A scenario is trusted YAML, in which no key may be written twice:
 
 ```yaml
 name: uart_tx_smoke
 testbench: factory.fixtures.tb.passive   # cocotb module, imported from trusted code
-max_cycles: 200000
+max_cycles: 24000                        # after reset; four bytes need 20,861
 program: programs/uart.hex               # optional, relative to root
 plusargs: {}
 peers:                                   # optional, from oracle/peers.py
@@ -92,7 +96,7 @@ checks:
   - id: tx
     protocol: uart
     pins: {data: "uo_out[4]"}
-    config: {cycles_per_bit: 521}
+    config: {cycles_per_bit: 521, idle_cycles: [21, 0, 0, 0]}
     expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}
   - id: others
     protocol: quiet
@@ -123,16 +127,18 @@ def judge(scenario: dict, trace: PinTrace) -> list[dict]     # findings; [] mean
 `pin` is `uo_out[4]`, `ui_in[3]`, or `uio[2]` (which reads `pad`). Cycle *n* is the interval that
 starts at the *n*-th rising clock edge; its level is the settled value just before the next edge.
 A finding dict has the fields of `factory.result.Finding`. Checks begin when `rst_n` goes high; an
-`x` or `z` on a checked pin after that is a finding.
+`x` or `z` on a checked pin after that is a finding. `rst_n` must rise exactly once and stay high; otherwise
+the judge exits with 2. UART data, SPI CS and SCK, and SPI MOSI while CS is low must be driven by the design
+when they are on `uio` pins (`PIN_NOT_DRIVEN`), because a board may have no pull-up.
 
 Checkers are written from the public protocol specifications. Timing is exact by default:
 `tolerance_cycles` is 0 unless a scenario says otherwise.
 
 | Protocol | Config | Expect |
 |---|---|---|
-| `uart` | `cycles_per_bit`, `data_bits` 5 to 9, `parity` none/even/odd, `stop_bits` 1/2, `lsb_first`, `tolerance_cycles` | `bytes` |
-| `spi` | `mode` 0 to 3, `bits`, `msb_first`, `half_period_cycles`, `min_setup_cycles`, `min_hold_cycles`, `tolerance_cycles` | `frames: [{mosi: [...], miso: [...]}]` |
-| `i2c` | `clock_hz`, `speed` standard/fast, `open_drain` true, minimums derived from the specification, clock stretching allowed | `transactions: [{address, rw, data, acks, end: stop/restart}]` |
+| `uart` | `cycles_per_bit`, `data_bits` 5 to 9, `parity` none/even/odd, `stop_bits` 1/2, `lsb_first`, `tolerance_cycles`, `idle_cycles` | `bytes` |
+| `spi` | `mode` 0 to 3, `bits`, `msb_first`, `half_period_cycles`, `min_setup_cycles`, `min_hold_cycles`, `tolerance_cycles`, `idle_cycles`, `lead_cycles`, `lag_cycles`, `first_data_cycles` | `frames: [{mosi: [...], miso: [...]}]` |
+| `i2c` | `clock_hz`, `speed` standard/fast/fast_plus, `open_drain` true, minimums and the data valid time derived from the specification, clock stretching allowed | `transactions: [{address, rw, data, acks, end: stop/restart}]` |
 | `quiet` | none | pins never change after reset |
 
 Any check may add `settle_cycles: N`: the pins may start at the wrong idle level, and must then go to
@@ -150,11 +156,18 @@ stays legal. `high_cycles` also governs START hold, repeated-START setup and STO
 ones from the end of the frame before; `null` leaves one unchecked. I2C requires it when a transfer
 follows a STOP.
 
+`spi` takes `lead_cycles` (CS falls to first SCK edge), `lag_cycles` (last SCK edge to CS rises) and, in modes 0
+and 2, `first_data_cycles` (CS falls to the first bit on MOSI). With any of them MOSI has no free time while CS is
+low; without them, MOSI may move before the first and after the last sampling edge. A UART rate with a fraction is
+timed from each start edge, so a program must restart its fraction there.
+
 Two optional scenario keys describe the simulation: `clock_hz`, which must match the dump within 0.1%
 or the judge refuses (exit 2), and `output_delay_ns` for gate-level dumps, within which a pin may make
-its one change after the clock edge. Reference programs must be judged with `exact`. A scenario may carry `covers: [tag, ...]`,
+its one change after the clock edge. Reference programs must be judged with exact times. A scenario may carry `covers: [tag, ...]`,
 which the judge validates as a list of strings and `./modus goals` reads. A tag `uart.*` counts only
-if the scenario runs `programs/uart.hex`.
+if the scenario runs `programs/uart.hex` and has a `uart` check with `idle_cycles`; `spi.*` needs `idle_cycles`,
+`lead_cycles`, `lag_cycles` and in modes 0 and 2 `first_data_cycles`; `i2c.*` needs `exact` with `idle_cycles`. No
+entry of these `idle_cycles` may be `null`.
 
 Data expected but never seen, extra data, and a truncated last frame are all findings.
 

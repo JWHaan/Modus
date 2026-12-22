@@ -62,6 +62,13 @@ def words(value: object, what: str, bits: int) -> list[int]:
     return [integer(v, f"{what}[{i}]", 0, (1 << bits) - 1) for i, v in enumerate(items(value, what))]
 
 
+def idle_times(value: object, frames: int, first: int = 1, later: int = 1) -> list[int | None]:
+    """`idle_cycles`: the exact idle time before each frame, at least `first` and `later`; null is unchecked."""
+    if len(items(value, "idle_cycles")) != frames:
+        raise ConfigError(f"idle_cycles needs {frames} entries, one for each frame or START on an idle bus")
+    return [v if v is None else integer(v, f"idle_cycles[{i}]", later if i else first) for i, v in enumerate(value)]
+
+
 def hexes(values: list[int]) -> str:
     return "[" + ", ".join(f"0x{v:02X}" for v in values) + "]"
 
@@ -113,6 +120,26 @@ def pin_health(trace: PinTrace, start: int, pins: list[str], output_delay_ns: fl
                     found.append(Violation("PIN_CONTENTION", f"the design and its peer drive {pin} to different levels",
                                            at, pin, "one driver", "two drivers"))
     return found
+
+
+def not_driven(trace: PinTrace, start: int, pin: str, settle_cycles: int | None, select: str | None) -> list[Violation]:
+    """A pin on which the design leaves the 1 to the pull-up of the test bench; a board may not have one.
+
+    The design may take `settle_cycles` to begin, and must then drive the pin for ever. With `select`, a
+    pin that is active low, it must drive exactly while that is low.
+    """
+    enable = "uio_oe" + pin[3:]
+    if not pin.startswith("uio[") or enable not in trace:
+        return []
+    driven = trace.levels(enable)
+    if select:
+        at = next((c for c, cs in enumerate(trace.levels(select)) if c >= start and cs == "0" and driven[c] == "0"), -1)
+    else:
+        begin = driven.find("1", start, start + (settle_cycles or 0) + 1)
+        at = driven.find("0", start if begin < 0 else begin)
+    if at < 0:
+        return []
+    return [Violation("PIN_NOT_DRIVEN", f"the design does not drive {pin}", at, pin, f"{enable} is 1", f"{enable} is 0")]
 
 
 def _first_undefined(trace: PinTrace, start: int, pin: str) -> list[Violation]:

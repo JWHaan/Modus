@@ -12,10 +12,24 @@ from xml.etree import ElementTree as ET
 
 import yaml
 
+from oracle.check import ConfigError
 from oracle.judge import SIGNALS, judge_by_check
 from oracle.trace import PinTrace
 
 ACCEPTED, REJECTED, ERROR = 0, 1, 2
+
+
+class _Loader(yaml.SafeLoader):
+    """Refuses a key that is written twice. YAML would keep the last one and drop, say, a list of checks."""
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        seen = []
+        for key, _ in node.value:
+            if key.value in seen:
+                raise ConfigError(f"line {key.start_mark.line + 1} repeats the key {key.value!r}")
+            seen.append(key.value)
+        return node
 
 
 def main(argv: list[str]) -> int:
@@ -30,7 +44,7 @@ def main(argv: list[str]) -> int:
     try:
         for path in reports:
             path.unlink(missing_ok=True)  # a stale report must not survive a crash
-        by_check = judge_by_check(yaml.safe_load(args.scenario.read_text()), PinTrace.from_vcd(args.dump, signals=SIGNALS))
+        by_check = judge_by_check(yaml.load(args.scenario.read_text(), _Loader), PinTrace.from_vcd(args.dump, signals=SIGNALS))
         error = None
     except Exception as e:  # whatever went wrong, the design was not judged
         by_check, error = {}, f"{type(e).__name__}: {e}"

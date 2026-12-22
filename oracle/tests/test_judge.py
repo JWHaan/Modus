@@ -102,11 +102,50 @@ def test_checks_begin_when_reset_ends():
     assert [f["code"] for f in judge(SCENARIO, PinTrace.from_levels(wave))] == ["PIN_UNDEFINED"]
 
 
-def test_reset_that_was_released_before_the_first_cycle():
-    wave = {pin: levels_[3:] for pin, levels_ in levels().items()}
-    assert set(wave["rst_n"]) == {1} and judge(SCENARIO, PinTrace.from_levels(wave)) == []
-    wave["uo_out[0]"][0] = "x"
-    assert [(f["code"], f["cycle"]) for f in judge(SCENARIO, PinTrace.from_levels(wave))] == [("PIN_UNDEFINED", 0)]
+@pytest.mark.parametrize("reset", [
+    "1", "x1", "0", "0z", "1110001", "0010001", "xx10001", "00010", "0001x", "0001z1"])
+def test_reset_must_end_exactly_once(reset):
+    """The last level lasts to the end. Whatever happens outside the one run after reset would not be judged."""
+    wave = levels()
+    n = len(wave["rst_n"])
+    assert judge(SCENARIO, PinTrace.from_levels({**wave, "rst_n": ("x00" + "1" * n)[:n]})) == []
+    with pytest.raises(ConfigError, match="rst_n"):
+        judge(SCENARIO, PinTrace.from_levels({**wave, "rst_n": (reset + reset[-1] * n)[:n]}))
+
+
+def test_the_trace_must_be_as_long_as_the_scenario_says():
+    cycles = len(levels()["rst_n"]) - 3
+    assert judge({**SCENARIO, "max_cycles": cycles}, PinTrace.from_levels(levels())) == []
+    with pytest.raises(TraceError, match="max_cycles"):
+        judge({**SCENARIO, "max_cycles": cycles + 1}, PinTrace.from_levels(levels()))
+
+
+def driven(enable):
+    """The UART on a bidirectional pin. The design drives it in the cycles for which `enable` is 1."""
+    wave = levels()
+    n = len(wave["rst_n"])
+    line = [level if oe else 1 for level, oe in zip(wave["uo_out[4]"], enable(wave["uo_out[4]"]))]
+    return {**wave, "uio[2]": line, "uio_oe[2]": enable(wave["uo_out[4]"]), "peer_oe[2]": [0] * n}
+
+
+@pytest.mark.parametrize("enable, settle, cycle", [
+    (lambda line: [1] * len(line), None, None),
+    (lambda line: [1 - level for level in line], None, 3),  # pulls low and lets go, like an open drain
+    (lambda line: [1 - level for level in line], 1000, 39),  # the first 1 after the start bit
+    (lambda line: [0] * len(line), 1000, 3),
+    (lambda line: [0] * 8 + [1] * (len(line) - 8), None, 3),
+    (lambda line: [0] * 8 + [1] * (len(line) - 8), 5, None),
+    (lambda line: [0] * 9 + [1] * (len(line) - 9), 5, 3),
+    (lambda line: [1] * (len(line) - 1) + [0], None, -1),
+])
+def test_an_output_must_not_rely_on_the_pull_up(enable, settle, cycle):
+    wave = driven(enable)
+    s = changed(("checks", 0, "pins"), {"data": "uio[2]"})
+    s["checks"][0]["settle_cycles"] = settle
+    want = [] if cycle is None else [("PIN_NOT_DRIVEN", cycle % len(wave["rst_n"]))]
+    assert [(f["code"], f["cycle"]) for f in judge(s, PinTrace.from_levels(wave))] == want
+    if want:  # a peer that drives the pin does not make it an output of the design
+        assert judge(s, PinTrace.from_levels({**wave, "peer_oe[2]": [1] * len(wave["rst_n"])}))
 
 
 def test_undefined_direction_of_a_pad_is_found():
@@ -148,7 +187,7 @@ BAD = [
     (("checks", 0, "settle_cycles"), True), (("covers",), "uart.tx"), (("covers",), None), (("covers",), [1]),
     (("covers",), [""]), (("covers",), {"uart.tx": 1}), (("clock_hz",), 0), (("clock_hz",), None),
     (("clock_hz",), "60MHz"), (("output_delay_ns",), -1), (("output_delay_ns",), None), (("output_delay_ns",), True),
-    (("output_delay_ns",), float("nan")), (("output_delay_ns",), float("inf")),
+    (("max_cycles",), 0), (("max_cycles",), None), (("max_cycles",), "9"), (("output_delay_ns",), float("nan")), (("output_delay_ns",), float("inf")),
 ]
 
 
@@ -263,6 +302,18 @@ def test_cli_needs_every_signal_of_the_test_bench(tmp_path):
     (tmp_path / "d.vcd").write_text(text.replace(" conflict [7:0]", " conflicts [7:0]"))
     code, report, _ = cli(tmp_path, SCENARIO)
     assert code == 2 and "conflict" in report["error"]
+
+
+@pytest.mark.parametrize("text, key", [
+    ("name: t\nchecks: [{wrong: 1}]\nchecks: [QUIET]\n", "checks"),
+    ("name: t\nchecks: [QUIET, {id: u, protocol: uart, pins: {data: 'uo_out[4]'}, config: {cycles_per_bit: 16},"
+     " expect: {bytes: [1], bytes: [0x55, 0xA5]}}]\n", "bytes"),
+    ("name: t\nchecks:\n - <<: {id: q, id: r}\n   protocol: quiet\n   pins: {all: ['uo_out[0]']}\n", "id"),
+])
+def test_cli_refuses_a_key_that_is_written_twice(tmp_path, text, key):
+    quiet_check = "{id: q, protocol: quiet, pins: {all: ['uo_out[0]']}}"
+    code, report, _ = cli(tmp_path, text.replace("QUIET", quiet_check), levels())
+    assert code == 2 and f"repeats the key '{key}'" in report["error"]
 
 
 def test_cli_usage_errors():

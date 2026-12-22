@@ -13,7 +13,7 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | File | Contents |
 |---|---|
 | `trace.py` | VCD reader and cycle-indexed pin levels |
-| `check.py` | Shared by the checkers: configuration parsing, undefined levels, glitches, contention |
+| `check.py` | Shared by the checkers: configuration parsing, undefined and undriven levels, glitches, contention |
 | `uart.py`, `spi.py`, `i2c.py`, `quiet.py` | One checker each |
 | `judge.py`, `__main__.py` | Scenario to findings; command line |
 | `peers.py` | cocotb bus partners that stimulate the design. They never judge |
@@ -22,7 +22,16 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 ## Rules
 
 - Each check reports the **first cause** and stops there. Independent faults (undefined level, glitch,
-  contention) are reported as well, one per pin.
+  contention, output not driven) are reported as well, one per pin.
+- `rst_n` must be low, rise exactly once and stay high, or the trace cannot be judged (exit code 2): anything
+  before a second reset would go unseen.
+- `max_cycles`, when the scenario has it, is the least number of complete cycles after reset. A shorter trace
+  cannot be judged, because nobody knows what the design would have done next.
+- An output on a bidirectional pin must be driven by the design, to 1 as well: the pull-up of the test bench
+  may not exist on a board. This holds for UART data, SPI CS and SCK from the end of reset (or within
+  `settle_cycles`) to the end, and for SPI MOSI while CS is low. So a UART check on a `uio` pin is for a line of
+  the design, not for one that a peer drives. I2C lines, `quiet` pins and MISO may be released.
+- A key that is written twice in a scenario cannot be judged. YAML would silently keep the last one.
 - Idle pins must be idle when reset ends. `settle_cycles: N` on a check lets them start at the wrong level
   and go to idle in one change, in cycle N after reset at the latest. No pin may do anything else before
   all are idle; from then on the protocol holds in full. It covers the UART line, SPI CS and SCK, I2C SCL
@@ -36,15 +45,32 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 - `covers` must be a list of non-empty strings. It changes no verdict.
 - Checking starts in the cycle in which `rst_n` goes high and covers all complete clock cycles.
 - UART: edge *k* of a frame must be on the cycle nearest to `start + k * cycles_per_bit`. Exactly half a
-  cycle may round either way. A gap between frames is legal. The line must be high when reset ends.
+  cycle may round either way. The line must be high when reset ends.
+- UART with a rate that is no whole number of cycles: each frame is timed from its own start edge. So a program
+  must **restart its fraction at each start bit**. A baud generator that runs on across frames is rejected.
+- `idle_cycles` (UART and SPI) is a list with one entry per expected frame: the exact idle time before its start
+  bit or CS edge, within `tolerance_cycles`. The first counts from the end of reset, even with `settle_cycles`,
+  the others from the end of the last stop bit or the rise of CS. `null` leaves one free. Without the key any gap
+  is legal. After a UART frame of a fractional length, the cycle nearest to the ideal time counts.
 - SPI: SCK edges are exact from the first to the last edge of a CS frame, without pauses between words.
-  MOSI moves only on the shifting edge; it is free before the first and after the last sampling edge.
+  MOSI moves only on the shifting edge; it is free before the first and after the last sampling edge, unless
+  one of these keys is given. Then MOSI has no free time in a frame:
+
+  | Key | Time, within `tolerance_cycles` |
+  |---|---|
+  | `lead_cycles` | CS falls until the first SCK edge |
+  | `lag_cycles` | Last SCK edge until CS rises |
+  | `first_data_cycles` | Modes 0 and 2: CS falls until MOSI takes the first bit; 0 is together with CS. Left out, MOSI must have the first bit before CS falls. In modes 1 and 3 the first SCK edge does this |
+
   MISO needs setup and hold only (default 1 cycle each). An undriven pad is pulled to 1, so SCK of
   modes 0 and 1 needs `settle_cycles` if the design drives it only some time after reset. `mosi` or `miso` may be left out of `pins`;
   frames then leave it out too.
-- I2C: 7-bit addresses. `speed` is required. Minimum times of UM10204, rounded up to cycles, including the
-  SCL period (100 or 400 kHz). Low and high times at their minimum together are faster than that. Low
-  times have no upper limit, so clock stretching is legal.
+- I2C: 7-bit addresses. `speed` is required. `standard`, `fast` or `fast_plus`: minimum times of UM10204,
+  rounded up to cycles, including the SCL period (100, 400 or 1000 kHz). Low and high times at their minimum
+  together are faster than that. Low times have no upper limit, so clock stretching is legal.
+- I2C data and acknowledge bits must be valid at most tVD;DAT after SCL falls (3.45, 0.9 or 0.45 us, rounded
+  down to cycles), whoever sends them. This does not apply while the clock is stretched, that is, when the side
+  that did not make SCL fall holds it low at the moment SDA changes. SDA before a STOP or repeated START is no data.
 - I2C `expect`: `rw` is `read` or `write`. `acks` are booleans, `true` for ACK, one for the address and one
   for each data byte. A read normally ends with `false`. `end` is `stop` or `restart`.
 - I2C `exact` is for designs that are the controller. Every change they make then has one legal time, within
@@ -60,6 +86,10 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
   `idle_cycles` may be left out only if there is a single such START, whose time is then not checked. At
   most one SDA change is legal per low phase, and the controller must let go of SDA in every bit that the
   target owns. The minimum times of the specification hold as well.
+- **Not checked**, even with every exact key: MOSI while CS is high; MISO outside its setup and hold window; the
+  level of MOSI between CS falling and `first_data_cycles`; the delay of an I2C target, apart from tVD;DAT and
+  setup; how long a target stretches; what a target does with a line that the controller holds low; analog
+  rise and fall times. A UART boundary that falls exactly between two cycles may round either way.
 - An expectation that is empty, or a key that is unknown, cannot be judged (exit code 2).
 
 ## Finding codes
@@ -70,9 +100,11 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `PIN_UNDEFINED` | `x` or `z` after reset, on the pin or on its output enable |
 | `PIN_GLITCH` | More than one change in a cycle, or a change later than `output_delay_ns` after the clock edge |
 | `PIN_CONTENTION` | Design and peer drive different levels |
+| `PIN_NOT_DRIVEN` | An output of the design is left to the pull-up |
 | `PIN_NOT_SETTLED`, `PIN_SETTLES_TWICE` | Not idle after `settle_cycles`; an idle pin moves before all are idle |
 | `QUIET_CHANGED`, `QUIET_LEVEL` | A quiet pin changed, or is quiet at the wrong level |
 | `UART_IDLE_LEVEL` | Line low when reset ends |
+| `UART_IDLE_TIME`, `SPI_IDLE_TIME` | A frame does not start at the time that `idle_cycles` gives |
 | `UART_BIT_TIMING` | An edge is not on a bit boundary |
 | `UART_SHORT_PULSE` | Pulse shorter than half a bit |
 | `UART_DATA`, `UART_PARITY` | Wrong value, wrong parity bit |
@@ -80,9 +112,9 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `UART_MISSING_DATA`, `UART_EXTRA_DATA`, `UART_TRUNCATED` | Too few frames, too many, trace ends inside one |
 | `SPI_CS_ACTIVE_AT_START`, `SPI_IDLE_LEVEL` | CS low, or SCK not at CPOL, when reset ends |
 | `SPI_CLOCK_WHILE_DESELECTED` | SCK leaves its idle level while CS is high |
-| `SPI_CS_TIMING` | First or last SCK edge too close to a CS edge |
+| `SPI_CS_TIMING` | First or last SCK edge too close to a CS edge, or not `lead_cycles` or `lag_cycles` from it |
 | `SPI_HALF_PERIOD`, `SPI_BIT_COUNT` | SCK edge off its time; wrong number of SCK edges in a frame |
-| `SPI_DATA_EDGE` | MOSI changes away from the shifting edge |
+| `SPI_DATA_EDGE` | MOSI changes away from the shifting edge, or from `first_data_cycles` |
 | `SPI_SETUP`, `SPI_HOLD` | Data changes too close to the sampling edge |
 | `SPI_MOSI_DATA`, `SPI_MISO_DATA` | Wrong word |
 | `SPI_MISSING_FRAME`, `SPI_EXTRA_FRAME`, `SPI_TRUNCATED` | Too few frames, too many, trace ends inside one |
@@ -90,6 +122,7 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `I2C_DATA_WHILE_SCL_HIGH` | SDA changes while SCL is high and it is no legal START or STOP |
 | `I2C_DRIVES_HIGH` | The design drives a 1 instead of releasing the line |
 | `I2C_THD_STA`, `I2C_TLOW`, `I2C_THIGH`, `I2C_TSU_STA`, `I2C_TSU_DAT`, `I2C_TSU_STO`, `I2C_TBUF`, `I2C_CLOCK_RATE` | Shorter than the specified minimum |
+| `I2C_TVD_DAT` | A data or acknowledge bit is valid too late after SCL falls |
 | `I2C_EXACT_LOW`, `I2C_EXACT_HIGH`, `I2C_EXACT_DATA`, `I2C_EXACT_START_HOLD`, `I2C_EXACT_START_SETUP`, `I2C_EXACT_STOP_SETUP`, `I2C_EXACT_IDLE` | With `exact`: a change of the controller is off its time, or should not exist |
 | `I2C_EXACT_DRIVER` | With `exact`: the wrong side makes a change or pulls SDA in a bit |
 | `I2C_ADDRESS`, `I2C_DATA`, `I2C_ACK`, `I2C_END` | Wrong address or direction, data, acknowledge, or STOP and restart swapped |

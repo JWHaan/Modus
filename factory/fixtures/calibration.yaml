@@ -249,6 +249,46 @@ data_on_wrong_clock_edge:
     - {file: src/pin_table.v, find: "7'd43: row = {10'd15, 4'b1000}", replace: "7'd43: row = {10'd15, 4'b1010}"}
   expect: {gate: sim, code: SPI_DATA_EDGE}
 
+idle_time_one_cycle_long:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd40: row = {10'd521", replace: "7'd40: row = {10'd522"}
+  expect: {gate: sim, code: SPI_IDLE_TIME}
+
+starts_one_cycle_late:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd0: row = {10'd20,", replace: "7'd0: row = {10'd21,"}
+  expect: {gate: sim, code: UART_IDLE_TIME}
+
+select_leads_one_cycle_more:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd41: row = {10'd15", replace: "7'd41: row = {10'd16"}
+  expect: {gate: sim, code: SPI_CS_TIMING}
+
+select_ends_one_cycle_late:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd73: row = {10'd15", replace: "7'd73: row = {10'd16"}
+  expect: {gate: sim, code: SPI_CS_TIMING}
+
+relies_on_the_pull_up:
+  base: designs/serial_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/full.yaml]}
+  patch:
+    - {file: src/top.v, find: "8'b0000_1011;", replace: "{6'b0000_10, 1'b1, ~cs};"}
+  expect: {gate: sim, code: PIN_NOT_DRIVEN}
+
 output_glitch:
   base: designs/serial_player
   gates: [hygiene, sim]
@@ -264,6 +304,14 @@ data_moves_while_clock_high:
   patch:
     - {file: src/pin_table.v, find: "7'd11: row = {10'd150, 2'b01}", replace: "7'd11: row = {10'd150, 2'b10}"}
   expect: {gate: sim, code: I2C_DATA_WHILE_SCL_HIGH}
+
+data_valid_too_late:
+  base: designs/two_wire_player
+  gates: [hygiene, sim]
+  options: {scenarios: [scenarios/absent_target.yaml]}
+  patch:
+    - {file: src/pin_table.v, find: "7'd2: row = {10'd150", replace: "7'd2: row = {10'd250"}
+  expect: {gate: sim, code: I2C_TVD_DAT}
 
 clock_low_one_cycle_long:
   base: designs/two_wire_player

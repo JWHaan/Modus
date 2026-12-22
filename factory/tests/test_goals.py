@@ -162,8 +162,17 @@ def test_assembler_stays_open_unless_both_gates_pass(here: Path, monkeypatch: py
 # Programs
 
 
-def scenario(repo: Path, name: str, program: str | None, covers: object) -> None:
-    text = {"name": name, "covers": covers, **({"program": program} if program else {})}
+EXACT = {
+    "uart": {"cycles_per_bit": 521, "idle_cycles": [21, 0]},
+    "spi": {"mode": 0, "half_period_cycles": 15, "idle_cycles": [21], "lead_cycles": 15, "lag_cycles": 15, "first_data_cycles": 0},
+    "i2c": {"speed": "fast", "exact": {"low_cycles": 90, "high_cycles": 90, "data_offset_cycles": 40, "idle_cycles": [21]}},
+}
+
+
+def scenario(repo: Path, name: str, program: str | None, covers: object, checks: list | None = None) -> None:
+    if checks is None:
+        checks = [{"id": family, "protocol": family, "config": config} for family, config in EXACT.items()]
+    text = {"name": name, "covers": covers, "checks": checks, **({"program": program} if program else {})}
     write(repo, f"test/scenarios/{name}.yaml", yaml.safe_dump(text))
 
 
@@ -190,6 +199,35 @@ def test_a_tag_counts_only_for_its_own_program(here: Path, covered: list, progra
     unmet = programs(here)
     assert "uart.yaml claims uart.tx but does not run programs/uart.hex" in unmet and "no scenario covers uart.tx" in unmet
     assert covered == []
+
+
+@pytest.mark.parametrize("family, tag, change", [
+    ("uart", "uart.tx", {"idle_cycles": None}), ("uart", "uart.tx", {"idle_cycles": [21, None]}),
+    ("spi", "spi.mode0", {"idle_cycles": None}), ("spi", "spi.mode0", {"idle_cycles": [None]}),
+    ("spi", "spi.mode0", {"lead_cycles": None}), ("spi", "spi.mode0", {"lag_cycles": None}),
+    ("spi", "spi.mode0", {"first_data_cycles": None}), ("spi", "spi.mode2", {"mode": 2, "first_data_cycles": None}),
+    ("i2c", "i2c.ack", {"exact": None}),
+    ("i2c", "i2c.ack", {"exact": {k: v for k, v in EXACT["i2c"]["exact"].items() if k != "idle_cycles"}}),
+    ("i2c", "i2c.ack", {"exact": {**EXACT["i2c"]["exact"], "idle_cycles": [None]}}),
+])  # fmt: skip
+def test_a_tag_counts_only_with_exact_times(here: Path, covered: list, family: str, tag: str, change: dict) -> None:
+    config = {k: v for k, v in {**EXACT[family], **change}.items() if v is not None}
+    scenario(here, "weak", f"programs/{family}.hex", [tag], [{"id": "a", "protocol": family, "config": config}])
+    assert programs(here) == [f"weak.yaml claims {tag} but has no {family} check with all exact times"]
+
+
+def test_modes_1_and_3_have_no_first_data_time(here: Path, covered: list) -> None:
+    config = {**{k: v for k, v in EXACT["spi"].items() if k != "first_data_cycles"}, "mode": 3}
+    scenario(here, "spi3", "programs/spi.hex", ["spi.mode3"], [{"id": "a", "protocol": "spi", "config": config}])
+    assert programs(here) == []
+
+
+@pytest.mark.parametrize("checks", [[], [{"id": "q", "protocol": "quiet", "pins": {"all": ["uo_out[7]"]}}]])
+def test_a_tag_needs_a_check_of_its_protocol(here: Path, covered: list, checks: list) -> None:
+    for name in ("uart", "spi", "i2c"):
+        scenario(here, name, f"programs/{name}.hex", [t for t in GOALS["programs"]["covers"] if t.startswith(f"{name}.")], checks)
+    unmet = programs(here)
+    assert covered == [] and {f"no scenario covers {tag}" for tag in GOALS["programs"]["covers"]} <= set(unmet)
 
 
 def test_one_false_claim_blocks_even_if_the_tag_is_covered_elsewhere(here: Path, covered: list) -> None:

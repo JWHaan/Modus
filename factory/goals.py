@@ -65,7 +65,7 @@ def assembler(root: Path, goal: dict) -> list[str]:
 
 
 def programs(root: Path, goal: dict) -> list[str]:
-    """A tag such as `uart.tx` counts only in a scenario that runs the program built from uart.asm."""
+    """A tag such as `uart.tx` counts only in a scenario that runs uart.asm and checks exact UART timing."""
     unmet = [f"{name} does not exist" for name in goal["files"] if not (root / name).is_file()]
     built = {Path(name).stem: str(Path(name).with_suffix(".hex")) for name in goal["files"]}
     covered: set[str] = set()
@@ -78,12 +78,27 @@ def programs(root: Path, goal: dict) -> list[str]:
             family = tag.partition(".")[0]
             if family not in built:
                 continue  # another program's tag
-            if scenario.get("program") == built[family]:
-                covered.add(tag)
-            else:
+            if scenario.get("program") != built[family]:
                 unmet.append(f"{path.name} claims {tag} but does not run {built[family]}")
+            elif not any(_exact(check, family) for check in scenario.get("checks", [])):
+                unmet.append(f"{path.name} claims {tag} but has no {family} check with all exact times")
+            else:
+                covered.add(tag)
     unmet += [f"no scenario covers {tag}" for tag in goal["covers"] if tag not in covered]
     return unmet or _gates(root, ["programs", "sim"], None)
+
+
+def _exact(check: dict, family: str) -> bool:
+    """Whether a check is of this protocol and leaves no time of the design open."""
+    config = check.get("config") or {}
+    if check.get("protocol") != family:
+        return False
+    if family == "i2c":  # the other times are mandatory in `exact`
+        config = config.get("exact") or {}
+    needed = ["idle_cycles"]
+    if family == "spi":
+        needed += ["lead_cycles", "lag_cycles"] + ["first_data_cycles"] * (config.get("mode") in (0, 2))
+    return all(config.get(key) is not None for key in needed) and None not in config["idle_cycles"]
 
 
 def ci(root: Path, goal: dict) -> list[str]:

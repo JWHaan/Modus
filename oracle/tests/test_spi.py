@@ -140,6 +140,70 @@ def test_cs_must_outlast_the_last_clock_edge(mode):
     assert codes(frames, levels, mode=mode, half_period_cycles=10, min_hold_cycles=5) == ["SPI_CS_TIMING"]
 
 
+def exact(mode, half):
+    """The times of the generator: CS leads and trails by half a period, and MOSI moves with CS in modes 0 and 2."""
+    return {"mode": mode, "half_period_cycles": half, "lead_cycles": half, "lag_cycles": half, "idle_cycles": [20, 9],
+            **({} if mode & 1 else {"first_data_cycles": 0})}
+
+
+@pytest.mark.parametrize("mode", range(4))
+@pytest.mark.parametrize("key, code", {
+    "lead_cycles": "SPI_CS_TIMING", "lag_cycles": "SPI_CS_TIMING", "first_data_cycles": "SPI_DATA_EDGE",
+    "idle_cycles": "SPI_IDLE_TIME"}.items())
+def test_exact_times(mode, key, code):
+    levels, config = spi(PINS, FRAMES, mode=mode, half_period=10), exact(mode, 10)
+    assert codes(FRAMES, levels, **config) == []
+    if key not in config:
+        return
+    wrong = [[20, 8], [20, 10], [19, 9], [21, 9]] if key == "idle_cycles" else [config[key] + d for d in (-1, 1)]
+    for value in (v for v in wrong if v != -1):
+        assert codes(FRAMES, levels, **{**config, key: value}) == [code]
+        assert codes(FRAMES, levels, **{**config, key: value}, tolerance_cycles=1) == []
+    assert codes(FRAMES, levels, mode=mode, half_period_cycles=10, **{key: config[key]}) \
+        == (["SPI_DATA_EDGE"] if mode in (0, 2) and key in ("lead_cycles", "lag_cycles") else [])
+
+
+@pytest.mark.parametrize("mode", range(4))
+def test_with_exact_times_no_flip_is_accepted_but_mosi_while_cs_is_high(mode):
+    clean = spi(PINS, FRAMES, mode=mode, half_period=3)
+    assert codes(FRAMES, clean, **exact(mode, 3)) == []
+    cs = clean["uio[0]"]
+    for role, cycle in itertools.product(("cs", "sck", "mosi"), range(3, len(cs))):
+        broken = {**clean, PINS[role]: list(clean[PINS[role]])}
+        broken[PINS[role]][cycle] ^= 1
+        if codes(FRAMES, broken, **exact(mode, 3)) == []:
+            assert role == "mosi" and cs[cycle] == 1, (role, cycle)
+
+
+def test_the_first_bit_may_come_some_cycles_after_cs_or_be_there_before():
+    late = spi(PINS, FRAMES, mode=0, half_period=10)
+    falls = [c for c in range(1, len(late["uio[0]"])) if late["uio[0]"][c - 1:c + 1] == [1, 0]]
+    early = {**late, "uio[1]": list(late["uio[1]"])}
+    for fall in falls:
+        late["uio[1]"][fall:fall + 4] = [0] * 4
+        early["uio[1]"][fall - 2:fall] = [1] * 2
+    config = exact(0, 10)
+    assert codes(FRAMES, late, **{**config, "first_data_cycles": 4}) == []
+    assert codes(FRAMES, late, **{**config, "first_data_cycles": 3}) == ["SPI_DATA_EDGE"]
+    without = {k: v for k, v in config.items() if k != "first_data_cycles"}
+    assert codes(FRAMES, late, **without) == ["SPI_DATA_EDGE"]
+    assert codes(FRAMES, early, **without) == codes(FRAMES, early, **config) == []
+
+
+@pytest.mark.parametrize("role, cycle", [("cs", 3), ("sck", 3), ("mosi", 23)])
+def test_outputs_must_not_rely_on_the_pull_up(role, cycle):
+    """Mode 3 with CS, SCK and MOSI that are only ever pulled low. MOSI counts from the first CS low."""
+    levels = spi(PINS, FRAMES, mode=3, half_period=4)
+    n = len(levels["rst_n"])
+    enables = {"uio_oe" + PINS[r][3:]: [1] * n for r in ("cs", "sck", "mosi")}
+    levels["uio[1]"] = [m if cs == 0 else 1 for m, cs in zip(levels["uio[1]"], levels["uio[0]"])]
+    released = {**enables, "uio_oe[1]": [1 - cs for cs in levels["uio[0]"]]}
+    assert codes(FRAMES, {**levels, **released}, mode=3, half_period_cycles=4) == []
+    enables["uio_oe" + PINS[role][3:]] = [1 - level for level in levels[PINS[role]]]
+    found = judge(scenario(FRAMES, mode=3, half_period_cycles=4), PinTrace.from_levels({**levels, **enables}))
+    assert [f["code"] for f in found] == ["PIN_NOT_DRIVEN"] and found[0]["cycle"] >= cycle
+
+
 def test_pins_may_move_while_reset_ends():
     levels = spi(PINS, FRAMES, mode=0, half_period=4)
     levels["uio[0]"][:3], levels["uio[3]"][:3] = [0] * 3, [1] * 3
@@ -184,6 +248,10 @@ GOOD = {"mode": 0, "half_period_cycles": 4}
     {}, {"mode": 0}, {**GOOD, "mode": 4}, {**GOOD, "mode": True}, {**GOOD, "half_period_cycles": 0},
     {**GOOD, "half_period_cycles": 2.5}, {**GOOD, "bits": 0}, {**GOOD, "bits": 65}, {**GOOD, "min_setup_cycles": 5},
     {**GOOD, "min_hold_cycles": 0}, {**GOOD, "tolerance_cycles": 2}, {**GOOD, "cpol": 0},
+    {**GOOD, "lead_cycles": 0}, {**GOOD, "lead_cycles": None}, {**GOOD, "lag_cycles": 0}, {**GOOD, "lag_cycles": 1.5},
+    {**GOOD, "min_setup_cycles": 4, "lead_cycles": 3}, {**GOOD, "min_hold_cycles": 4, "lag_cycles": 3},
+    {**GOOD, "first_data_cycles": -1}, {**GOOD, "mode": 1, "first_data_cycles": 0}, {**GOOD, "idle_cycles": None},
+    {**GOOD, "idle_cycles": [20]}, {**GOOD, "idle_cycles": [20, 0]}, {**GOOD, "idle_cycles": [20, 9, 9]},
 ])
 def test_bad_config_raises(config):
     with pytest.raises(ConfigError):

@@ -175,8 +175,14 @@ def test_uart_sender(simulator, tmp_path, pin, offset, cycles):
         return {"protocol": "uart", "pins": {"data": pin}, "config": {"cycles_per_bit": period, **form},
                 "expect": {"bytes": data}}
 
-    assert codes(simulator, tmp_path, "play", case, check(cycles)) == []
-    trace = PinTrace.from_vcd(tmp_path / "dump.vcd", signals=[*SIGNALS, "seen_ui"])
+    passed, output, dump = simulate(simulator, tmp_path, "play", case)
+    assert passed, output
+    if pin.startswith("uio"):  # a line of the peer is not an output of the design
+        found = judge({"name": "peer", "checks": [{"id": "c", **check(cycles)}]}, PinTrace.from_vcd(dump, signals=SIGNALS))
+        assert [f["code"] for f in found] == ["PIN_NOT_DRIVEN"]
+    # Without the output enables the oracle sees only the wire, whoever drives it.
+    trace = PinTrace.from_vcd(dump, signals=[*(s for s in SIGNALS if s != "uio_oe"), "seen_ui"])
+    assert judge({"name": "peer", "checks": [{"id": "c", **check(cycles)}]}, trace) == []
     wrong = judge({"name": "peer", "checks": [{"id": "c", **check(521 if offset else 522)}]}, trace)
     assert [f["code"] for f in wrong] == ["UART_BIT_TIMING"]
     if pin.startswith("ui_in"):  # a flip-flop sees the new level one cycle later, not in the same cycle

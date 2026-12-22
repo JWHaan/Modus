@@ -11,7 +11,8 @@ assembler:
 programs:
   title: Three proven reference programs
   files: [programs/uart.asm, programs/spi.asm, programs/i2c.asm]
-  # Every tag must appear in the `covers` list of a scenario in test/scenarios that passes.
+  # Every tag must appear in the `covers` list of a scenario in test/scenarios that passes. The scenario
+  # must run that program and have a check of that protocol with all exact times: see `_exact` in goals.py.
   covers:
     - uart.tx
     - uart.rx
