@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from factory import env, gates
+from factory import calibrate, env, gates
 from factory.gates import Context, acceptance, claims, common, mutation, run_gates, sim, spec
 from factory.gates.common import GateError, Report
 from factory.result import ERROR, FAIL, PASS, GateResult
@@ -110,6 +110,30 @@ def test_lint_takes_messages_from_each_tool(tmp_path: Path) -> None:
     ctx = design(tmp_path, "assign uo_out = ")
     status, codes = gate("lint", ctx)
     assert status == FAIL and {"VERILATOR_ERROR", "ICARUS_MESSAGE", "YOSYS_ERROR"} <= set(codes)
+
+
+def test_lint_accepts_a_timescale(tmp_path: Path) -> None:
+    """Neither the declaration of a macro nor a header above the directive has one. That changes nothing here."""
+    ctx = design(tmp_path, MEMORY.replace("16'hFFFF", "ALL"))
+    top = ctx.root / "src" / "top.v"
+    top.write_text('`include "defs.vh"\n`timescale 1ns / 1ps\n' + top.read_text())
+    (ctx.root / "src" / "defs.vh").write_text("localparam [15:0] ALL = 16'hFFFF;\n")
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint"], ctx) if not r.ok] == []
+
+
+SYNCHRONISER = """reg meta, ready; reg [7:0] q; assign uo_out = q;
+  always @(posedge clk or negedge rst_n) if (!rst_n) {ready, meta} <= 2'b00; else {ready, meta} <= {meta, 1'b1};
+  always @(posedge clk or negedge ready) if (!ready) q <= 8'd0; else q <= ui_in;"""
+
+
+def test_lint_explains_the_reset_synchroniser(tmp_path: Path) -> None:
+    ctx = design(tmp_path, QUIET_BIDIR + SYNCHRONISER)
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint", "structure"], ctx) if not r.ok] == []
+    chain = SYNCHRONISER.replace("reg meta, ready;", "reg [1:0] c;").replace("{ready, meta}", "c").replace("{meta, 1", "{c[0], 1")
+    ctx = design(tmp_path, QUIET_BIDIR + chain.replace("negedge ready", "negedge c[1]").replace("!ready", "!c[1]"))
+    (result,) = run_gates(["lint"], ctx)
+    assert [f.code for f in result.findings] == ["VERILATOR_SYNCASYNCNET"]
+    assert "two registers" in result.findings[0].message
 
 
 def test_icarus_message_alone_blocks(serial: Context, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,6 +336,19 @@ def test_macro_model(tmp_path: Path) -> None:
         ("101", 5, 0x0000, 0xFFFF, "00", "xxxx"),
         ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
         ("101", 5, 0x0000, 0xFFFF, "11", "xxxx"),
+        # An unknown enable is neither 0 nor 1.
+        ("110", 7, 0x5555, 0xFFFF, "10", "xxxx"),
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("1x0", 7, 0x5556, 0xFFFF, "10", "a2cf"),
+        ("101", 7, 0x0000, 0xFFFF, "10", "555X"),  # the last digit was 0101 and may now be 0110
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),  # another address
+        ("10x", 7, 0x0000, 0xFFFF, "10", "xXXX"),  # either word: only bits that both have are known
+        ("x10", 5, 0xA2CF, 0xFFFF, "10", "xXXX"),  # the word that is there already
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("100", "8'bx", 0x0000, 0xFFFF, "10", "a2cf"),
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("110", "8'b0000010x", 0x0000, 0xFFFF, "10", "a2cf"),  # any word may be lost
+        ("101", 5, 0x0000, 0xFFFF, "10", "xxxx"),
     ]
     body = "\n".join(
         f"    {{men, wen, ren}} = 3'b{e}; a = {a}; d = 16'h{d:04x}; bm = 16'h{m:04x}; {{dly, bist}} = 2'b{s}; tick;"
@@ -388,7 +425,31 @@ def test_pin_resets_an_output_through_a_register(tmp_path: Path) -> None:
 
 def test_macro_clock(tmp_path: Path) -> None:
     ctx = design(tmp_path, MEMORY.replace(".A_CLK(clk)", ".A_CLK(~clk)"))
-    assert gate("structure", ctx) == (FAIL, ["CLOCK"])
+    assert gate("structure", ctx) == (FAIL, ["CLOCK", "CLOCK"])  # the inverter and the macro
+
+
+@pytest.mark.parametrize("body, code", [
+    (PLAIN + " wire _u = &{clk, rst_n, ui_in};", None),
+    (PLAIN + " always @(posedge clk) if (rst_n) assert (q != 8'd3);", None),
+    ("always @(posedge clk) r <= {8{clk}};", "CLOCK"),
+    ("wire c = clk; always @(posedge clk) if (c) r <= ui_in; else r <= 8'd1;", "CLOCK"),
+    ("reg [7:0] m [0:1]; always @(posedge clk) m[ui_in[1]] <= ui_in; always @(posedge clk) r <= m[clk];", "CLOCK"),
+    ("reg [7:0] m [0:1]; always @(posedge clk) m[clk] <= ui_in; always @(posedge clk) r <= m[ui_in[0]];", "CLOCK"),
+    ("part p (clk, clk, r); endmodule module part (input wire c, input wire d, output reg [7:0] r);"
+     " always @(posedge c) r <= {8{d}};", "CLOCK"),
+])  # fmt: skip
+def test_clock_is_not_a_value(tmp_path: Path, body: str, code: str | None) -> None:
+    """A simulator reads 1, because the edge has been. A register reads the level before the edge, which is 0."""
+    status, codes = gate("structure", design(tmp_path, CLOCKED + body))
+    assert (status, set(codes)) == ((FAIL, {code}) if code else (PASS, set()))
+
+
+@pytest.mark.parametrize("find, replace", [
+    (".A_MEN(1'b1)", ".A_MEN(clk)"), ("{8'd0, uio_in}", "{7'd0, clk, uio_in}"), (".A_BIST_CLK(1'b0)", ".A_BIST_CLK(clk)"),
+])  # fmt: skip
+def test_macro_does_not_read_the_clock(tmp_path: Path, find: str, replace: str) -> None:
+    assert MEMORY.count(find) == 1
+    assert gate("structure", design(tmp_path, MEMORY.replace(find, replace))) == (FAIL, ["CLOCK"])
 
 
 def test_every_module_is_part_of_the_chip(tmp_path: Path) -> None:
@@ -401,6 +462,12 @@ def test_every_module_is_part_of_the_chip(tmp_path: Path) -> None:
     top.write_text(top.read_text() + "module core (input wire a, output reg y); always @* if (a) y = 2'd3; endmodule\n")
     (result,) = run_gates(["structure"], ctx)
     assert [(f.code, f.signal) for f in result.findings] == [("MODULE_UNUSED", "core")]
+    text = top.read_text()
+    for name in ("core", "inner", "part"):
+        text = re.sub(rf"\b{name}\b", f"{name}$", text)
+    top.write_text(text)
+    (result,) = run_gates(["structure"], ctx)
+    assert [(f.code, f.signal) for f in result.findings] == [("MODULE_UNUSED", "core$")]
 
 
 # --- flow, YAML of the candidate --------------------------------------------------------------------
@@ -602,6 +669,26 @@ def test_netlist_shows_what_the_source_hides(serial: Context, extra: str, gated:
     stop_if(serial, extra, gated)
     (result,) = run_gates(["sim"], serial)
     assert (result.status, result.metrics["simulators"]) == (FAIL, ["icarus", "netlist"])
+
+
+@pytest.mark.parametrize("name", [
+    "do_not_care_clears_a_memory", "do_not_care_resets_a_register", "do_not_care_writes_the_memory_macro",
+])  # fmt: skip
+def test_defined_values_pass_where_unknown_ones_fail(serial: Context, name: str) -> None:
+    """These planted defects of the calibration are good designs with 0 in place of x."""
+    for patch in calibrate.load_cases()[name]["patch"]:
+        common.apply_patch(serial.root, patch["file"], patch["find"], patch["replace"].replace("4'hx", "4'h0"))
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint", "structure", "sim"], serial) if not r.ok] == []
+
+
+def test_netlist_has_no_condition_that_hides_an_unknown_value(tmp_path: Path) -> None:
+    """An `if` takes x for 0, so a reset or a write that nobody can predict would look harmless."""
+    ctx = design(tmp_path, QUIET_BIDIR + """reg ok; reg [7:0] q, r; reg [7:0] m [0:3]; assign uo_out = q;
+      always @(posedge clk or negedge rst_n) if (!rst_n) ok <= 1'b0; else ok <= 1'b1;
+      always @(posedge clk or negedge ok) if (!ok) r <= 8'd0; else if (ui_in[0]) r <= m[ui_in[2:1]];
+      always @(posedge clk) begin if (ui_in[3]) m[ui_in[5:4]] <= ui_in; if (!rst_n) q <= 8'd0; else q <= r; end""")
+    text = sim._netlist(ctx, common.load_design(ctx), common.workdir(ctx, "sim")).read_text()
+    assert "always @(posedge clk)" in text and not re.search(r"\bif\b", text)
 
 
 def test_verilator_starts_registers_at_one_too(serial: Context) -> None:

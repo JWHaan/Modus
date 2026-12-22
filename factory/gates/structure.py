@@ -32,6 +32,8 @@ _PLAIN_FLOPS = {"$dff", "$dffe", "$sdff", "$sdffe", "$sdffce"}
 _ASYNC_RESET_FLOPS = {"$adff", "$adffe"}
 # Load data without a clock edge, or have two asynchronous controls. The library has no such cell.
 _ASYNC_LOAD_FLOPS = {"$aldff", "$aldffe", "$dffsr", "$dffsre", "$ff"}
+# Where clk may go: registers and memories, the macro, and the trigger of an `assert`, which is not in the chip.
+_CLOCK_PORTS = {"CLK", "A_CLK", "TRG"}
 
 
 @gate
@@ -73,11 +75,11 @@ def _ports(top: dict) -> list[Finding]:
 
 def _unused_modules(ctx: Context, listing: str, used: dict) -> list[Finding]:
     """Modules in src/ that are not in the elaborated chip: no RTL gate looks at those."""
-    declared = set(re.findall(r"^\s+(\w+)$", listing, re.M)) - set(ctx.policy["chip"]["macros"])
+    declared = set(re.findall(r"^\s+(\S+)$", listing, re.M)) - set(ctx.policy["chip"]["macros"])
     if not declared:
         raise GateError("NETLIST_UNREADABLE", f"cannot read the list of modules: {listing[-300:]}")
     # A module with parameters is called $paramod\\name\\... or $paramod$hash\\name.
-    names = {re.sub(r"^\$paramod[^\\]*\\(\w+).*", r"\1", name) for name in used}
+    names = {re.sub(r"^\$paramod[^\\]*\\([^\\]+).*", r"\1", name) for name in used}
     return [
         Finding("MODULE_UNUSED", f"module {name} is not part of the chip below the top, so nothing would check it:"
                 " instantiate it or leave it out", signal=name)
@@ -110,7 +112,8 @@ def _macro_ties(ctx: Context, top: dict) -> list[Finding]:
 
 def _clocks(ctx: Context, top: dict) -> list[Finding]:
     """Everything that stores a value does so at the rising edge of `clk`, and only `rst_n` or another
-    flip-flop may reset it at any other moment. So nothing inside the chip moves with an input pin."""
+    flip-flop may reset it at any other moment. So nothing inside the chip moves with an input pin.
+    And clk only clocks: read as a value it is 1 in a simulator, just after the edge, and 0 in a register."""
     clock, reset = top["ports"]["clk"]["bits"], top["ports"]["rst_n"]["bits"]
     flops = {k: c for k, c in top["cells"].items() if c["type"] in _PLAIN_FLOPS | _ASYNC_RESET_FLOPS}
     registered = {bit for cell in flops.values() for bit in cell["connections"]["Q"]}
@@ -122,6 +125,8 @@ def _clocks(ctx: Context, top: dict) -> list[Finding]:
     for name, cell in top["cells"].items():
         kind, pins, params = cell["type"], cell["connections"], cell.get("parameters", {})
         memory = kind.startswith(("$memrd", "$memwr"))
+        if read := sorted(port for port, bits in pins.items() if port not in _CLOCK_PORTS and set(clock) & set(bits)):
+            bad("CLOCK", f"clk is used as a value ({', '.join(read)} of {kind}); it may only clock registers", name, cell)
         if kind in _ASYNC_LOAD_FLOPS:
             bad("ASYNC_LOAD", f"a flip-flop loads data without waiting for clk ({kind})", name, cell)
         elif kind in ctx.policy["chip"]["macros"]:

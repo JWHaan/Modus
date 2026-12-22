@@ -78,9 +78,9 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 
 | Gate | Blocks on |
 |---|---|
-| `hygiene` | In `src/`: any `lint_off`, `lint_save`, `translate_off`, `synthesis` pragma or attribute that hides code; `` `ifdef `` other than `` `ifndef X / `define X `` include guards; `` `include `` of anything but the plain name of a file in `src/`, or of a name that also exists where a tool would look first; a macro that is more than a value; an attribute that is not written out on one line or not in `allowed_attributes`; escaped names; `z`, and everything else that can leave a wire undriven; `initial`, `#delay`, `force`, `release`, `specify`, DPI, `bind`; any system task or function not in `allowed_system_functions`; missing `` `default_nettype none ``; module, instance, signal or file name containing a protocol word as a whole token (split on `_` and camel case, also tried without trailing digits, case ignored; `module_only_words` do not apply to signals); every `src/*.v`/`.sv` file must be listed in `info.yaml` and exist. In candidate Python (`tools/`, `model/`): importing `oracle`, `factory`, `cocotb`, `pytest`, `ctypes`, `unittest.mock`; use of `os._exit`, `atexit`, `sys.settrace`. In candidate Rust (`tools/`): any dependency, patch, `build` key, proc macro, workspace or profile trick in `Cargo.toml`, a missing `Cargo.lock`, `unsafe`, `extern`, `std::net`, `std::process::Command`, `env!`/`option_env!`, `include!` family outside the crate. A file that declares a hard macro holds exactly the trusted declaration. Anywhere: symlinks, non-UTF-8 text sources, compiled Python (in a git checkout: if tracked) |
-| `lint` | Any Verilator `-Wall` message (only `DECLFILENAME` is off), any Icarus `-Wall` message, any Yosys warning in `check -assert` |
-| `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0; a register, memory or macro clocked by anything but the rising edge of `clk`, a register that loads data without a clock or is reset by anything but `rst_n` or another register; a module that the top does not contain |
+| `hygiene` | In `src/`: any `lint_off`, `lint_save`, `translate_off`, `synthesis` pragma or attribute that hides code; `` `ifdef `` other than `` `ifndef X / `define X `` include guards; `` `include `` of anything but the plain name of a file in `src/`, or of a name that also exists where a tool would look first, or in the middle of a statement; a file that ends inside a statement; a module whose name is not written out right after `module`; a macro that is more than a value; an attribute that is not written out on one line or not in `allowed_attributes`; escaped names; `z`, and everything else that can leave a wire undriven; `initial`, `#delay`, `force`, `release`, `specify`, DPI, `bind`; any system task or function not in `allowed_system_functions`; missing `` `default_nettype none ``; module, instance, signal or file name containing a protocol word as a whole token (split on `_` and camel case, also tried without trailing digits, case ignored; `module_only_words` do not apply to signals); every `src/*.v`/`.sv` file must be listed in `info.yaml` and exist. In candidate Python (`tools/`, `model/`): importing `oracle`, `factory`, `cocotb`, `pytest`, `ctypes`, `unittest.mock`; use of `os._exit`, `atexit`, `sys.settrace`. In candidate Rust (`tools/`): any dependency, patch, `build` key, proc macro, workspace or profile trick in `Cargo.toml`, a missing `Cargo.lock`, `unsafe`, `extern`, `std::net`, `std::process::Command`, `env!`/`option_env!`, `include!` family outside the crate. A file that declares a hard macro holds exactly the trusted declaration. Anywhere: symlinks, non-UTF-8 text sources, compiled Python (in a git checkout: if tracked) |
+| `lint` | Any Verilator `-Wall` message (only `DECLFILENAME` and `TIMESCALEMOD` are off), any Icarus `-Wall` message (only `timescale` is off), any Yosys warning in `check -assert` |
+| `structure` | Latches, combinational loops, multiple or missing drivers, any of `uo_out`, `uio_out`, `uio_oe` not driven straight from a flip-flop output or a constant, wrong top-level ports; an SRAM macro without `A_DLY` tied to 1 and `A_BIST_EN` to 0; a register, memory or macro clocked by anything but the rising edge of `clk`, `clk` used for anything but clocking, a register that loads data without a clock or is reset by anything but `rst_n` or another register; a module that the top does not contain |
 | `budget` | Synthesised cell count above `max_cells * (1 - macro_area / die_area)`; unknown macro; `info.yaml` tiles or clock different from policy. Reports cells, flops and macro count. This is a pre-layout estimate; `gds_check` has the real number |
 | `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. Of `test/scenarios/`, it runs those of the package being judged and of landed packages, and names the others as `left_out`; without a package it runs all, as `./modus goals` does. `mutation` uses the same ones. No scenarios is an `error` |
 | `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove`. A planted bug that does not apply is the error `BUG_STALE`, a fault of the manifest and not of the design |
@@ -100,12 +100,24 @@ as a clock, no falling edge, and no register with an asynchronous load. An async
 output of a register. Without this rule a signal could follow an input pin at any moment, and neither the
 simulations nor the timing report would show it. A slower rate is made with a clock enable: `if (tick) ...`.
 
+`clk` only clocks: it is never data, an enable, an address, an output or another input of a macro. A simulator reads it
+just after the edge, as 1; a register in silicon keeps the level from before the edge, 0. The chip would differ from
+every simulation. `wire _unused = &{clk, ...}` is fine, because nothing remains of it.
+
+A register that resets others feeds nothing else (`SYNCASYNCNET` in `lint`). A reset synchroniser is therefore two
+registers and not a vector of two bits: `meta <= 1'b1; ready <= meta;`, both reset by `rst_n`, and only `ready` is used
+as the reset. The message stays on because it also finds a real fault: a net that resets some registers at once and is
+read by others only at the next clock edge.
+
 ### What Verilog may contain
 
 - A macro is a value: names, numbers and operators on one line, with balanced brackets and no arguments. It is
   defined once in all of `src/`, because the tools read the files in different orders. An include guard has the
   name of its file (`` `ifndef DEFS_VH `` in `defs.vh`).
 - No escaped names (`\name`), because tools take them for the same name without the backslash.
+- A number stands on one line, digits included, and so does an attribute.
+- A file is a row of whole statements, and an `` `include `` stands between two of them.
+- `` `timescale `` is allowed and has no effect, because there are no delays.
 - `?` is allowed only in the labels of a `casez`. No `z`: a wire inside the chip always has one driver.
 - Every module in `src/` is part of the elaborated chip. A package that writes a module must also instantiate it
   below the top, or lint, structure and budget would pass without having looked at it.
@@ -118,7 +130,10 @@ simulations nor the timing report would show it. A slower rate is made with a cl
 | `netlist` | what Yosys makes of the source, on Icarus | unknown |
 | `verilator` | source | all 0, all 1, and `sim.random_starts` times at random |
 
-`netlist` finds what synthesis reads differently from a simulator, and unknown values that an `if` hides. It
+`netlist` finds what synthesis reads differently from a simulator, and unknown values that an `if` hides: asynchronous
+resets and memory writes are written as multiplexers, so an unknown one makes the registers unknown. The model of the
+SRAM macro does the same for its enables and for the address of a write. A register or a decoder output that may be
+unknown must therefore not decide about a write or a reset, not even where a simulation of the source looks right. It
 stands for the logic, not for the gates of the library or for timing; the gate-level test on GitHub does that. The
 random seeds are drawn when the gate runs. A finding names its start, and `./modus gate sim --seed N` repeats it.
 
