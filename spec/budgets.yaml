@@ -1,0 +1,55 @@
+# Slots per bit of the five inner loops, written out in spec/isa.md section 8. One slot is 4 cycles.
+# `path` is the longest way through a data bit in the middle of a word.
+loops:
+  uart_tx:
+    bit_rate_hz: 115200
+    clock_hz: 60000000
+    max_error_ppm: 20000
+    path: [{instr: OUT, count: 1}, {instr: JMP, count: 1}]
+    notes: >-
+      Label send. 521 cycles per bit, 130 slots. No bit of a frame costs more: the stop bit has SET, JMP and the start bit that
+      follows it at once has SET, JMP, 2 slots each.
+  uart_rx:
+    bit_rate_hz: 115200
+    clock_hz: 60000000
+    max_error_ppm: 20000
+    path: [{instr: SET, count: 1}, {instr: DJNZ, count: 1}]
+    notes: >-
+      Label bit. SET takes the snapshot in the middle of the bit and shifts the bit before in. The way from the
+      middle of the start bit to the first data bit needs 3: SET, LDI, JMP. From the middle of the stop bit to the next start bit it
+      is 7: SET, DJNZ, JMP, PUSH, ADV, WAIT, JMP.
+  spi_controller:
+    bit_rate_hz: 3750000
+    clock_hz: 60000000
+    max_error_ppm: 20000
+    path: [{instr: OUT, count: 1}, {instr: SET, count: 1}, {instr: JMP, count: 1}]
+    notes: >-
+      Label bit, all four modes. 16 cycles per bit, 4 slots. The first bit of a frame has a NOP in the place of the JMP and needs 3 as
+      well. The word boundary costs nothing: auto-pull and auto-push take no slot.
+  i2c_controller:
+    bit_rate_hz: 400000
+    clock_hz: 60000000
+    max_error_ppm: 20000
+    path:
+      - {instr: OUT, count: 1}
+      - {instr: GET, count: 1}
+      - {instr: SWAP, count: 1}
+      - {instr: TSTI, count: 1}
+      - {instr: SET, count: 3}
+      - {instr: WAIT, count: 1}
+      - {instr: JMP, count: 2}
+      - {instr: IN, count: 1}
+    notes: >-
+      Label bit. 150 cycles per bit, 37 slots. The acknowledge bit needs 14: 3 more JMP. After a NACK that goes on it needs 18: also
+      2 TSTI and 2 JMP. If a repeated START follows the acknowledge bit, it needs 16, or 20 after a NACK; if a STOP follows, 15, or 19
+      after a NACK, but 14 after a NACK that word bit 11 forbids. A target that stretches the clock makes the bit longer; the WAIT then moves the time base with it.
+  usb_low_speed:
+    bit_rate_hz: 1500000
+    clock_hz: 60000000
+    max_error_ppm: 15000
+    path: [{instr: BIT, count: 1}, {instr: JMP, count: 2}, {instr: SET, count: 1}, {instr: LDI, count: 1}]
+    notes: >-
+      Sending only, label bit, a data bit 0. 40 cycles per bit, 10 slots. A data bit 1 has DJNZ in the place of LDI and also needs 5. A
+      stuffed bit has a bit time of its own and needs 2: SET, LDI. No bit costs more than 5. At the end of the packet only a last bit
+      that is an unstuffed 0 has one more JMP (to eop); from its event to that of eop it takes 4: SET, LDI, JMP, JMP. After a last 1
+      (SET, DJNZ, JMP) or a last stuffed 0 (SET, LDI, JMP) the loop falls through to eop, and it takes 3.
