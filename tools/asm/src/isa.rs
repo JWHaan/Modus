@@ -6,6 +6,8 @@ pub const MEMORY_WORDS: usize = 256;
 /// Fields of SET and OUT with the codes of lanes 0 to 3.
 pub const LANE_FIELDS: [char; 4] = ['a', 'b', 'c', 'd'];
 pub const STEPS: [&str; 4] = ["", "A", "B", "C"];
+/// The number of register A; B and C follow.
+pub const STEP_REGISTERS: usize = 5;
 pub const CONDITIONS: [&str; 16] = [
     "AL", "Z", "NZ", "TO", "NTO", "LB", "NLB", "TXE", "RXF", "OSN", "P0", "P1", "P2", "P3", "TXN", "MORE",
 ];
@@ -18,6 +20,9 @@ pub const CONFIG: [&str; 11] =
 pub const CFG_MAP: u16 = 1 << 4;
 pub const CFG_MSB: u16 = 1 << 4;
 pub const CFG_AUTO: u16 = 1 << 5;
+
+/// The output pin of the host link, uo5.
+pub const HOST_LINK_PIN: u16 = 5;
 
 /// How an operand is written.
 #[derive(Clone, Copy)]
@@ -69,6 +74,19 @@ pub fn pin_name(port: &str, pin: u16) -> String {
     }
 }
 
+/// `r0` to `r4`, `A`, `B` or `C`.
+pub fn register_name(register: u16) -> String {
+    let step = usize::from(register).checked_sub(STEP_REGISTERS);
+    step.map_or_else(|| format!("r{register}"), |s| STEPS[s + 1].to_string())
+}
+
+/// The output pin that the word maps to a lane.
+pub fn claimed_pin(word: u16) -> Option<u16> {
+    let cfg = decode(word).filter(|i| i.name == "CFG" && i.get('r', word) < 4)?;
+    let value = cfg.get('i', word);
+    (value & CFG_MAP != 0).then_some(value & 15)
+}
+
 pub fn find(name: &str) -> Option<&'static Instruction> {
     INSTRUCTIONS.iter().find(|i| i.name.eq_ignore_ascii_case(name))
 }
@@ -100,6 +118,15 @@ impl Instruction {
         let mask = self.field(letter).mask;
         let bits = (0..16).rev().filter(|b| mask >> b & 1 == 1);
         bits.fold(0, |value, b| value << 1 | (word >> b & 1))
+    }
+
+    pub fn get_signed(&self, letter: char, word: u16) -> i32 {
+        let (value, width) = (i32::from(self.get(letter, word)), self.width(letter));
+        if value >> (width - 1) == 1 {
+            value - (1 << width)
+        } else {
+            value
+        }
     }
 
     /// The bits of an operand in the word. The caller has checked that `value` fits.
