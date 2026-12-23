@@ -41,7 +41,7 @@ fn build(source: &str, hex: &str, cert: &str) -> Result<(), String> {
     }
     write(hex, words.iter().map(|w| format!("{w:04x}\n")).collect())?;
     let count = words.len();
-    let threads = "[{\"thread\": 0, \"entry\": 0}]";
+    let threads = "[{\"thread\": 0, \"entry\": 0, \"events\": [{\"address\": 0}]}]";
     write(cert, format!("{{\"source\": \"{source}\", \"words\": {count}, \"cycles\": {cycles}, \"threads\": {threads}}}\n"))
 }
 

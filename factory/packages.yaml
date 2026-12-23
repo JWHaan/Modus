@@ -24,14 +24,20 @@ packages:
     gates: [hygiene, spec, generated]
     tests: []
     done_when: >-
-      docs/SPEC.md and docs/ISA.md are the design that Han accepted on 2026-12-23, and where they differ from HANDOFF.md they
-      win. spec/ states every rule, number, encoding, exact time and proof of them that W2 to W14 need, so completely that
+      docs/SPEC.md and docs/ISA.md are the design that Han accepted on 2026-12-23 as the basis for this package. Gate G1 is
+      decided after it. Where they differ from HANDOFF.md they win. spec/ states every rule, number, encoding, exact time and proof of them that W2 to W14 need, so completely that
       no later package has to read those two files; it changes none of them. A gap or a contradiction in them is
       reported, not filled by a guess.
-      All 7 questions in HANDOFF.md section 4 are answered; UART, SPI, I2C and low-speed USB inner
-      loops are hand-written with cycle budgets. `## Module interfaces` in spec/architecture.md fixes the
-      module names, files in src/, parameters and ports of the core and the pin layer, and what each port
-      means in which cycle: the tests of W5 and proofs of W6 are written from it before the RTL exists.
+      Three things are left to this package on purpose. They are not gaps; it chooses them so that every exact time in
+      docs/SPEC.md holds, and says in docs/decisions/ what it chose and why. (1) `## Module interfaces` in
+      spec/architecture.md fixes the module names, files in src/, parameters (or that there are none) and ports of all modules in
+      docs/SPEC.md section 2, and what each port means in which cycle, also which module holds the FIFOs, the SRAM output
+      registers and the multiplexers between host and core: the tests of W5 and proofs of W6 are written from it before the RTL
+      exists. (2) `## Trace` there fixes what CONTRACTS.md, "Spec files that W1 must produce", asks for: the tests of W2 and W5
+      are written from it. (3) The low-speed USB loop for sending, a complete small program with its words in the form
+      of docs/ISA.md section 8.
+      All 7 questions in HANDOFF.md section 4 have the answers of docs/SPEC.md section 13, also what it says is not tried; UART,
+      SPI, I2C and low-speed USB inner loops are hand-written with cycle budgets.
   W2:
     title: Python golden model
     needs: [W1]
@@ -120,13 +126,13 @@ packages:
   W10:
     title: Constrained random testing
     role: verifier
-    needs: [W2, W5, W6]  # full queues, deadlines and edge times are the pin layer's
+    needs: [W2, W5, W6]  # deadlines, snapshots and edge times are the pin layer's
     human_gate: G1
     writes: ["test/random/**"]
     hides: []
     gates: [acceptance]
     tests: ["test/random"]
-    done_when: Coverage goals in HANDOFF.md section 7 met with zero mismatches.
+    done_when: Model and RTL agree in every cycle of random programs that cover V1 to V7 and V11 of docs/SPEC.md section 10.2.
   W11:
     title: Independent protocol checkers
     status: built_with_factory

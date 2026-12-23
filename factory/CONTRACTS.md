@@ -87,8 +87,8 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed, each with a line in `src/` and with `reached`: whether any scenario gives the changed bit the other value |
 | `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
-| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa-table.md`. A target counts once its folder has content (`docs/isa-table.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later; `isa_defs.vh` is included above a module, never inside it |
-| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, if a certificate has no thread in its list `threads` (then nothing is certified), or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
+| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa-table.md`. A target counts once its folder has content (`docs/isa-table.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later: that begins with Han's signed change of `docs/ISA.md` and `docs/SPEC.md`, and then W1 runs again; `isa_defs.vh` is included above a module, never inside it |
+| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, if a certificate names no thread with an entry and a checked event in `threads` (then nothing is certified), or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
 | `claims` | In `docs/writeup/`: a sentence that says proved, verified, guaranteed or tested must link to an existing repo file; "proved" on a bounded result blocks |
 | `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, gives a free one a value outside its range, names other files for a hard macro than `chip.macros` in policy, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
 | `gds_check` | Reads a Tiny Tapeout `stats/metrics.csv`: setup and hold slack at every corner; routing DRC, LVS, antenna, slew, capacitance and power-grid violations; cell count and utilisation. A missing metric blocks. The foundry's own design rules are judged by the `precheck` job, which `./modus goals` requires |
@@ -304,19 +304,27 @@ This reads the scenario, not the program: a program that always sends the same b
 `spec/isa.yaml`: `word_bits: 16`; `threads`; `thread_period_clocks`; `instructions:` list of
 `{name, group, encoding, operands, cycles, description}`. `encoding` is 16 characters, MSB first,
 of `0`, `1` or a field letter; every letter is defined in `operands`. An instruction may add
-`words: 2`. No two encodings may match the same word. The groups time, pin_out, pin_in, edges,
+`words: 2`. `cycles` is the time from its start to the start of the next
+instruction of the same thread when it does not wait; the description says if it can wait. No two encodings may match the same word. The groups time, pin_out, pin_in, edges,
 shift, compute, flow and data must each be present.
 
 `spec/budgets.yaml`: `loops:` for `uart_tx`, `uart_rx`, `spi_controller`, `i2c_controller` and
-`usb_low_speed`: `{bit_rate_hz, clock_hz, max_error_ppm, path: [{instr, count}], notes}`. The gate
+`usb_low_speed`: `{bit_rate_hz, clock_hz, max_error_ppm, path: [{instr, count}], notes}`. `max_error_ppm`
+is the largest rate error that the peer accepts, at most 20000, for USB 15000. `path` is the longest way through a data bit in the
+middle of a word; `notes` names the bits that cost more, and their slots. The gate
 recomputes cycles per bit and instruction slots per bit from `isa.yaml`, and blocks if the path does
 not fit or the rate error is too large.
 
 `spec/architecture.md` has a heading `## Question 1` to `## Question 7`, each with at least 40 words
 and no "TBD", "TODO" or "unclear". Its section `## Module interfaces` fixes the module names, files
-(`src/NAME.v`), parameters and ports of the core and of the pin layer, and what each port means in which
+(`src/NAME.v`), parameters and ports of all modules, and what each port means in which
 cycle. The tests of W5 and the proofs of W6 are written from it before the RTL exists. The gate only checks
 that the section names a file.
+
+Its section `## Trace` fixes the command line of the model in `model/`; its input: the program, the entries, the pin levels in each
+cycle and the actions of the host; the text form of its output: one record per instruction and one per pin change, with the
+contents of `docs/SPEC.md`, V11; and the signals from which a test bench makes the same records of the RTL. The tests of W2 and W5
+are written from it before the model and the RTL exist.
 
 ## Assembler
 
@@ -329,7 +337,8 @@ modus-asm disasm IN.hex                                  # prints .asm that asse
 ```
 
 Hex is one 4-digit word per line, for `$readmemh`. The certificate is a JSON object; its list `threads` has one object
-for each entry point whose timing was checked. The encoding table comes from `isa_table.rs`,
+for each entry point whose timing was checked, with at least `thread` (0 to 3), `entry` (0 to 255) and `events`, a list with one
+object for each checked instruction. `docs/ISA.md` section 7.6 has all keys. A key may not occur twice. The encoding table comes from `isa_table.rs`,
 which `./modus gen` writes.
 
 ## Loop

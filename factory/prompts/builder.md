@@ -26,7 +26,7 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
 4. Encoding tables come from `spec/isa.yaml`: write them with `../$kit/modus gen --root .`, never by hand.
    `.hex` and `.cert.json` files beside a program are exactly what our assembler makes of its `.asm`. If your
    change alters them and you may write them, build them again.
-5. In `src/`, `project.v` is a thin top level: it connects the blocks and holds nothing else. W5 puts it in
+5. In `src/`, `project.v` is a thin top level: it connects the blocks and holds only the reset synchroniser and the SRAM macros. W5 puts it in
    place of the template's adder, W6 and W7 add their blocks to it. Its name and every source file are in
    `info.yaml`; `test/` reads them from there. The core and the pin layer have the module names, files and
    ports that `spec/architecture.md` fixes. `formal/manifest.yaml` plants bugs by quoting text of `src/`

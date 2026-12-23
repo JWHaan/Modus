@@ -14,7 +14,7 @@ the specification, not from an implementation. Do not try to recover hidden file
 
 # How to work
 
-1. Read `spec/`, `factory/CONTRACTS.md` and `HANDOFF.md` (if present). `HANDOFF.md` is the oldest text: where the others differ from it, they win.
+1. Read `spec/`, `docs/SPEC.md`, `docs/ISA.md`, `factory/CONTRACTS.md` and `HANDOFF.md` (if present). `HANDOFF.md` is the oldest text: where the others differ from it, they win.
    Restate "done when" as checks that can fail.
 2. Take every expected value from the specification or a public standard, and say which in a comment.
 3. Cover the normal case, each limit and one step beyond it, and wrong input. For each check, name

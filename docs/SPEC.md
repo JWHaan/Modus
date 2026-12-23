@@ -1,6 +1,6 @@
 # Modus architecture specification
 
-Status: draft 4, 23 December 2026, for gate G1. Nothing here is built yet. [ISA.md](ISA.md) defines the instructions and the timing proof.
+Status: draft 4, accepted by Han on 23 December 2026 as the basis for W1. Gate G1 is still open. Nothing here is built yet. [ISA.md](ISA.md) defines the instructions and the timing proof.
 
 "Must" states a requirement. Where this file and the RTL or the model differ, this file decides. Where this file and ISA.md differ, stop and ask.
 These two files are the source of `spec/`. Once W1 has landed, `spec/` decides, and a difference between it and these files is a reason to stop and ask.
@@ -184,7 +184,10 @@ least 8 cycles after the last falling edge, and stay high for at least 8 cycles.
 | The same, for a `RUN` bit from 0 to 1 | The first slot of the thread is its first slot in or after cycle *n* + 7 |
 | The same, for a `RUN` bit from 1 to 0 | The thread executes nothing from cycle *n* + 4 on. From *n* + 5 its pins are at rest and without owner, and all its state has the start values |
 | First rising edge of the dummy bits in *n* | A register is read, and a word is taken from `RX`, in cycle *n* + 4 |
-| A memory access | Done in the first free cycle from *n* + 4 on |
+| An access to the program memory | In cycle *n* + 4 it is refused if all four threads run and none of them is halted. Otherwise it is done in the first cycle from *n* + 4 on that is a fetch cycle of a stopped or halted thread |
+| An access to the data memory | Done in the first cycle from *n* + 4 to *n* + 35 in which no `LD` or `ST` uses it. If there is none, it is refused in cycle *n* + 35 |
+| A refusal in cycle *k* | `HERR[0]` is 1 from cycle *k* + 1 on |
+| No pin: a thread halts in slot *x* | Its fetch cycles are free from cycle *x* + 1 on |
 
 | Address | Name | Access | Contents |
 |---|---|---|---|
@@ -266,13 +269,13 @@ If 60 MHz fails, 48 MHz is the fallback. Cycle counts in certificates stay valid
 
 The five loops that `spec/budgets.yaml` must list. One slot is 4 cycles.
 
-| Loop | Cycles per bit | Slots available | Slots needed | Instructions on the longest path |
+| Loop | Cycles per bit | Slots available | Slots needed | Longest way through a data bit in the middle of a word |
 |---|---|---|---|---|
 | `uart_tx`, 115,200 baud | 521 | 130 | 2 | `OUT`, `JMP` |
 | `uart_rx`, 115,200 baud | 521 | 130 | 2 | `SET`, `DJNZ`. The first data bit needs 3; from the middle of the stop bit to the next start bit it is 7 |
 | `spi_controller`, 3.75 MHz | 16 | 4 | 3 | `OUT`, `SET`, `JMP` |
 | `i2c_controller`, 400 kHz | 150 | 37 | 11 | `OUT`, `GET`, `SWAP`, `TSTI`, 3 `SET`, `WAIT`, 2 `JMP`, `IN`. The acknowledge bit needs 14: 3 more `JMP`. After a NACK that goes on it needs 18: also 2 `TSTI`, 2 `JMP` |
-| `usb_low_speed`, sending | 40 | 10 | 6 | `BIT`, 2 `JMP`, `SET`, `LDI`, `DJNZ` |
+| `usb_low_speed`, sending | 40 | 10 | at most 6 | W1 writes the loop and lists its path. The one that was tried has `BIT`, 2 `JMP`, `SET`, `LDI`, `DJNZ` |
 
 ### 9.4 If the SRAM fails
 
@@ -410,7 +413,7 @@ W1 must add the ports of the other modules to `spec/architecture.md` in the same
 | The three step registers take the place of `ADDD` | One slot saved for each event |
 | No queues from thread to thread | The data memory does this. It keeps the threads independent, which P5 needs |
 | Trace records have a start and an end cycle | `SET`, `OUT` and `WAIT` can last longer than a slot |
-| The USB loop is given here only as a slot count | W1 writes it out in `spec/`, as `factory/packages.yaml` demands. It has not been tried as a receiver |
+| The USB loop is given here only as a slot count | W1 writes it out in `spec/`, as `factory/packages.yaml` demands. A receiver has not been tried |
 
 Han accepted points 1 to 4 on 23 December 2026. Gate G1 itself follows after W1.
 

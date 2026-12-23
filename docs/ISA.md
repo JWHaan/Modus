@@ -1,6 +1,6 @@
 # Modus instruction set
 
-Status: draft 4, 23 December 2026, for gate G1. Nothing here is built yet. [SPEC.md](SPEC.md) describes the chip around it.
+Status: draft 4, accepted by Han on 23 December 2026 as the basis for W1. Gate G1 is still open. Nothing here is built yet. [SPEC.md](SPEC.md) describes the chip around it.
 
 "Must" states a requirement. Every number is decimal unless it starts with `0x`. `x[7:0]` are the bits 7 to 0 of `x`.
 

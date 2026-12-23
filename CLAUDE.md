@@ -4,8 +4,8 @@ An open-source programmable protocol emulator chip for the Jane Street x Tiny Ta
 and the software factory that builds it. `HANDOFF.md` is the brief. `factory/CONTRACTS.md` defines
 the factory's interfaces. `factory/README.md` explains how to run it. `HANDOFF.md` was written before the
 factory: where the two differ, for example in names, files, order of work or limits, `CONTRACTS.md` and
-`factory/packages.yaml` win. `docs/SPEC.md` and `docs/ISA.md` are the design that Han accepted on 2026-12-23. They win over
-`HANDOFF.md` too, and `spec/` is made from them.
+`factory/packages.yaml` win. `docs/SPEC.md` and `docs/ISA.md` are the design that Han accepted on 2026-12-23 as the basis for
+W1; gate G1 is still open. They win over `HANDOFF.md` too, and `spec/` is made from them.
 
 ## Rules for every agent
 

@@ -70,16 +70,40 @@ def test_bad_programs(ctx: Context, change, code: str) -> None:
     assert status == FAIL and found[0].code == code
 
 
-@pytest.mark.parametrize("text", ['{"threads": []}', '{"threads": {}}', '{"threads": [null]}', '{"threads": [{}]}', '{"words": 8}', "[]", "x", "[" * 100000])
-def test_certificate_without_a_thread(ctx: Context, text: str) -> None:
-    """The assembler and the committed file agree, but nothing is certified."""
+GOOD_ENTRY = '{"thread": 3, "entry": 255, "events": [{"address": 255}]}'
+
+
+@pytest.mark.parametrize("text", [
+    "x", "[]", "null", "[" * 100000, '{"words": 8}',
+    *(f'{{"threads": {threads}}}' for threads in (
+        "[]", "{}", "null", "3", '"text"', "[null]", "[{}]", '[{"x": 1}]',
+        '[{"thread": 0, "entry": 0}]', '[{"thread": 0, "entry": 0, "events": []}]',
+        '[{"thread": 0, "entry": 0, "events": {"address": 0}}]', '[{"thread": 0, "entry": 0, "events": [{}]}]',
+        '[{"thread": null, "entry": 0, "events": [{"address": 0}]}]', '[{"thread": 4, "entry": 0, "events": [{"address": 0}]}]',
+        '[{"thread": true, "entry": 0, "events": [{"address": 0}]}]', '[{"thread": 0, "entry": 256, "events": [{"address": 0}]}]',
+        f'[{GOOD_ENTRY}, {{"thread": -1, "entry": 0, "events": []}}]', f'[{GOOD_ENTRY}], "threads": [{GOOD_ENTRY}]',
+    )),
+])  # fmt: skip
+def test_certificate_that_certifies_nothing(ctx: Context, text: str) -> None:
+    """The assembler and the committed file agree, but no timing was checked."""
+    certificate(ctx, text)
+    status, (found,) = findings("programs", ctx)
+    assert (status, found.code, found.file) == (FAIL, "PROGRAM_NOT_CERTIFIED", "programs/pulse.asm")
+
+
+def test_certificate_with_an_idle_thread(ctx: Context) -> None:
+    """A thread without a timed instruction is fine as long as another one has some."""
+    certificate(ctx, f'{{"threads": [{{"thread": 0, "entry": 0, "events": []}}, {GOOD_ENTRY}]}}')
+    assert findings("programs", ctx) == (PASS, [])
+
+
+def certificate(ctx: Context, text: str) -> None:
+    """Let the assembler write this text, whatever the program is."""
     main = ctx.root / "tools" / "asm" / "src" / "main.rs"
     (line,) = (line for line in main.read_text().splitlines() if "write(cert, format!" in line)
     (ctx.root / "programs" / "certificate").write_text(text)
     edit(main, line, f'    let _ = (count, cycles, threads);\n    write(cert, read("programs/certificate")?)')
     (ctx.root / "programs" / "pulse.cert.json").write_text(text)
-    status, (found,) = findings("programs", ctx)
-    assert (status, found.code, found.file) == (FAIL, "PROGRAM_NOT_CERTIFIED", "programs/pulse.asm")
 
 
 def test_rejected_program_names_the_line(ctx: Context) -> None:
