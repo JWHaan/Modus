@@ -282,7 +282,12 @@ num       = digits | "0x" hex digits ;       expr = integer expression of num, n
 - **The assembler must refuse**, with the line number: any value out of range; an unknown or repeated name; more than 256 words; `z` and `t` in one `SET`; an item that the
   lane cannot do (`d`, `n`, `o` in `SET` or on lanes 2 and 3, `t` or a constant on lanes 0 and 1 of `OUT`); `peek` in `SET`; two steps; a lane that is given twice; `to=r0`;
   two different threads that claim the same pin; and everything that section 7 refuses.
+- **In a file with `.thread`, no word may map an output lane to `uo5`**, the pin of the host link. The assembler must refuse the file and name the line of that word. This holds for every `CFG OUTn, uo5` and for a `.word` with
+  the same meaning (a `CFG` of register 0 to 3 with `[4]` = 1 and `[3:0]` = 5, whatever its unnamed bits are), also if no entry can reach the word. In a `.raw` file both are allowed.
 - The output is a text file with one word of four hex digits per line, for `$readmemh`, and the certificate of section 7.6.
+- **If a program is refused**, for a reason of this section or of section 7, the assembler must write no hex file, and must delete the file that is at the path of the hex file from an earlier build. Otherwise somebody could load the old
+  program by mistake. It must never delete the source file, even if both paths are the same. An older certificate may stay: its `hex_sha256` belongs to the deleted file.
+  A source that cannot be read and an output file that cannot be written are errors, but outside this rule: what then happens to an older hex file is not specified.
 - The disassembler writes `.raw` first, because a hex file has no entries, and a jump that leaves the file as `.word`. Assembling the disassembly must give the same words. A legal word that no statement produces, such as `SET` with m = 1 and no toggle, is written as `.word`.
 
 ## 7. Timing analysis: how the assembler proves a program
