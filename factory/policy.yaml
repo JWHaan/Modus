@@ -54,6 +54,9 @@ chip:
   top_prefix: tt_um_
   # Rule of thumb from the organisers: about 1K logic cells per tile.
   max_cells: 32000
+  # The package that connects the blocks to the pins. Until it is there, nothing in the chip can reach a pin, so
+  # synthesis removes everything. `budget` accepts that until then, and measures each block on its own at all times.
+  connected_by: W7
   die_area_um2: 1225260          # 1724.16 x 710.64 um: the 8x4 outline, including gaps between tiles
   # A macro takes its share of the cell budget as well as its area.
   macros:

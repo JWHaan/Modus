@@ -198,6 +198,69 @@ def test_macro_takes_its_share_of_the_budget(tmp_path: Path) -> None:
     assert [r.status for r in run_gates(["hygiene", "lint", "structure", "budget"], ctx)] == [PASS] * 4
 
 
+# A chip in which nothing reaches a pin yet: the memory and the only block hang on constants and `_unused`.
+UNCONNECTED = f"""wire [7:0] y; wire [15:0] d; reg meta, ready;
+  always @(posedge clk or negedge rst_n) if (!rst_n) meta <= 1'b0; else meta <= 1'b1;
+  always @(posedge clk or negedge rst_n) if (!rst_n) ready <= 1'b0; else ready <= meta;
+  block u_block (.clk(clk), .rst_n(ready), .go(1'b0), .x(d[7:0]), .y(y));
+  {MACRO} sram (
+    .A_CLK(clk), .A_MEN(1'b1), .A_WEN(1'b0), .A_REN(1'b1), .A_ADDR(y), .A_DIN(16'd0), .A_DLY(1'b1), .A_DOUT(d),
+    .A_BM(16'hFFFF), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0),
+    .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
+  assign uo_out = 8'd0; assign uio_out = 8'd0; assign uio_oe = 8'd0;
+  wire _unused = &{{ena, ui_in, uio_in, d[15:8], 1'b0}};
+endmodule
+module block (input wire clk, input wire rst_n, input wire go, input wire [7:0] x, output reg [7:0] y);
+  always @(posedge clk or negedge rst_n) if (!rst_n) y <= 8'd0; else if (go) y <= y + x;"""
+
+
+def test_unconnected_chip_is_empty_only_until_the_package_that_connects_it(tmp_path: Path) -> None:
+    ctx = design(tmp_path, UNCONNECTED)
+    for package, verdict in [
+        ({"id": "W5", "landed": ["W1"]}, (PASS, [])),
+        ({"id": "design", "landed": ["W5", "W6"]}, (PASS, [])),
+        ({"id": "W7", "landed": ["W5", "W6"]}, (FAIL, ["EMPTY_DESIGN"])),
+        ({"id": "W8", "landed": ["W5", "W6", "W7"]}, (FAIL, ["EMPTY_DESIGN"])),
+        (None, (FAIL, ["EMPTY_DESIGN"])),
+    ]:
+        ctx.package = package
+        assert gate("budget", ctx) == verdict, package
+    ctx = design(tmp_path / "bare", QUIET_BIDIR + "assign uo_out = 8'd0; wire _u = &{clk, rst_n, ui_in};")
+    ctx.package = {"id": "W5", "landed": []}
+    assert gate("budget", ctx) == (FAIL, ["EMPTY_DESIGN"])  # there is no block either
+
+
+def test_unconnected_block_is_measured(tmp_path: Path) -> None:
+    ctx = design(tmp_path, UNCONNECTED)
+    ctx.package = {"id": "W5", "landed": []}
+    (result,) = run_gates(["budget"], ctx)
+    assert result.metrics["cells"] == 0 and result.metrics["blocks"]["block"] > 8
+    ctx.policy["chip"]["max_cells"] = result.metrics["blocks"]["block"] - 1
+    assert gate("budget", ctx) == (FAIL, ["OVER_BUDGET"])
+    ctx = design(tmp_path / "hollow", UNCONNECTED.replace("y <= y + x", "y <= 8'd0"))
+    ctx.package = {"id": "W5", "landed": []}
+    assert gate("budget", ctx) == (FAIL, ["EMPTY_BLOCK"])
+
+
+@pytest.mark.parametrize("find, replace, codes", [
+    ("", "", []),
+    ("y <= y + x", "y <= y + {x[7:1], clk}", ["CLOCK"]),
+    ("else if (go)", "else if (go & clk)", ["CLOCK"]),
+    ("block u_block (.clk(clk)", "block u_block (.clk(ena)", ["CLOCK"]),
+    (".rst_n(ready), .go", ".rst_n(ena), .go", ["ASYNC_RESET"]),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) y", "always @(negedge clk or negedge rst_n) if (!rst_n) y", ["CLOCK"]),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) y", "always @(posedge x[0] or negedge rst_n) if (!rst_n) y", ["CLOCK"]),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) y", "wire r = rst_n & ~x[0];\n  always @(posedge clk or negedge r) if (!r) y", ["ASYNC_RESET"]),
+    (".A_DLY(1'b1)", ".A_DLY(1'b0)", ["MACRO_TIE"]),
+    (".A_CLK(clk)", ".A_CLK(ena)", ["CLOCK"]),
+])  # fmt: skip
+def test_unconnected_registers_are_judged(tmp_path: Path, find: str, replace: str, codes: list[str]) -> None:
+    """Nothing in this chip reaches a pin, so a netlist without unused cells would hold nothing to judge.
+    And with `go` tied to 0 its logic disappears, so the block is also judged with open inputs."""
+    assert not find or UNCONNECTED.count(find) == 1
+    assert gate("structure", design(tmp_path, UNCONNECTED.replace(find, replace) if find else UNCONNECTED)) == (FAIL if codes else PASS, codes)
+
+
 @pytest.mark.parametrize("find, replace, code", [
     (".A_DLY(1'b1)", ".A_DLY(1'b0)", "MACRO_TIE"),
     (".A_DLY(1'b1)", ".A_DLY(ena)", "MACRO_TIE"),

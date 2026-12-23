@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from factory.gates.common import (
     Context,
     GateError,
     Report,
+    blocks,
     gate,
     load_design,
     load_netlist,
@@ -20,6 +22,8 @@ from factory.gates.lint import check_problems
 from factory.result import Finding
 
 TIMEOUT_S = 300
+# Kept even if nothing in the chip depends on them yet, so that the rules for clocks and macros see all of them.
+_STORES = "t:$*dff* t:$dlatch* t:$adlatch* t:$sr t:$ff t:$mem*"
 PORTS = {
     "ui_in": ("input", 8), "uo_out": ("output", 8), "uio_in": ("input", 8), "uio_out": ("output", 8),
     "uio_oe": ("output", 8), "ena": ("input", 1), "clk": ("input", 1), "rst_n": ("input", 1),
@@ -46,6 +50,7 @@ def run(ctx: Context, report: Report) -> list[Finding]:
         + f"tee -q -o {declared} ls\nhierarchy -check -top {design.top}\nproc\nwrite_json {used}\n"
         + f"flatten\nwrite_json {raw}\n"
         + "check -force-detailed-loop-check\n"
+        + f"setattr -set keep 1 {' '.join([_STORES, *(f't:{m}' for m in design.macros)])}\n"
         + f"opt_expr\nopt_clean\nwrite_json {clean}\n"
     )
     findings = check_problems(yosys(ctx, work, script, TIMEOUT_S))
@@ -53,7 +58,9 @@ def run(ctx: Context, report: Report) -> list[Finding]:
     findings += _unused_modules(ctx, declared.read_text(), json.loads(used.read_text())["modules"])
     findings += _ports(top) + _latches(raw_top) + _initial_values(raw_top) + _macro_ties(ctx, top)
     if not any(f.code == "TOP_PORTS" for f in findings):
-        findings += _outputs(top) + _clocks(ctx, top)
+        findings += _outputs(top) + _clocks(ctx, top, top["ports"]["clk"]["bits"], top["ports"]["rst_n"]["bits"])
+        seen = {(f.code, f.file, f.line) for f in findings}
+        findings += [f for f in _blocks(ctx, work, used, design.top) if (f.code, f.file, f.line) not in seen]
     flops = [c for c in top["cells"].values() if "dff" in c["type"]]
     report.metrics["flop_bits"] = sum(len(c["connections"]["Q"]) for c in flops)
     report.artifacts.append(str(clean))
@@ -110,13 +117,30 @@ def _macro_ties(ctx: Context, top: dict) -> list[Finding]:
     ]  # fmt: skip
 
 
-def _clocks(ctx: Context, top: dict) -> list[Finding]:
+def _blocks(ctx: Context, work: Path, used: Path, top: str) -> list[Finding]:
+    """The rules for clocks in each block on its own. In the chip, an input that is tied to 0 until another package
+    connects it makes logic disappear; here every input is open."""
+    chip, findings = load_netlist(used, top), []
+    registered = {b for c in chip["cells"].values() if "dff" in c["type"] for b in c["connections"]["Q"]}
+    clock, reset = chip["ports"]["clk"]["bits"], chip["ports"]["rst_n"]["bits"]
+    for i, (name, instances) in enumerate(blocks(used, top).items()):
+        netlist = work / f"block{i}.json"
+        yosys(ctx, work, f"read_json {used}\nhierarchy -top {name}\nflatten\nopt_expr\nopt_clean\nwrite_json {netlist}\n",
+              TIMEOUT_S, f"block{i}")  # fmt: skip
+        block = load_netlist(netlist, name)
+        for pins in instances:
+            clocks = [b for p, bits in pins.items() if bits == clock for b in block["ports"][p]["bits"]]
+            resets = [b for p, bits in pins.items() if bits == reset or set(bits) <= registered for b in block["ports"][p]["bits"]]
+            findings += _clocks(ctx, block, clocks, resets)
+    return findings
+
+
+def _clocks(ctx: Context, top: dict, clock: list, resets: list) -> list[Finding]:
     """Everything that stores a value does so at the rising edge of `clk`, and only `rst_n` or another
     flip-flop may reset it at any other moment. So nothing inside the chip moves with an input pin.
     And clk only clocks: read as a value it is 1 in a simulator, just after the edge, and 0 in a register."""
-    clock, reset = top["ports"]["clk"]["bits"], top["ports"]["rst_n"]["bits"]
     flops = {k: c for k, c in top["cells"].items() if c["type"] in _PLAIN_FLOPS | _ASYNC_RESET_FLOPS}
-    registered = {bit for cell in flops.values() for bit in cell["connections"]["Q"]}
+    registered = {bit for cell in flops.values() for bit in cell["connections"]["Q"]} | set(resets)
     findings = []
 
     def bad(code: str, message: str, name: str, cell: dict) -> None:
@@ -130,17 +154,21 @@ def _clocks(ctx: Context, top: dict) -> list[Finding]:
         if kind in _ASYNC_LOAD_FLOPS:
             bad("ASYNC_LOAD", f"a flip-flop loads data without waiting for clk ({kind})", name, cell)
         elif kind in ctx.policy["chip"]["macros"]:
-            if pins.get("A_CLK") != clock:
+            if not _is(pins.get("A_CLK"), clock):
                 bad("CLOCK", "A_CLK of a macro must be clk itself", name, cell)
         elif memory and int(params["CLK_ENABLE"], 2) == 0:
             if kind.startswith("$memwr"):  # reading without a clock is a multiplexer
                 bad("LATCH", "memory written without a clock edge", name, cell)
         elif memory or name in flops:
-            if pins["CLK"] != clock or int(params["CLK_POLARITY"], 2) != 1:
+            if not _is(pins["CLK"], clock) or int(params["CLK_POLARITY"], 2) != 1:
                 bad("CLOCK", "clocked by something other than the rising edge of clk", name, cell)
-            if kind in _ASYNC_RESET_FLOPS and pins["ARST"] != reset and not set(pins["ARST"]) <= registered:
+            if kind in _ASYNC_RESET_FLOPS and not set(pins["ARST"]) <= registered:
                 bad("ASYNC_RESET", "asynchronous reset made of logic; use rst_n or the output of a flip-flop", name, cell)
     return findings
+
+
+def _is(pin: list | None, clock: list) -> bool:
+    return bool(pin) and set(pin) <= set(clock)
 
 
 def _outputs(top: dict) -> list[Finding]:

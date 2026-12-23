@@ -211,6 +211,16 @@ def load_netlist(path: Path, top: str) -> dict:
         raise GateError("NETLIST_UNREADABLE", f"cannot read netlist {path}: {exc!r}")
 
 
+def blocks(path: Path, top: str) -> dict[str, list[dict]]:
+    """The modules with contents that the top instantiates itself, each with the connections of its instances."""
+    modules, found = json.loads(path.read_text())["modules"], {}
+    for cell in load_netlist(path, top)["cells"].values():
+        module = modules.get(cell["type"])
+        if module and not int(module["attributes"].get("blackbox", "0"), 2):
+            found.setdefault(cell["type"], []).append(cell["connections"])
+    return dict(sorted(found.items()))
+
+
 def source_location(text: str) -> tuple[str | None, int | None]:
     """First src/<file>:<line> in a tool message or `src` attribute."""
     found = re.search(r"\b(src/[\w./-]+?\.s?vh?):(\d+)", text)
