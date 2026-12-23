@@ -18,12 +18,16 @@ packages:
     title: Instruction set and architecture spec
     needs: []
     # The last four come from ./modus gen, which leaves out the model and the assembler until they exist.
-    writes: ["spec/**", "docs/decisions/**", "docs/isa.md", "src/isa_defs.vh", "model/isa_table.py", "tools/asm/src/isa_table.rs"]
+    writes: ["spec/**", "docs/decisions/**", "docs/isa-table.md", "src/isa_defs.vh", "model/isa_table.py", "tools/asm/src/isa_table.rs"]
     rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: []
     gates: [hygiene, spec, generated]
     tests: []
     done_when: >-
+      docs/SPEC.md and docs/ISA.md are the design that Han accepted on 2026-12-23, and where they differ from HANDOFF.md they
+      win. spec/ states every rule, number, encoding, exact time and proof of them that W2 to W14 need, so completely that
+      no later package has to read those two files; it changes none of them. A gap or a contradiction in them is
+      reported, not filled by a guess.
       All 7 questions in HANDOFF.md section 4 are answered; UART, SPI, I2C and low-speed USB inner
       loops are hand-written with cycle budgets. `## Module interfaces` in spec/architecture.md fixes the
       module names, files in src/, parameters and ports of the core and the pin layer, and what each port
@@ -153,7 +157,7 @@ packages:
     verifier_writes: ["test/scenarios/**"]
     done_when: At least 3 pass with no RTL change.
   W14:
-    title: "Stretch: USB and Ethernet transmit"
+    title: "Stretch: USB transmit"
     needs: [W12]
     human_gate: G2
     writes: ["programs/**"]

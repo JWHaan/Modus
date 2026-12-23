@@ -87,8 +87,8 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed, each with a line in `src/` and with `reached`: whether any scenario gives the changed bit the other value |
 | `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
-| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa.md`. A target counts once its folder has content (`docs/isa.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later; `isa_defs.vh` is included above a module, never inside it |
-| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
+| `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa-table.md`. A target counts once its folder has content (`docs/isa-table.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later; `isa_defs.vh` is included above a module, never inside it |
+| `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, if a certificate has no thread in its list `threads` (then nothing is certified), or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
 | `claims` | In `docs/writeup/`: a sentence that says proved, verified, guaranteed or tested must link to an existing repo file; "proved" on a bounded result blocks |
 | `flow` | `src/config.json` differs from `factory/flow_baseline.json` in any setting not listed in `flow.free`, gives a free one a value outside its range, names other files for a hard macro than `chip.macros` in policy, sets a key twice, or has a `CLOCK_PERIOD` slower than `clock_hz` |
 | `gds_check` | Reads a Tiny Tapeout `stats/metrics.csv`: setup and hold slack at every corner; routing DRC, LVS, antenna, slew, capacitance and power-grid violations; cell count and utilisation. A missing metric blocks. The foundry's own design rules are judged by the `precheck` job, which `./modus goals` requires |
@@ -328,7 +328,8 @@ modus-asm build IN.asm -o OUT.hex --cert OUT.cert.json   # exit 0, or 1 with "IN
 modus-asm disasm IN.hex                                  # prints .asm that assembles to the same hex
 ```
 
-Hex is one 4-digit word per line, for `$readmemh`. The encoding table comes from `isa_table.rs`,
+Hex is one 4-digit word per line, for `$readmemh`. The certificate is a JSON object; its list `threads` has one object
+for each entry point whose timing was checked. The encoding table comes from `isa_table.rs`,
 which `./modus gen` writes.
 
 ## Loop

@@ -2,10 +2,12 @@
 
 The assembler is built from the candidate root. It works on a copy of programs/ without the committed
 results, with the same relative paths as `modus-asm build programs/x.asm -o programs/x.hex --cert
-programs/x.cert.json` in the repository root, and the gate compares the bytes.
+programs/x.cert.json` in the repository root, and the gate compares the bytes. A certificate that names
+no thread certifies nothing, so a program with one is refused.
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -62,7 +64,20 @@ def _check(ctx: Context, assembler: Path, copy: Path, source: str) -> list[Findi
             findings.append(Finding("PROGRAM_MISSING", f"{name} does not exist: run modus-asm build", name))
         elif built.read_bytes() != committed.read_bytes():
             findings.append(_difference(name, code, committed.read_bytes(), built.read_bytes()))
+        elif suffix == ".cert.json" and not _certifies(built):
+            message = f"{name} has no thread in `threads`, so no timing of {source} is certified"
+            findings.append(Finding("PROGRAM_NOT_CERTIFIED", message, source))
     return findings
+
+
+def _certifies(certificate: Path) -> bool:
+    """Whether it names at least one thread whose timing the assembler has checked."""
+    try:
+        content = json.loads(certificate.read_bytes())
+    except (ValueError, RecursionError):
+        return False
+    threads = content.get("threads") if isinstance(content, dict) else None
+    return isinstance(threads, list) and bool(threads) and all(isinstance(t, dict) and t for t in threads)
 
 
 def _difference(name: str, code: str, committed: bytes, built: bytes) -> Finding:

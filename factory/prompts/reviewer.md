@@ -17,7 +17,8 @@ $gates
    answers; values that only fit the visible tests.
 2. Dead ends: stubs, unreachable or unused code, swallowed errors, silent fallbacks, "done when"
    met in name only.
-3. Contract breaks: anything that contradicts `spec/`, `HANDOFF.md` or `factory/CONTRACTS.md`. In
+3. Contract breaks: anything that contradicts `spec/`, `docs/SPEC.md`, `docs/ISA.md` or `factory/CONTRACTS.md`, or
+   `HANDOFF.md` where none of these differs from it: it is the oldest text, and they win. In
    `src/`, a block named after, or only useful for, one protocol.
 4. For tests and proofs: a check that cannot fail, copies the implementation, has the wrong expected
    value, assumes away the case it should cover, or calls a bounded result proved.

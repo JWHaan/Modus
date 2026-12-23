@@ -155,11 +155,11 @@ def test_goals_reports_the_result_of_the_checks(here: Path, monkeypatch: pytest.
 def test_gen_writes_and_checks_the_tables(here: Path, capsys: pytest.CaptureFixture) -> None:
     shutil.copytree(CODE / "factory/fixtures/spec/valid/spec", here / "spec")
     assert cli.main(["gen", "--check"]) == 1
-    assert "out of date: docs/isa.md" in capsys.readouterr().out and not (here / "docs/isa.md").exists()
+    assert "out of date: docs/isa-table.md" in capsys.readouterr().out and not (here / "docs/isa-table.md").exists()
     assert cli.main(["gen"]) == 0
-    assert "wrote: docs/isa.md" in capsys.readouterr().out and (here / "docs/isa.md").exists()
+    assert "wrote: docs/isa-table.md" in capsys.readouterr().out and (here / "docs/isa-table.md").exists()
     assert cli.main(["gen", "--check"]) == 0
-    write(here, "docs/isa.md", "by hand\n")
+    write(here, "docs/isa-table.md", "by hand\n")
     assert cli.main(["gen", "--check"]) == 1
 
 

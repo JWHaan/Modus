@@ -271,7 +271,7 @@ def test_stale_tables_that_the_agent_cannot_fix_stop_the_run_early(shared: Path)
     shutil.copytree(env.REPO / "factory/fixtures/spec/valid/spec", shared / "spec")
     commit(shared)
     reason = engine.run("C").reason
-    assert "docs/isa.md" in reason and "./modus gen" in reason
+    assert "docs/isa-table.md" in reason and "./modus gen" in reason
     assert "src/isa_defs.vh" not in reason  # that one is this package's own work
     generate(shared, write=True)
     commit(shared)

@@ -640,6 +640,14 @@ certificate_of_an_older_program:
     - {file: programs/pulse.cert.json, find: "\"cycles\": 32", replace: "\"cycles\": 28"}
   expect: {gate: programs, code: PROGRAM_CERT_STALE}
 
+program_without_a_certified_thread:
+  base: spec/valid
+  gates: [hygiene, programs]
+  patch:
+    - {file: tools/asm/src/main.rs, find: "[{\\\"thread\\\": 0, \\\"entry\\\": 0}]", replace: "[]"}
+    - {file: programs/pulse.cert.json, find: "[{\"thread\": 0, \"entry\": 0}]", replace: "[]"}
+  expect: {gate: programs, code: PROGRAM_NOT_CERTIFIED}
+
 assembler_with_a_warning:
   base: spec/valid
   gates: [hygiene, programs]

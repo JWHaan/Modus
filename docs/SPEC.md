@@ -412,17 +412,15 @@ W1 must add the ports of the other modules to `spec/architecture.md` in the same
 | Trace records have a start and an end cycle | `SET`, `OUT` and `WAIT` can last longer than a slot |
 | The USB loop is given here only as a slot count | W1 writes it out in `spec/`, as `factory/packages.yaml` demands. It has not been tried as a receiver |
 
-Decisions for Han at G1:
+Han accepted points 1 to 4 on 23 December 2026. Gate G1 itself follows after W1.
 
-1. Accept these changes, or go back to the queue.
-2. Accept that 10 Mbit Ethernet is out.
-3. Confirm the top module name `tt_um_jwhaan_modus` and the host pins.
-4. Confirm that `uo` pins rest at 1.
-5. **File name.** The factory writes a generated table to `docs/isa.md` as soon as `spec/isa.yaml` exists. On a Mac this is the same file as `docs/ISA.md`, and `./modus gen` would overwrite it. Before W1
-   starts, the generated table must get another name, such as `docs/isa-table.md`. That is a change in `factory/`, which needs your signature.
+1. These changes instead of the output queue.
+2. 10 Mbit Ethernet is out.
+3. The top module name is `tt_um_jwhaan_modus`, with the host pins of section 6.
+4. `uo` pins rest at 1.
+5. **File name.** Settled in the factory: the generated table is `docs/isa-table.md`, because `docs/isa.md` and `docs/ISA.md` are one file on a Mac.
 6. **Oracle and slow I2C hosts.** If the controller itself holds SCL low between two bytes, the oracle still wants the next bit within tVD;DAT and reports a fault. As we read the I2C specification, this limit does not
-   apply while the clock is held low. Until you decide, scenarios must keep `TX` filled.
-7. **Programs gate.** It checks that the assembler accepts a program, not that the certificate names a thread. A file with `.raw` would pass. The gate must refuse a certificate with an empty `threads` list. This
-   also needs your signature. Until then no file in `programs/` may use `.raw`.
+   apply while the clock is held low. This is still open. Until Han decides, the oracle stays as it is, and scenarios must keep `TX` filled.
+7. **Programs gate.** Settled in the factory: a certificate with an empty `threads` list is refused, so no file in `programs/` can use `.raw`.
 
 The weakest points: closing the `WAIT` path at 60 MHz, placing two SRAM macros that are unproven in silicon, and a USB receiver that has not been tried.

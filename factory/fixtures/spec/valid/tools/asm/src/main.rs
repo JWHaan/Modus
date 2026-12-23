@@ -41,7 +41,8 @@ fn build(source: &str, hex: &str, cert: &str) -> Result<(), String> {
     }
     write(hex, words.iter().map(|w| format!("{w:04x}\n")).collect())?;
     let count = words.len();
-    write(cert, format!("{{\"source\": \"{source}\", \"words\": {count}, \"cycles\": {cycles}}}\n"))
+    let threads = "[{\"thread\": 0, \"entry\": 0}]";
+    write(cert, format!("{{\"source\": \"{source}\", \"words\": {count}, \"cycles\": {cycles}, \"threads\": {threads}}}\n"))
 }
 
 fn encode(name: &str, values: &[&str], words: &mut Vec<u16>) -> Result<u32, String> {

@@ -1,1 +1,1 @@
-{"source": "programs/pulse.asm", "words": 8, "cycles": 32}
+{"source": "programs/pulse.asm", "words": 8, "cycles": 32, "threads": [{"thread": 0, "entry": 0}]}

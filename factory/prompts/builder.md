@@ -13,7 +13,7 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
 # How to work
 
 1. Read the parts of `spec/` and of `HANDOFF.md` (if present) that concern this package, then the acceptance tests.
-   Where `factory/CONTRACTS.md` differs from `HANDOFF.md`, `CONTRACTS.md` wins.
+   `HANDOFF.md` is the oldest text: where `factory/CONTRACTS.md`, `docs/SPEC.md`, `docs/ISA.md` or `spec/` differ from it, they win.
 2. Make the smallest change that meets "done when". No extra features, options or files.
 3. Run the checks, fix the causes, and repeat until they pass:
 

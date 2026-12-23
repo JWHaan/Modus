@@ -70,6 +70,18 @@ def test_bad_programs(ctx: Context, change, code: str) -> None:
     assert status == FAIL and found[0].code == code
 
 
+@pytest.mark.parametrize("text", ['{"threads": []}', '{"threads": {}}', '{"threads": [null]}', '{"threads": [{}]}', '{"words": 8}', "[]", "x", "[" * 100000])
+def test_certificate_without_a_thread(ctx: Context, text: str) -> None:
+    """The assembler and the committed file agree, but nothing is certified."""
+    main = ctx.root / "tools" / "asm" / "src" / "main.rs"
+    (line,) = (line for line in main.read_text().splitlines() if "write(cert, format!" in line)
+    (ctx.root / "programs" / "certificate").write_text(text)
+    edit(main, line, f'    let _ = (count, cycles, threads);\n    write(cert, read("programs/certificate")?)')
+    (ctx.root / "programs" / "pulse.cert.json").write_text(text)
+    status, (found,) = findings("programs", ctx)
+    assert (status, found.code, found.file) == (FAIL, "PROGRAM_NOT_CERTIFIED", "programs/pulse.asm")
+
+
 def test_rejected_program_names_the_line(ctx: Context) -> None:
     edit(ctx.root / "programs" / "pulse.asm", "OUTAT 1 0 0", "OUTAT 1 0")
     _, (found,) = findings("programs", ctx)
