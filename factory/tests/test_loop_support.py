@@ -28,6 +28,11 @@ PACKAGES = {
     "V1": {"title": "Proofs", "role": "verifier", "needs": ["W0"], "writes": ["formal/**"], "gates": ["formal"], "tests": [], "done_when": "x"},
 }  # fmt: skip
 
+# Not the real file: Han accepts one gate after the other there.
+HUMAN_GATES = {
+    name: {"title": f"Gate {name}", "due": "2027-01-09", "accepted": False, "date": None, "note": None} for name in ("G1", "G2")
+}
+
 FILES = {
     "tools/a.py": "old\n",
     "model/secret.py": "answer = 42\n",
@@ -59,9 +64,10 @@ def make_repo(root: Path) -> Path:
     for rel, text in FILES.items():
         write(root, rel, text)
     shutil.copytree(env.REPO / "factory" / "prompts", root / "factory" / "prompts")
-    for name in ("policy.yaml", "human_gates.yaml", "allowed_signers"):
+    for name in ("policy.yaml", "allowed_signers"):
         shutil.copy(env.REPO / "factory" / name, root / "factory" / name)
     write(root, "factory/packages.yaml", yaml.safe_dump({"packages": PACKAGES}, sort_keys=False))
+    write(root, "factory/human_gates.yaml", yaml.safe_dump(HUMAN_GATES, sort_keys=False))
     git(root, "init", "-q", "-b", "main")
     for key, value in {"user.name": "Test", "user.email": "test@example.com", "commit.gpgSign": "false", "core.hooksPath": "/dev/null"}.items():
         git(root, "config", key, value)
