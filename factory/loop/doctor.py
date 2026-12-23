@@ -55,10 +55,7 @@ def tool_checks(policy: dict) -> list[Check]:
     for name in _SHIMS:
         found = shutil.which(name, path=env.clean_env()["PATH"])
         checks.append(Check(f"{name} shim", found == str(env.SHIMS / name), str(found)))
-    checks.append(_git())
-    if sys.platform == "darwin":
-        checks.append(Check("sandbox-exec", Path("/usr/bin/sandbox-exec").exists(), "confines candidate code"))
-    return checks
+    return [*checks, _git(), _sandbox()]
 
 
 def loop_checks(repo: Path) -> list[Check]:
@@ -100,6 +97,14 @@ def _git() -> Check:
         return Check("git", False, str(exc))
     found = re.search(r"(\d+)\.(\d+)", out)
     return Check("git", bool(found) and tuple(map(int, found.groups())) >= (2, 40), f"{out}, needs 2.40")
+
+
+def _sandbox() -> Check:
+    try:
+        env.inside_sandbox()
+    except env.ToolError as exc:
+        return Check("sandbox", False, str(exc))
+    return Check("sandbox", True, "confines candidate code")
 
 
 def _claude() -> Check:

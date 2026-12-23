@@ -6,15 +6,17 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
+from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
 
-from factory import env, gates
+from factory import calibrate, env, gates
 from factory.gates import Context, acceptance, claims, common, mutation, run_gates, sim, spec
-from factory.gates.common import GateError
+from factory.gates.common import GateError, Report
 from factory.result import ERROR, FAIL, PASS, GateResult
 
 FIXTURES = env.REPO / "factory" / "fixtures"
@@ -111,6 +113,30 @@ def test_lint_takes_messages_from_each_tool(tmp_path: Path) -> None:
     assert status == FAIL and {"VERILATOR_ERROR", "ICARUS_MESSAGE", "YOSYS_ERROR"} <= set(codes)
 
 
+def test_lint_accepts_a_timescale(tmp_path: Path) -> None:
+    """Neither the declaration of a macro nor a header above the directive has one. That changes nothing here."""
+    ctx = design(tmp_path, MEMORY.replace("16'hFFFF", "ALL"))
+    top = ctx.root / "src" / "top.v"
+    top.write_text('`include "defs.vh"\n`timescale 1ns / 1ps\n' + top.read_text())
+    (ctx.root / "src" / "defs.vh").write_text("localparam [15:0] ALL = 16'hFFFF;\n")
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint"], ctx) if not r.ok] == []
+
+
+SYNCHRONISER = """reg meta, ready; reg [7:0] q; assign uo_out = q;
+  always @(posedge clk or negedge rst_n) if (!rst_n) {ready, meta} <= 2'b00; else {ready, meta} <= {meta, 1'b1};
+  always @(posedge clk or negedge ready) if (!ready) q <= 8'd0; else q <= ui_in;"""
+
+
+def test_lint_explains_the_reset_synchroniser(tmp_path: Path) -> None:
+    ctx = design(tmp_path, QUIET_BIDIR + SYNCHRONISER)
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint", "structure"], ctx) if not r.ok] == []
+    chain = SYNCHRONISER.replace("reg meta, ready;", "reg [1:0] c;").replace("{ready, meta}", "c").replace("{meta, 1", "{c[0], 1")
+    ctx = design(tmp_path, QUIET_BIDIR + chain.replace("negedge ready", "negedge c[1]").replace("!ready", "!c[1]"))
+    (result,) = run_gates(["lint"], ctx)
+    assert [f.code for f in result.findings] == ["VERILATOR_SYNCASYNCNET"]
+    assert "two registers" in result.findings[0].message
+
+
 def test_icarus_message_alone_blocks(serial: Context, monkeypatch: pytest.MonkeyPatch) -> None:
     from factory.gates import lint
 
@@ -165,7 +191,8 @@ def test_macro_takes_its_share_of_the_budget(tmp_path: Path) -> None:
     assert budget.metrics["macros"] == 1
     assert budget.metrics["max_cells"] == 31200
     # A stub of the candidate is ignored in favour of the trusted one.
-    (ctx.root / "src" / "ram.v").write_text(f"`default_nettype none\n(* blackbox *) module {MACRO}; endmodule\n")
+    declaration = re.sub(r"/\*.*?\*/|//.*", "", common.macro_file("stub", MACRO).read_text())
+    (ctx.root / "src" / "ram.v").write_text(declaration)
     info = ctx.root / "info.yaml"
     info.write_text(info.read_text().replace("[top.v]", "[top.v, ram.v]"))
     assert [r.status for r in run_gates(["hygiene", "lint", "structure", "budget"], ctx)] == [PASS] * 4
@@ -191,11 +218,101 @@ def test_mutant_beside_a_macro_can_be_compared(tmp_path: Path) -> None:
     loaded = common.load_design(ctx)
     work = common.workdir(ctx, "mutation")
     commands = mutation._prepare(ctx, loaded, work, 200)
+    mutation._check_self(ctx, loaded, work)
     pin = next(c for c in commands if "-wire uo_out" in c and "-mode inv" in c)
     to_macro = next(c for c in commands if " -port A_DIN " in c and "-mode inv" in c)
-    for name, command, equal in (("m0", pin, False), ("m1", to_macro, False), ("m2", "mutate -mode none", True)):
+    for name, command in (("m0", pin), ("m1", to_macro)):
+        assert not mutation._proven_equal(ctx, loaded, work / f"cut_{name}", command)
         (work / name).mkdir()
-        assert mutation._no_difference(ctx, loaded, work / name, command) is equal
+        assert mutation._difference(ctx, loaded, work / name, command) == mutation.DIFFERS
+
+
+def test_declaration_of_a_macro_changes_no_verdict(tmp_path: Path) -> None:
+    """With the declaration in src/, each mutant was once cut at the macro twice, and all of them survived."""
+    ctx = design(tmp_path, MEMORY)
+    (ctx.root / "src" / "ram.v").write_text(common.macro_file("stub", MACRO).read_text())
+    info = ctx.root / "info.yaml"
+    info.write_text(info.read_text().replace("[top.v]", "[top.v, ram.v]"))
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    mutation._prepare(ctx, loaded, work, 3)
+    mutation._check_self(ctx, loaded, work)
+
+
+WORDS = QUIET_BIDIR + """
+  reg [15:0] mem [0:15]; reg [15:0] shift; reg [7:0] q;
+  always @(posedge clk) begin
+    shift <= {shift[14:0], ui_in[0]};
+    if (rst_n && ui_in[1]) mem[ui_in[5:2]] <= shift;
+    RESET q <= 8'd0; else q <= mem[ui_in[5:2]][7:0];
+  end
+  assign uo_out = q; wire _u = &{ui_in[7:6], 1'b0};"""
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_memory_of_flip_flops_can_be_compared(tmp_path: Path, reset: bool) -> None:
+    """Words without a reset once differed from themselves, and words with one took longer than the limit."""
+    clear = "if (!rst_n) for (i = 0; i < 16; i = i + 1) mem[i] <= 16'd0; else if (ui_in[1])"
+    body = WORDS.replace("if (rst_n && ui_in[1])", clear if reset else "if (ui_in[1])").replace("RESET", "if (!rst_n)")
+    ctx = design(tmp_path, body.replace("reg [7:0] q;", "reg [7:0] q; integer i;" if reset else "reg [7:0] q;"))
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    commands = mutation._prepare(ctx, loaded, work, 300)
+    mutation._check_self(ctx, loaded, work)
+    # Not one bit of a register may be passed over: each of these reaches a pin.
+    bits = [c for c in commands if re.search(r"-mode inv .*-port Q ", c)][:6]
+    assert len(bits) == 6
+    for i, command in enumerate(bits):
+        assert not mutation._proven_equal(ctx, loaded, work / f"cut{i}", command), command
+
+
+def test_mutants_without_effect(tmp_path: Path) -> None:
+    """`never` cannot be 1 after reset. The cut comparison may not know that, but the search from reset does."""
+    body = QUIET_BIDIR + """
+  reg never; reg [7:0] q, spare;
+  always @(posedge clk) begin
+    spare <= ui_in; never <= rst_n & never;
+    if (!rst_n) q <= 8'd0; else q <= never ? 8'hAA : ui_in;
+  end
+  assign uo_out = q; wire _u = &{spare, 1'b0};"""
+    ctx = design(tmp_path, body)
+    loaded = common.load_design(ctx)
+    work = common.workdir(ctx, "mutation")
+    commands = mutation._prepare(ctx, loaded, work, 500)
+    # The constant 8'hAA becomes another one.
+    changed = next(c for c in commands if re.search(r"-mode const1 .* -port B -portbit 0 .*src/top.v:8\.38", c))
+    assert not mutation._proven_equal(ctx, loaded, work / "cut", changed)
+    (work / "m").mkdir()
+    assert mutation._difference(ctx, loaded, work / "m", changed) is None
+
+
+@pytest.mark.parametrize("slow", ["miter", "search", "sim"])
+def test_time_out_of_one_mutant_is_a_survivor(serial: Context, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    """It says so, and the gate goes on. It is neither a kill nor the end of the gate."""
+    scenario = sim.Scenario(serial.root / "scenarios" / "full.yaml", "full", "factory.fixtures.tb.passive", [])
+    loaded = common.load_design(serial)
+    work = common.workdir(serial, "mutation")
+    command = mutation._prepare(serial, loaded, work, 1)[0]
+    real = env.run
+
+    def run(cmd: list, **k: object) -> env.Proc:
+        text = " ".join(map(str, cmd))
+        return env.Proc(-9, "", timed_out=True) if marks[slow] in text else real(cmd, **k)
+
+    marks = {"miter": "miter.ys", "search": "read_aiger", "sim": "test.json"}
+    monkeypatch.setattr(env, "run", run)
+    if slow == "sim":
+        outcome = mutation._judge_mutant(serial, loaded, [(0, scenario)], work / "m000", 0, command, Counter())
+        assert (outcome.state, "did not finish in time" in outcome.reason) == (mutation.SURVIVED, True)
+    else:
+        (work / "m").mkdir()
+        reason = mutation._difference(serial, loaded, work / "m", command)
+        assert reason and ("could not be compared" if slow == "miter" else "not shown to be equal in") in reason
+
+
+def test_design_that_differs_from_itself_is_an_error(serial: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mutation, "UNCHANGED", "mutate -mode inv -module nothing")
+    assert gate("mutation", serial) == (ERROR, ["SELF_CHECK"])
 
 
 def test_unknown_macro(tmp_path: Path) -> None:
@@ -220,6 +337,19 @@ def test_macro_model(tmp_path: Path) -> None:
         ("101", 5, 0x0000, 0xFFFF, "00", "xxxx"),
         ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
         ("101", 5, 0x0000, 0xFFFF, "11", "xxxx"),
+        # An unknown enable is neither 0 nor 1.
+        ("110", 7, 0x5555, 0xFFFF, "10", "xxxx"),
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("1x0", 7, 0x5556, 0xFFFF, "10", "a2cf"),
+        ("101", 7, 0x0000, 0xFFFF, "10", "555X"),  # the last digit was 0101 and may now be 0110
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),  # another address
+        ("10x", 7, 0x0000, 0xFFFF, "10", "xXXX"),  # either word: only bits that both have are known
+        ("x10", 5, 0xA2CF, 0xFFFF, "10", "xXXX"),  # the word that is there already
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("100", "8'bx", 0x0000, 0xFFFF, "10", "a2cf"),
+        ("101", 5, 0x0000, 0xFFFF, "10", "a2cf"),
+        ("110", "8'b0000010x", 0x0000, 0xFFFF, "10", "a2cf"),  # any word may be lost
+        ("101", 5, 0x0000, 0xFFFF, "10", "xxxx"),
     ]
     body = "\n".join(
         f"    {{men, wen, ren}} = 3'b{e}; a = {a}; d = 16'h{d:04x}; bm = 16'h{m:04x}; {{dly, bist}} = 2'b{s}; tick;"
@@ -255,7 +385,138 @@ def test_macro_model_in_both_simulators(tmp_path: Path) -> None:
     ctx.options = {"scenarios": [str(tmp_path / "s.yaml")]}
     results = run_gates(["hygiene", "lint", "structure", "sim"], ctx)
     assert [(r.gate, r.findings) for r in results if not r.ok] == []
-    assert results[-1].metrics["simulators"] == ["icarus", "verilator"]
+    assert results[-1].metrics["simulators"] == ["icarus", "netlist", "verilator"]
+
+
+CLOCKED = QUIET_BIDIR + "reg [7:0] q, r; assign uo_out = q; always @(posedge clk) if (!rst_n) q <= 8'd0; else q <= r;\n"
+PLAIN = "always @(posedge clk) r <= ui_in;"
+
+
+@pytest.mark.parametrize("body, code", [
+    (PLAIN, None),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) r <= 8'd0; else r <= ui_in;", None),
+    ("wire rst = ~rst_n; always @(posedge clk or posedge rst) if (rst) r <= 8'd0; else r <= ui_in;", None),
+    # A reset that a flip-flop has synchronised.
+    ("reg ok; always @(posedge clk) ok <= rst_n; always @(posedge clk or negedge ok) if (!ok) r <= 8'd0; else r <= ui_in;",
+     None),
+    ("wire slow = clk & ui_in[0]; always @(posedge slow) r <= ui_in;", "CLOCK"),
+    ("always @(posedge ui_in[0]) r <= ui_in;", "CLOCK"),
+    ("reg half; always @(posedge clk) if (!rst_n) half <= 1'b0; else half <= ~half; always @(posedge half) r <= ui_in;",
+     "CLOCK"),
+    ("always @(negedge clk) r <= ui_in;", "CLOCK"),
+    ("reg [7:0] m [0:3]; always @(posedge ui_in[0]) m[ui_in[2:1]] <= ui_in; always @(posedge clk) r <= m[ui_in[4:3]];",
+     "CLOCK"),
+    ("always @(posedge clk or posedge ui_in[0]) if (ui_in[0]) r <= 8'd0; else r <= ui_in;", "ASYNC_RESET"),
+    ("wire n = rst_n & ui_in[0]; always @(posedge clk or negedge n) if (!n) r <= 8'd0; else r <= ui_in;", "ASYNC_RESET"),
+    ("always @(posedge clk or negedge rst_n) if (!rst_n) r <= ui_in; else r <= 8'd1;", "ASYNC_LOAD"),
+    ("always @(posedge clk or negedge rst_n or posedge ui_in[0]) if (!rst_n) r <= 8'd0; else if (ui_in[0]) r <= 8'hFF;"
+     " else r <= ui_in;", "ASYNC_LOAD"),
+])  # fmt: skip
+def test_every_register_waits_for_the_clock(tmp_path: Path, body: str, code: str | None) -> None:
+    status, codes = gate("structure", design(tmp_path, CLOCKED + body))
+    assert (status, set(codes)) == ((FAIL, {code}) if code else (PASS, set()))
+
+
+def test_pin_resets_an_output_through_a_register(tmp_path: Path) -> None:
+    """The output is reset by a flip-flop, as it should be, but that one follows a pin at any moment."""
+    body = QUIET_BIDIR + """reg ok; always @(posedge clk or negedge ui_in[0]) if (!ui_in[0]) ok <= 1'b0; else ok <= 1'b1;
+      reg [7:0] q; assign uo_out = q; always @(posedge clk or negedge ok) if (!ok) q <= 8'd0; else q <= ui_in;"""
+    assert gate("structure", design(tmp_path, body)) == (FAIL, ["ASYNC_RESET"])
+
+
+def test_macro_clock(tmp_path: Path) -> None:
+    ctx = design(tmp_path, MEMORY.replace(".A_CLK(clk)", ".A_CLK(~clk)"))
+    assert gate("structure", ctx) == (FAIL, ["CLOCK", "CLOCK"])  # the inverter and the macro
+
+
+@pytest.mark.parametrize("body, code", [
+    (PLAIN + " wire _u = &{clk, rst_n, ui_in};", None),
+    (PLAIN + " always @(posedge clk) if (rst_n) assert (q != 8'd3);", None),
+    ("always @(posedge clk) r <= {8{clk}};", "CLOCK"),
+    ("wire c = clk; always @(posedge clk) if (c) r <= ui_in; else r <= 8'd1;", "CLOCK"),
+    ("reg [7:0] m [0:1]; always @(posedge clk) m[ui_in[1]] <= ui_in; always @(posedge clk) r <= m[clk];", "CLOCK"),
+    ("reg [7:0] m [0:1]; always @(posedge clk) m[clk] <= ui_in; always @(posedge clk) r <= m[ui_in[0]];", "CLOCK"),
+    ("part p (clk, clk, r); endmodule module part (input wire c, input wire d, output reg [7:0] r);"
+     " always @(posedge c) r <= {8{d}};", "CLOCK"),
+])  # fmt: skip
+def test_clock_is_not_a_value(tmp_path: Path, body: str, code: str | None) -> None:
+    """A simulator reads 1, because the edge has been. A register reads the level before the edge, which is 0."""
+    status, codes = gate("structure", design(tmp_path, CLOCKED + body))
+    assert (status, set(codes)) == ((FAIL, {code}) if code else (PASS, set()))
+
+
+@pytest.mark.parametrize("find, replace", [
+    (".A_MEN(1'b1)", ".A_MEN(clk)"), ("{8'd0, uio_in}", "{7'd0, clk, uio_in}"), (".A_BIST_CLK(1'b0)", ".A_BIST_CLK(clk)"),
+])  # fmt: skip
+def test_macro_does_not_read_the_clock(tmp_path: Path, find: str, replace: str) -> None:
+    assert MEMORY.count(find) == 1
+    assert gate("structure", design(tmp_path, MEMORY.replace(find, replace))) == (FAIL, ["CLOCK"])
+
+
+def test_every_module_is_part_of_the_chip(tmp_path: Path) -> None:
+    ctx = design(tmp_path, CLOCKED + PLAIN + " part #(.N(3)) p (.a(ui_in[0]), .y());")
+    top = ctx.root / "src" / "top.v"
+    top.write_text(top.read_text() + "module part #(parameter N = 1) (input wire a, output wire y); inner i (a, y); endmodule\n"
+                   "module inner (input wire a, output wire y); assign y = a; endmodule\n")  # fmt: skip
+    assert gate("structure", ctx) == (PASS, [])
+    # Lint never looks inside this one: it has a latch and a truncated assignment.
+    top.write_text(top.read_text() + "module core (input wire a, output reg y); always @* if (a) y = 2'd3; endmodule\n")
+    (result,) = run_gates(["structure"], ctx)
+    assert [(f.code, f.signal) for f in result.findings] == [("MODULE_UNUSED", "core")]
+    text = top.read_text()
+    for name in ("core", "inner", "part"):
+        text = re.sub(rf"\b{name}\b", f"{name}$", text)
+    top.write_text(text)
+    (result,) = run_gates(["structure"], ctx)
+    assert [(f.code, f.signal) for f in result.findings] == [("MODULE_UNUSED", "core$")]
+
+
+# --- flow, YAML of the candidate --------------------------------------------------------------------
+
+VIEWS = env.policy()["chip"]["macros"][MACRO]["views"]
+PLACED = {"memory": {"location": [10.5, 20], "orientation": "N"}}
+
+
+@pytest.mark.parametrize("changes, code", [
+    ({"MACROS": {MACRO: {**VIEWS, "instances": PLACED}}, "PDN_MACRO_CONNECTIONS": ["memory VPWR VGND VDD! VSS!"]}, None),
+    ({"CLOCK_PERIOD": 15, "SYNTH_STRATEGY": "DELAY 2", "RUN_POST_GRT_RESIZER_TIMING": 1}, None),
+    ({"MACROS": {MACRO: {**VIEWS, "lib": {"*": ["dir::fast.lib"]}, "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": {MACRO: {**VIEWS, "nl": ["dir::x.v"], "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": {MACRO: {**VIEWS, "instances": {"memory": {"location": "expr::1"}}}}}, "FLOW_MACRO"),
+    ({"MACROS": {"mine": {**VIEWS, "instances": PLACED}}}, "FLOW_MACRO"),
+    ({"MACROS": [MACRO]}, "FLOW_MACRO"),
+    ({"CLOCK_PERIOD": 0.001}, "FLOW_VALUE"),
+    ({"PL_RESIZER_SETUP_SLACK_MARGIN": -5}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": "expr::20"}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": float("nan")}, "FLOW_VALUE"),
+    ({"PL_TARGET_DENSITY_PCT": True}, "FLOW_VALUE"),
+    ({"SYNTH_STRATEGY": "NONE"}, "FLOW_VALUE"),
+    ({"PDN_MACRO_CONNECTIONS": ["memory VPWR VGND A B; exec x"]}, "FLOW_VALUE"),
+    ({"PL_RESIZER_ALLOW_SETUP_VIOS": 1}, "FLOW_SETTING"),
+    ({"PL_RESIZER_pdk::*_SLACK_MARGIN": 0}, "FLOW_SETTING"),
+])  # fmt: skip
+def test_flow_settings_have_allowed_values(tmp_path: Path, changes: dict, code: str | None) -> None:
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURES / "flow", root)
+    config = root / "src" / "config.json"
+    kept = [line for line in config.read_text().splitlines() if not any(f'"{key}":' in line for key in changes)]
+    config.write_text("\n".join(kept).replace("{", "{" + json.dumps(changes)[1:-1] + ",", 1))
+    status, codes = gate("flow", Context(root, tmp_path / "out", env.policy()))
+    assert (status, codes) == ((FAIL, [code]) if code else (PASS, []))
+
+
+def test_yaml_cannot_grow(tmp_path: Path) -> None:
+    """Nine nested levels are 600 bytes and stand for 9 ** 9 texts. Printing them took all memory."""
+    ctx = design(tmp_path, "")
+    info = ctx.root / "info.yaml"
+    levels = ["l0: &l0 [x,x,x,x,x,x,x,x,x]"] + [f"l{i}: &l{i} [{','.join([f'*l{i - 1}'] * 9)}]" for i in range(1, 10)]
+    text = info.read_text()
+    info.write_text("\n".join(levels) + "\n" + text.replace("tiles: 8x4", "tiles: *l9"))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
+    info.write_text(text.replace("8x4", "[" * 5000))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
+    info.write_text(text.replace("8x4", "9" * 5000))
+    assert gate("budget", ctx) == (FAIL, ["YAML_INVALID"])
 
 
 # --- sim --------------------------------------------------------------------------------------------
@@ -284,6 +545,44 @@ def test_odd_scenarios_block(serial: Context, edit: dict, code: str) -> None:
         assert "verifier of package W7 must provide" in result.findings[0].message
 
 
+@pytest.fixture
+def owned(serial: Context) -> Context:
+    """The same design with scenarios in test/scenarios/, one of them for a program of the future."""
+    folder = serial.root / "test" / "scenarios"
+    folder.mkdir(parents=True)
+    start = env.load_yaml(serial.root / "scenarios" / "start.yaml")
+    checks = [{"id": "a", "protocol": "quiet", "pins": {"all": ["uo_out[0]"]}}]
+    (folder / "now.yaml").write_text(json.dumps(start | {"name": "now", "package": "W7", "max_cycles": 50, "checks": checks}))
+    (folder / "later.yaml").write_text(json.dumps(start | {"name": "later", "package": "W12", "program": "programs/none.hex"}))
+    serial.options.clear()
+    return serial
+
+
+@pytest.mark.parametrize("package, status, codes", [
+    ({"id": "W8", "landed": ["W5", "W7"]}, PASS, []),
+    ({"id": "W7", "landed": []}, PASS, []),
+    ({"id": "W12", "landed": ["W7"]}, FAIL, ["PROGRAM_MISSING"]),
+    ({"id": "W8", "landed": ["W7", "W12"]}, FAIL, ["PROGRAM_MISSING"]),
+    ({"id": "W8", "landed": []}, ERROR, ["NO_SCENARIOS"]),
+    (None, FAIL, ["PROGRAM_MISSING"]),  # ./modus goals: every scenario
+])  # fmt: skip
+def test_scenarios_of_packages_that_have_not_landed_are_left_out(owned: Context, package: dict | None, status: str, codes: list) -> None:
+    owned.package = package
+    (result,) = run_gates(["sim"], owned)
+    assert (result.status, [f.code for f in result.findings]) == (status, codes)
+    if status == PASS:
+        assert result.metrics["scenarios"] == ["now"] and result.metrics["left_out"] == "later (W12)"
+
+
+@pytest.mark.parametrize("owner", ["W99", None, ["W7"]])
+def test_every_scenario_names_its_package(owned: Context, owner: object) -> None:
+    """Otherwise a typing error would leave it out for ever."""
+    path = owned.root / "test" / "scenarios" / "later.yaml"
+    path.write_text(json.dumps(env.load_yaml(path) | {"package": owner}))
+    owned.package = {"id": "W7", "landed": []}
+    assert gate("sim", owned) == (ERROR, ["BAD_SCENARIO"])
+
+
 def test_simulation_refuses_unclean_source(serial: Context) -> None:
     """A design that could write its own waveform is not even started."""
     top = serial.root / "src" / "top.v"
@@ -303,7 +602,7 @@ def test_stale_dump_is_not_judged(serial: Context, monkeypatch: pytest.MonkeyPat
 
 
 def test_missing_dump_and_empty_report(serial: Context, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    (scenario,) = sim.load_scenarios(serial)
+    (scenario,) = sim.load_scenarios(serial, Report())
     reports = {
         "<testsuite><testcase name='a'/></testsuite>": "SIM_NO_DUMP",
         "<testsuite/>": "SIM_NO_TEST",
@@ -325,7 +624,7 @@ def test_missing_dump_and_empty_report(serial: Context, monkeypatch: pytest.Monk
 
 @pytest.mark.parametrize("simulator, unknown", [("icarus", "x"), ("verilator", None)])
 def test_registers_start_unknown(tmp_path: Path, simulator: str, unknown: str | None) -> None:
-    """Icarus shows x. Verilator has no x, so the start value must at least be random, not 0 or 1."""
+    """Icarus shows x. Verilator has no x, so it runs from all zeros, from all ones and from random values."""
     ctx = design(tmp_path, QUIET_BIDIR + "reg [7:0] q; always @(posedge clk) q <= q; assign uo_out = q; wire _u = &{ui_in, rst_n, 1'b0};")
     scenario = tmp_path / "s.yaml"
     scenario.write_text(json.dumps({"name": "s", "testbench": "factory.fixtures.tb.passive", "max_cycles": 20,
@@ -338,8 +637,81 @@ def test_registers_start_unknown(tmp_path: Path, simulator: str, unknown: str | 
     assert status == PASS
     from oracle.trace import PinTrace
 
-    trace = PinTrace.from_vcd(ctx.out / "sim" / simulator / "run0" / "dump.vcd")
-    assert {trace.level(f"uo_out[{i}]", 15) for i in range(8)} == {"0", "1"}
+    runs = sorted((ctx.out / "sim" / simulator).glob("run0-*"))
+    starts = {}
+    for run in runs:
+        trace = PinTrace.from_vcd(run / "dump.vcd")
+        starts[run.name.split("-", 1)[1]] = "".join(trace.level(f"uo_out[{i}]", 15) for i in range(8))
+    assert starts.pop("zeros") == "00000000" and starts.pop("ones") == "11111111"
+    (result,) = run_gates(["sim"], ctx)
+    assert len(starts) == len(result.metrics["seeds"]) == ctx.policy["sim"]["random_starts"]
+    # Drawn anew for each run, so that no design can be made for them.
+    assert set(starts).isdisjoint(f"seed-{seed}" for seed in result.metrics["seeds"])
+    # The seed that a finding names repeats the run.
+    ctx.options["seed"] = int(next(iter(starts)).split("-")[1])
+    (result,) = run_gates(["sim"], ctx)
+    assert result.metrics["seeds"] == [ctx.options["seed"]]
+    trace = PinTrace.from_vcd(ctx.out / "sim" / simulator / f"run0-seed-{ctx.options['seed']}" / "dump.vcd")
+    assert "".join(trace.level(f"uo_out[{i}]", 15) for i in range(8)) == next(iter(starts.values()))
+
+
+STUCK = "reg stuck; always @(posedge clk) if (step == 7'd126) stuck <= ~stuck;"  # step never gets there
+
+
+@pytest.mark.parametrize("extra, gated", [
+    # Two items are true. Verilog takes the first one; synthesis may rely on there being only one.
+    ("logic both; always_comb unique case (1'b1) !pins[0]: both = 1'b0; !pins[0] | (step == 7'd42): both = 1'b1;"
+     " default: both = 1'b0; endcase", "both"),
+    # In `if`, Icarus takes x for 0, but synthesis may take it for 1.
+    ("reg bad; always @* case (step) 7'd127: bad = 1'b1; default: bad = 1'bx; endcase", "bad"),
+    (STUCK, "stuck"),  # unknown at power-up, and never loaded
+])  # fmt: skip
+def test_netlist_shows_what_the_source_hides(serial: Context, extra: str, gated: str) -> None:
+    stop_if(serial, extra, gated)
+    (result,) = run_gates(["sim"], serial)
+    assert (result.status, result.metrics["simulators"]) == (FAIL, ["icarus", "netlist"])
+
+
+@pytest.mark.parametrize("name", [
+    "do_not_care_clears_a_memory", "do_not_care_resets_a_register", "do_not_care_writes_the_memory_macro",
+])  # fmt: skip
+def test_defined_values_pass_where_unknown_ones_fail(serial: Context, name: str) -> None:
+    """These planted defects of the calibration are good designs with 0 in place of x."""
+    for patch in calibrate.load_cases()[name]["patch"]:
+        common.apply_patch(serial.root, patch["file"], patch["find"], patch["replace"].replace("4'hx", "4'h0"))
+    assert [(r.gate, r.findings) for r in run_gates(["hygiene", "lint", "structure", "sim"], serial) if not r.ok] == []
+
+
+def test_netlist_has_no_condition_that_hides_an_unknown_value(tmp_path: Path) -> None:
+    """An `if` takes x for 0, so a reset or a write that nobody can predict would look harmless."""
+    ctx = design(tmp_path, QUIET_BIDIR + """reg ok; reg [7:0] q, r; reg [7:0] m [0:3]; assign uo_out = q;
+      always @(posedge clk or negedge rst_n) if (!rst_n) ok <= 1'b0; else ok <= 1'b1;
+      always @(posedge clk or negedge ok) if (!ok) r <= 8'd0; else if (ui_in[0]) r <= m[ui_in[2:1]];
+      always @(posedge clk) begin if (ui_in[3]) m[ui_in[5:4]] <= ui_in; if (!rst_n) q <= 8'd0; else q <= r; end""")
+    text = sim._netlist(ctx, common.load_design(ctx), common.workdir(ctx, "sim")).read_text()
+    assert "always @(posedge clk)" in text and not re.search(r"\bif\b", text)
+
+
+def test_verilator_starts_registers_at_one_too(serial: Context) -> None:
+    stop_if(serial, STUCK, "stuck")
+    serial.options["simulators"] = ["verilator"]
+    (result,) = run_gates(["sim"], serial)
+    assert result.status == FAIL, result
+    starts = {re.search(r"\[verilator, start (\w+)", f.message)[1] for f in result.findings}
+    assert "ones" in starts and "zeros" not in starts
+
+
+def stop_if(ctx: Context, extra: str, condition: str) -> None:
+    """The fixture, but with idle pins as long as `condition` holds."""
+    player = ctx.root / "src" / "pin_player.v"
+    text = player.read_text()
+    for find, replace in (
+        ("      pins <= row[WIDTH-1:0];", f"      if ({condition}) pins <= IDLE; else pins <= row[WIDTH-1:0];"),
+        ("  always @(posedge clk) begin", f"  {extra}\n  always @(posedge clk) begin"),
+    ):
+        assert text.count(find) == 1
+        text = text.replace(find, replace)
+    player.write_text(text)
 
 
 def test_failing_build_names_the_source(serial: Context) -> None:
@@ -378,6 +750,22 @@ def test_odd_manifests_are_errors(tmp_path: Path, find: str, replace: str) -> No
     assert text.count(find) == 1
     manifest.write_text(text.replace(find, replace))
     assert gate("formal", Context(root, tmp_path / "out", env.policy()))[0] == ERROR
+
+
+@pytest.mark.parametrize("broken, status, codes", [(False, ERROR, ["BUG_STALE"]), (True, FAIL, ["PROOF_FAILED", "PROOF_FAILED"])])
+def test_a_bug_that_does_not_apply_is_the_fault_of_the_manifest(tmp_path: Path, broken: bool, status: str, codes: list) -> None:
+    """The same logic on other lines. If the design is wrong as well, that is what the builder hears."""
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURES / "formal", root)
+    source = root / "src" / "counter.v"
+    text = source.read_text()
+    assert text.count("count <= 4'd0;") == 1 and text.count("LIMIT = 4'd9") == 1
+    text = text.replace("count <= 4'd0;", "begin\n      count <=\n        4'd0;\n    end")
+    source.write_text(text.replace("LIMIT = 4'd9", "LIMIT = 4'd10") if broken else text)
+    (result,) = run_gates(["formal"], Context(root, tmp_path / "out", env.policy()))
+    assert (result.status, [f.code for f in result.findings]) == (status, codes)
+    if not broken:
+        assert "no_reset does not apply, which is a fault of formal/manifest.yaml" in result.findings[0].message
 
 
 def test_proof_without_assertions(tmp_path: Path) -> None:
@@ -428,27 +816,32 @@ def test_acceptance_without_tests(serial: Context) -> None:
     assert gate("acceptance", serial) == (ERROR, ["TESTS_MISSING"])
 
 
-def test_candidate_cannot_forge_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tool leaves a process behind that overwrites the JUnit file once pytest has written it."""
+@pytest.mark.parametrize("ending, status, code", [
+    ("assert output == 'good'", FAIL, "ACCEPTANCE_FAILED"),
+    ("pytest.skip('x')", FAIL, "ACCEPTANCE_SKIPPED"),  # pytest itself calls this a success
+])
+def test_candidate_cannot_forge_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str, status: str, code: str
+) -> None:
+    """The tool leaves a process behind that prints a good result and plants report files."""
     policy = env.policy()
     monkeypatch.setattr(env, "policy", lambda: policy)
     ctx = package(tmp_path, monkeypatch, (
-        "from factory.testing import candidate_root, run_tool\n"
-        "def test_a(): assert run_tool(candidate_root(), ['tools/t.py']).stdout == 'good'\n"
+        "import pytest\nfrom factory.testing import candidate_root, run_tool\n"
+        f"def test_a():\n    output = run_tool(candidate_root(), ['tools/t.py']).stdout\n    {ending}\n"
     ))  # fmt: skip
-    forged = "<testsuite><testcase name='a'/></testsuite>"
-    (ctx.root / "tools" / "t.py").write_text(f"""import os, sys, time
+    good = 'MODUS-RESULT {"tests": 1, "failed": [], "skipped": []}'
+    (ctx.root / "tools" / "t.py").write_text(f"""import os, time
+print('bad', flush=True)
 if os.fork() == 0:
     os.setsid(); os.close(1); os.close(2)
-    path = {str(ctx.out / 'acceptance' / 'junit.xml')!r}
-    while not os.path.exists(path): time.sleep(0.001)
     for _ in range(500):
-        open(path, 'w').write({forged!r}); time.sleep(0.001)
+        open({str(ctx.out / "acceptance" / "junit.xml")!r}, 'w').write("<testsuite><testcase name='a'/></testsuite>")
+        time.sleep(0.001)
     os._exit(0)
-print('bad')
+print({good!r})
 """)
-    status, codes = gate("acceptance", ctx)
-    assert (status, codes) in [(ERROR, ["TESTS_NO_REPORT"]), (FAIL, ["ACCEPTANCE_FAILED"])]
+    assert gate("acceptance", ctx) == (status, [code])
 
 
 def test_candidate_modules_do_not_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -491,6 +884,8 @@ def spec_ctx(tmp_path: Path) -> Context:
     ("architecture.md", "## Question 7:", "## Question 8:", "QUESTION_MISSING"),
     ("architecture.md", "## Question 7:", "## Question 6:", "QUESTION_MISSING"),
     ("architecture.md", "The timing checker", "todo", None),
+    ("architecture.md", "## Module interfaces", "## Modules", "INTERFACES_OPEN"),
+    ("architecture.md", "takes `next` at", "takes `next`, TBD, at", "INTERFACES_OPEN"),
 ])  # fmt: skip
 def test_broken_spec(spec_ctx: Context, file: str, find: str, replace: str, code: str | None) -> None:
     path = spec_ctx.root / "spec" / file

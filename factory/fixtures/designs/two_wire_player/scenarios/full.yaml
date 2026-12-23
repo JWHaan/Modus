@@ -1,6 +1,6 @@
 name: two_wire_player_full
 testbench: factory.fixtures.tb.passive
-max_cycles: 200000
+max_cycles: 20000
 peers:
   - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x50}}
 checks:

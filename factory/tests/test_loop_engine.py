@@ -18,7 +18,7 @@ from factory.loop.workspace import git
 from factory.env import ToolError
 from factory.result import ERROR as GATE_ERROR, PASS, GateResult
 from factory.tests.test_loop_support import (
-    APPROVE, BAD, FILES, GOOD, FakeGates, FakeReviewer, commit, edit, make_engine, repo, write,
+    APPROVE, BAD, FILES, GOOD, FakeGates, FakeReviewer, commit, edit, make_engine, png, repo, write,
 )  # fmt: skip
 
 
@@ -116,11 +116,15 @@ def test_candidate_is_judged_on_a_clean_export(repo: Path) -> None:
     assert not (root / "tools/__pycache__").exists()
 
 
+# macOS writes Oracle/x into oracle/; Linux makes a second folder. Both must be refused.
+CASE_BLIND = Path(__file__).with_name(Path(__file__).name.upper()).exists()
+
+
 @pytest.mark.parametrize(
     ("step", "code", "path"),
     [
         (edit("oracle/judge.py", "strict = False\n"), "PROTECTED_PATH", "oracle/judge.py"),
-        (edit("Oracle/extra.py", "x\n"), "PROTECTED_PATH", "oracle/extra.py"),
+        (edit("Oracle/extra.py", "x\n"), *(("PROTECTED_PATH", "oracle/extra.py") if CASE_BLIND else ("CASE_COLLISION", "Oracle/extra.py"))),
         (edit("tools/conftest.py", "x\n"), "PROTECTED_PATH", "tools/conftest.py"),
         (edit("tools/.gitignore", "*\n"), "PROTECTED_PATH", "tools/.gitignore"),
         (edit("src/top.v", "x\n"), "PATH_NOT_ALLOWED", "src/top.v"),
@@ -266,6 +270,54 @@ def test_reviewer_rejection_loops(repo: Path) -> None:
     assert "good" in reviewer.prompts[0]  # it saw the diff
 
 
+def docs_run(repo: Path, step):
+    """A run that may write docs/ as well. Returns the outcome and what the reviewer was asked."""
+    reviewer = FakeReviewer()
+    engine = make_engine(repo, lambda ws: (GOOD(ws), step(ws)), reviewer=reviewer)
+    engine.project.packages["P1"]["writes"] = ["tools/**", "docs/**"]
+    return engine.run("P1", max_attempts=1), reviewer.prompts
+
+
+def put(rel: str, data: bytes):
+    def step(ws: Path) -> None:
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_bytes(data)
+
+    return step
+
+
+def test_a_picture_is_named_to_the_reviewer_and_not_shown_as_text(repo: Path) -> None:
+    picture = png(590)
+    assert 300_000 < len(picture) < 400_000
+    outcome, (prompt,) = docs_run(repo, put("docs/images/layout.png", picture))
+    assert outcome.status == ACCEPTED
+    assert f"\nPicture, not shown as text: docs/images/layout.png, 0 bytes before, {len(picture)} bytes now\n" in prompt
+    assert "IDAT" not in prompt and "+good" in prompt and len(prompt) < 10_000
+    git(repo, "merge", "-q", "--ff-only", outcome.branch)
+    assert (repo / "docs/images/layout.png").read_bytes() == picture
+
+    # Another picture in its place, then none.
+    other = png(600)
+    for step, size in ((put("docs/images/layout.png", other), len(other)), (lambda ws: (ws / "docs/images/layout.png").unlink(), 0)):
+        outcome, (prompt,) = docs_run(repo, step)
+        assert f"docs/images/layout.png, {len(picture)} bytes before, {size} bytes now\n" in prompt and "IDAT" not in prompt
+
+
+def test_what_only_pretends_to_be_a_picture_is_shown_as_text(repo: Path) -> None:
+    outcome, (prompt,) = docs_run(repo, put("docs/images/layout.png", png(8) + b"\nassign answer = 42;\n"))
+    assert "+assign answer = 42;" in prompt and "not shown as text: docs" not in prompt
+    outcome, (prompt,) = docs_run(repo, put("docs/images/layout.jpg", png(8)))
+    assert "IDAT" in prompt and "not shown as text: docs" not in prompt
+    outcome, prompts = docs_run(repo, put("docs/images/layout.png", png(590) + b"x"))
+    assert codes(outcome) == ["REVIEW_DIFF_TOO_LARGE"] and prompts == []
+
+
+def test_a_name_with_wildcards_hides_no_other_file(repo: Path) -> None:
+    step = put("docs/*.png", png(8))
+    _, (prompt,) = docs_run(repo, lambda ws: (step(ws), write(ws, "docs/a.png", "assign answer = 42;\n")))
+    assert "+assign answer = 42;" in prompt and "not shown as text: docs/*.png" in prompt
+
+
 def test_reviewer_is_not_asked_about_a_failing_candidate(repo: Path) -> None:
     reviewer = FakeReviewer()
     make_engine(repo, BAD, reviewer=reviewer).run("P1")
@@ -333,12 +385,14 @@ def test_preflight_blocks(repo: Path, package: str, role: str | None, reason: st
 
 
 def test_preflight_needs_an_accepted_human_gate(repo: Path) -> None:
+    GOOD(repo)
+    commit(repo, "Tool\n\nFactory-Package: P1")
     path = repo / "factory/human_gates.yaml"
     for value, blocked in (("yes please", True), (True, False)):
         gates = yaml.safe_load(path.read_text())
         gates["G1"]["accepted"] = value
         path.write_text(yaml.safe_dump(gates))
-        commit(repo, "Gate\n\nFactory-Package: P1")
+        commit(repo, "Gate")
         engine = make_engine(repo, edit("src/top.v", "module top2; endmodule\n"))
         assert (engine.run("P2").status == BLOCKED) is blocked
 

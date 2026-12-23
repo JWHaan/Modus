@@ -54,9 +54,9 @@ def test_only_folders_with_content_count(tmp_path: Path) -> None:
     shutil.copy(VALID / "spec" / "isa.yaml", tmp_path / "spec")
     (tmp_path / "model" / "__pycache__").mkdir(parents=True)
     (tmp_path / "model" / "__pycache__" / "x.pyc").write_bytes(b"")
-    assert generate.generate(tmp_path, write=False) == ["docs/isa.md"]
+    assert generate.generate(tmp_path, write=False) == ["docs/isa-table.md"]
     (tmp_path / "model" / "cpu.py").write_text("")
-    assert generate.generate(tmp_path, write=True) == ["model/isa_table.py", "docs/isa.md"]
+    assert generate.generate(tmp_path, write=True) == ["model/isa_table.py", "docs/isa-table.md"]
 
 
 def test_unusable_specification(root: Path) -> None:

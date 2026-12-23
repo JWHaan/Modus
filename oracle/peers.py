@@ -15,7 +15,7 @@ from collections.abc import Callable, Coroutine
 from fractions import Fraction
 
 import cocotb
-from cocotb.triggers import FallingEdge, RisingEdge
+from cocotb.triggers import FallingEdge, ReadWrite, RisingEdge
 
 from oracle.check import ConfigError, choice, fields, integer, words
 
@@ -37,6 +37,10 @@ async def start(dut, peers: list[dict]) -> None:
         for role, pin in named.items():
             pins.claim(role, pin, role in drives)
         tasks.append(run(pins, named, p["config"]))
+    # `apply` keeps the bits of ui_in that no peer owns, so what the bench gives them must have arrived: the first
+    # wait is for its `initial` block at time 0, the second for a value written just before (Icarus shows it later).
+    await ReadWrite()
+    await ReadWrite()
     pins.apply()
     for task in tasks:
         cocotb.start_soon(task)
@@ -97,9 +101,10 @@ class _Pins:
         self.dut.peer_oe.value = self.oe
         self.dut.peer_out.value = self.out
         if self.ui_in:
-            value = self.dut.ui_in.value
+            # A bit that nobody has set yet reads x, for example at time 0. It becomes 0 and does not stay x.
+            value = int("".join(bit if bit == "1" else "0" for bit in str(self.dut.ui_in.value)), 2)
             for index, level in self.ui_in.items():
-                value[index] = level
+                value = value & ~(1 << index) | level << index
             self.dut.ui_in.value = value
 
 

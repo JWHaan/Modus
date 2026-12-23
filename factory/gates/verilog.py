@@ -1,10 +1,13 @@
 """A small Verilog scanner: enough structure for hygiene, without a full parser.
 
 Comments and strings are separated from code first, because words inside them are not code, but
-pragmas live in comments. Anything the scanner cannot place is reported as a problem, not ignored.
+pragmas live in comments. Anything the scanner cannot place is reported as a problem, not ignored,
+and it never skips code: only a complete attribute on one line, `(* name, name = value *)`, is taken out.
+Every method takes time in proportion to the file, because the scan runs in the process that judges.
 """
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -37,21 +40,28 @@ _STATEMENT_ENDS = frozenset(
     "; ) begin end generate endgenerate endmodule endcase endfunction endtask else".split()
 )
 _TAKES_NAME = frozenset("`define `undef `ifdef `ifndef `elsif `default_nettype".split())
+# Directives and their arguments, in tokens. A `define takes the rest of its line. An `include stays.
+_DIRECTIVE_TOKENS = {"`include": 2, "`default_nettype": 2, "`timescale": 6, "`ifndef": 2, "`endif": 1}
+_BLOCK_WORDS = frozenset({"begin", "generate"} | {word for word in KEYWORDS if word.startswith("end")})
 _DECLARES_MODULE = frozenset("module macromodule interface program package class".split())
 
 _LEX = re.compile(
     r"""(?P<space>\s+)
       | (?P<comment>//[^\n]*|/\*.*?\*/)
-      | (?P<string>"(?:\\.|[^"\\\n])*")
-      | (?P<attribute>\(\*(?!\s*\)))
+      | (?P<string>"(?:\\[^\n]|[^"\\\n])*")
+      | (?P<attribute>\(\*(?![ \t]*\)))
       | (?P<escaped>\\[^\s]+)
       | (?P<ident>[A-Za-z_][\w$]*)
       | (?P<system>\$[\w$]*)
       | (?P<directive>`[A-Za-z_]\w*)
-      | (?P<number>\d[\d_]*|'[sS]?[bodhBODH]\s*[\w?]+|'[01xXzZ])
+      | (?P<number>\d[\d_]*|'[sS]?[bodhBODH][ \t]*[\w?]+|'[01xXzZ])
       | (?P<op>``|===|!==|::|[=!<>]=|.)""",
     re.X | re.S,
 )
+_ATTRIBUTE_ITEM = r'([A-Za-z_][\w$]*)(?:[ \t]*=[ \t]*(?:"[^"\\\n]*"|[\w\']+))?'
+_ATTRIBUTE = re.compile(rf"\(\*[ \t]*{_ATTRIBUTE_ITEM}(?:[ \t]*,[ \t]*{_ATTRIBUTE_ITEM})*[ \t]*\*\)")
+# What can stand before the first or a further label of a case.
+_BEFORE_LABEL = frozenset(") ; , end endcase".split())
 
 
 @dataclass(frozen=True)
@@ -93,18 +103,60 @@ class Scan:
                 name = i + 1
                 while self.text(name) in ("automatic", "static"):
                     name += 1
-                found[self.text(name)] = name
+                found[self.text(name).removeprefix("\\")] = name  # \\x and x are the same name
         return found
+
+    @functools.cached_property
+    def code(self) -> Scan:
+        """The same without directives. They may stand in the middle of a statement, and rules that look at the
+        neighbours of a token must see the neighbours that the tools see."""
+        kept, skip_to, define_line = [], 0, 0
+        for i, token in enumerate(self.tokens):
+            if i < skip_to or token.line == define_line:
+                continue
+            if token.text == "`define":
+                define_line = token.line
+                continue
+            length = _DIRECTIVE_TOKENS.get(token.text, 0)
+            skip_to = i + length
+            if not length or token.text == "`include":
+                kept.append(token)
+        return Scan(kept)
+
+    def ends_statement(self, i: int) -> bool:
+        """True if a new statement or item can begin after token `i`."""
+        label = self.is_name(i) and self.text(i - 1) == ":" and self.text(i - 2) in _BLOCK_WORDS
+        return label or self.text(i) in _BLOCK_WORDS or self.text(i) in (";", "`include")
+
+    @functools.cached_property
+    def _brackets(self) -> tuple[dict[int, int], dict[int, int]]:
+        """The index of the closing bracket of each opening one, and the other way round."""
+        closes, opens, waiting = {}, {}, []
+        for i, token in enumerate(self.tokens):
+            if token.kind == "op" and token.text in ("(", "[", "{"):
+                waiting.append(i)
+            elif token.kind == "op" and token.text in (")", "]", "}") and waiting:
+                opens[i] = waiting.pop()
+                closes[opens[i]] = i
+        return closes, opens
+
+    def balanced(self) -> bool:
+        """True if every bracket and every `case` that begins here also ends here, and the other way round."""
+        closes, opens = self._brackets
+        brackets = sum(token.kind == "op" and token.text in ("(", "[", "{", ")", "]", "}") for token in self.tokens)
+        words = [token.text for token in self.tokens if token.kind == "ident"]
+        return brackets == len(closes) + len(opens) and sum(map(words.count, ("case", "casez", "casex"))) == words.count("endcase")
+
+    def macro_types(self, macros: set[str]) -> Iterator[int]:
+        """Indices of macros that stand where the type of an instance or a variable does."""
+        for i, token in enumerate(self.tokens):
+            if token.kind == "directive" and token.text[1:] in macros and self.starts_statement(i):
+                if self.is_name(i + 1) or self.text(i + 1) == "#":
+                    yield i
 
     def close(self, i: int) -> int:
         """Index just after the bracket that closes the one at `i`."""
-        depth = 0
-        for j in range(i, len(self.tokens)):
-            text = self.tokens[j].text if self.tokens[j].kind == "op" else ""
-            depth += (text in ("(", "[", "{")) - (text in (")", "]", "}"))
-            if text and depth == 0:
-                return j + 1
-        return len(self.tokens)
+        return self._brackets[0].get(i, len(self.tokens) - 1) + 1
 
     def starts_statement(self, i: int) -> bool:
         if self.text(i - 1) in _TAKES_NAME:
@@ -155,7 +207,12 @@ class Scan:
 
     def initialised_variables(self) -> Iterator[int]:
         """Indices of variable declarations with an initial value, which silicon does not have."""
+        header = 0  # the end of the last parameter list of a module: only its first entry must say `parameter`
         for i, token in enumerate(self.tokens):
+            if token.text == "#" and self.text(i + 1) == "(" and self._in_module_header(i):
+                header = max(header, self.close(i + 1))
+            if i < header:
+                continue
             typed = token.kind == "ident" and token.text in _VARIABLE_TYPES
             custom = self.is_name(i) and self.starts_statement(i) and self.is_name(i + 1)
             if not (typed or custom):
@@ -164,18 +221,37 @@ class Scan:
                 continue
             if self.text(i - 1) == "(" and self.text(i - 2) == "for":
                 continue
-            j = i + 1
-            while j < len(self.tokens):
-                text = self.text(j)
-                if text in ("(", "[", "{"):
-                    j = self.close(j)
-                    continue
-                if text in (";", ")"):
-                    break
-                if text == "=":
+            if self.text(self._declaration_ends[i + 1]) == "=":
+                yield i
+
+    @functools.cached_property
+    def _declaration_ends(self) -> list[int]:
+        """For each token, the next `=`, `;` or `)` that is not inside brackets opened after it."""
+        ends = [len(self.tokens)] * (len(self.tokens) + 1)
+        for i in reversed(range(len(self.tokens))):
+            text = self.text(i)
+            ends[i] = i if text in ("=", ";", ")") else ends[self.close(i) if text in ("(", "[", "{") else i + 1]
+        return ends
+
+    def undriven_values(self) -> Iterator[int]:
+        """Indices of numbers with a z or ? digit, except a ? in the label of a casez: a wildcard there."""
+        cases: list[tuple[str, int]] = []
+        depth = 0
+        for i, token in enumerate(self.tokens):
+            if token.kind == "op":
+                depth += (token.text in ("(", "[", "{")) - (token.text in (")", "]", "}"))
+            elif token.text in ("case", "casez", "casex"):
+                cases.append((token.text, depth))
+            elif token.text == "endcase" and cases:
+                cases.pop()
+            elif token.kind == "number":
+                digits = token.text.partition("'")[2].lower()
+                size = i > 0 and self.tokens[i - 1].kind == "number"  # 4'b1? is two tokens
+                label = cases[-1:] == [("casez", depth)] and (
+                    self.text(i - 1 - size) in _BEFORE_LABEL and self.text(i + 1) in (",", ":")
+                )
+                if "z" in digits or ("?" in digits and not label):
                     yield i
-                    break
-                j += 1
 
     def hierarchical_references(self) -> Iterator[int]:
         """Index of the first name in every dotted reference such as a.b or a[1].b."""
@@ -184,12 +260,7 @@ class Scan:
                 continue
             j = i - 1
             while self.text(j) == "]":
-                depth = 0
-                while j >= 0:
-                    depth += (self.text(j) == "]") - (self.text(j) == "[")
-                    j -= 1
-                    if depth == 0:
-                        break
+                j = self._brackets[1].get(j, 0) - 1
             if self.is_name(j) and self.text(j - 1) != ".":
                 yield j
 
@@ -199,39 +270,50 @@ def scan(text: str) -> Scan:
     if re.search(r"\r(?!\n)", text):
         result.problems.append(Problem("HYG_AMBIGUOUS", "bare carriage return: tools disagree on line ends", 1))
     pos, line = 0, 1
-    in_attribute = False
-    depth = 0
-    want_name = False
+    directive_line = 0  # the last line with a directive
     while pos < len(text):
-        if in_attribute and depth == 0 and text.startswith("*)", pos):
-            in_attribute, pos = False, pos + 2
-            continue
         match = _LEX.match(text, pos)
         assert match is not None  # the last alternative matches any character
         kind, body = str(match.lastgroup), match[0]
-        if kind == "comment":
+
+        def problem(message: str, code: str = "HYG_AMBIGUOUS") -> None:
+            result.problems.append(Problem(code, message, line))
+
+        if kind == "attribute":
+            if whole := _ATTRIBUTE.match(text, pos):
+                body = whole[0]
+                names = re.finditer(_ATTRIBUTE_ITEM, body[2:-2])
+                result.attributes += [(m[1], line, len(result.tokens)) for m in names]
+            else:
+                # Tools end it elsewhere, or never, if it is inside a macro. Read on as if it were code.
+                problem("an attribute must be complete on one line, with plain names: (* name, name = value *)")
+                kind, body = "op", "("
+                result.tokens.append(Token(kind, body, line))
+        elif kind == "comment":
             result.comments.append(Token(kind, body, line))
             if body.startswith("//") and body.rstrip("\r").endswith("\\"):
-                message = "line comment ends in a backslash: tools disagree on what follows"
-                result.problems.append(Problem("HYG_AMBIGUOUS", message, line))
-        elif kind == "attribute":
-            in_attribute, depth, want_name = True, 0, True
-        elif in_attribute:
-            if want_name and kind in ("ident", "escaped"):
-                result.attributes.append((body, line, len(result.tokens)))
-                want_name = False
-            elif body in "([{":
-                depth += 1
-            elif body in ")]}":
-                depth -= 1
-            elif body == "," and depth == 0:
-                want_name = True
+                problem("line comment ends in a backslash: tools disagree on what follows")
+            if "\n" in body and directive_line == line:
+                problem("a comment that starts beside a directive must end on the same line")
         elif kind != "space":
-            if body == '"' or (body == "/" and text.startswith("/*", pos)):
-                result.problems.append(Problem("HYG_AMBIGUOUS", "unterminated string or comment", line))
             result.tokens.append(Token(kind, body, line))
+            before = text[pos - 1] if pos else " "
+            after = text[pos + len(body)] if pos + len(body) < len(text) else " "
+            if body == '"' or (body == "/" and after == "*"):
+                problem("unterminated string or comment")
+                break  # everything after it is a guess
+            if kind == "escaped":
+                problem(f"escaped name {body}: tools take it for the same name without the backslash", "HYG_ESCAPED")
+            elif kind == "directive":
+                directive_line = line
+                if re.match(r"[\w$'`]", before):
+                    problem(f"{body} must not touch the word before it: they could join")
+            elif kind == "op" and body in ("`", "\\"):
+                problem(f"stray {body}: tools disagree on what follows")
+            elif body == "'" and after not in "({":
+                problem("' without the digits of a number on the same line")
+            elif result.text(len(result.tokens) - 2) == "`define" and after == "(":
+                problem(f"macro {body} takes arguments; use a function or a parameter", "HYG_MACRO")
         line += body.count("\n")
-        pos = match.end()
-    if in_attribute:
-        result.problems.append(Problem("HYG_AMBIGUOUS", "unterminated attribute", line))
+        pos += len(body)
     return result

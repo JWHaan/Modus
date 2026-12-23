@@ -1,2 +1,3 @@
 # SSH keys whose commits may change protected files, one per line:  <email> ssh-ed25519 AAAA...
 # Empty means that no protected change can pass CI. See factory/README.md, "Your signing key".
+hanjiawei2003@gmail.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBFoUINuenLQE4tQJb4x6/8iw3NT57aCHxyZ3e4JNEwa signing key for Modus

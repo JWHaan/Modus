@@ -2,10 +2,12 @@
 
 The assembler is built from the candidate root. It works on a copy of programs/ without the committed
 results, with the same relative paths as `modus-asm build programs/x.asm -o programs/x.hex --cert
-programs/x.cert.json` in the repository root, and the gate compares the bytes.
+programs/x.cert.json` in the repository root, and the gate compares the bytes. A certificate without a
+thread or without a checked event certifies nothing, so a program with one is refused.
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -17,6 +19,7 @@ from factory.result import Finding
 FOLDER = "programs"
 RESULTS = {".hex": "PROGRAM_HEX_STALE", ".cert.json": "PROGRAM_CERT_STALE"}
 TIMEOUT_S = 120
+THREADS, WORDS = 4, 256  # of the chip: docs/SPEC.md
 
 
 @gate
@@ -62,7 +65,32 @@ def _check(ctx: Context, assembler: Path, copy: Path, source: str) -> list[Findi
             findings.append(Finding("PROGRAM_MISSING", f"{name} does not exist: run modus-asm build", name))
         elif built.read_bytes() != committed.read_bytes():
             findings.append(_difference(name, code, committed.read_bytes(), built.read_bytes()))
+        elif suffix == ".cert.json" and not _certifies(built):
+            message = f"{name} names no thread, entry and checked event in `threads`, so no timing of {source} is certified"
+            findings.append(Finding("PROGRAM_NOT_CERTIFIED", message, source))
     return findings
+
+
+def _certifies(certificate: Path) -> bool:
+    """Whether it has an entry point in each entry of `threads`, and at least one event whose timing was checked."""
+    try:
+        threads = json.loads(certificate.read_bytes(), object_pairs_hook=_unique)["threads"]
+        entries = [(t["thread"], t["entry"], t["events"]) for t in threads]
+    except (ValueError, RecursionError, TypeError, KeyError):
+        return False
+    return (
+        isinstance(threads, list)
+        and all(type(n) is int and n in range(THREADS) and type(a) is int and a in range(WORDS) for n, a, _ in entries)
+        and all(isinstance(events, list) and all(isinstance(e, dict) and e for e in events) for *_, events in entries)
+        and any(events for *_, events in entries)
+    )
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict:
+    """A JSON object. Of a key that occurs twice, readers may take either, so it is refused."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a key occurs twice")
+    return dict(pairs)
 
 
 def _difference(name: str, code: str, committed: bytes, built: bytes) -> Finding:

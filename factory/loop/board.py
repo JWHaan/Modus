@@ -48,6 +48,9 @@ def render(project: Project, now: datetime) -> str:
     for name, gate in project.human_gates.items():
         done = f"accepted {gate['date']}" if gate["accepted"] is True else f"open, due {gate['due']}"
         lines.append(f"{name} {gate['title']}: {done}")
+    for name, sha, stray in project.claims(commit):
+        if stray and name not in landed:
+            lines += ["", f"warning: commit {sha[:12]} says that it is {name}, but it does not count: it changes {', '.join(stray[:3])}"]
     changed = project.changed_protected(commit)
     if changed:
         lines += ["", f"warning: {len(changed)} protected files differ from main; ./modus run will not start until they are committed"]

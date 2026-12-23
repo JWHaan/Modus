@@ -14,7 +14,8 @@ the specification, not from an implementation. Do not try to recover hidden file
 
 # How to work
 
-1. Read `spec/`, `HANDOFF.md` (if present) and `factory/CONTRACTS.md`. Restate "done when" as checks that can fail.
+1. Read `spec/`, `docs/SPEC.md`, `docs/ISA.md`, `factory/CONTRACTS.md` and `HANDOFF.md` (if present). `HANDOFF.md` is the oldest text: where the others differ from it, they win.
+   Restate "done when" as checks that can fail.
 2. Take every expected value from the specification or a public standard, and say which in a comment.
 3. Cover the normal case, each limit and one step beyond it, and wrong input. For each check, name
    the bug that it catches.
@@ -33,6 +34,17 @@ the specification, not from an implementation. Do not try to recover hidden file
 - No skip, xfail, retry, sleep, network or unseeded randomness.
 - Assert exact values and cycles. Allow a tolerance only where the specification gives one.
 - Failure messages state the input, the expected value and the actual value.
+
+# Scenarios and proofs, if this package has them
+
+- Every scenario says `package: $package`. A test bench `test/tb/NAME.py` is `testbench: test.tb.NAME`.
+- A test bench only drives pins. It asserts nothing, and ends by `max_cycles` even if the chip never answers.
+  The oracle judges the waveform. The `tryout` check runs every scenario on a chip on which nothing ever
+  moves: the bench must end there without an error, and the oracle must reject it.
+- A scenario may name a program that the builder still has to write, below the paths that the builder may write.
+- Name every pin that a scenario uses in a check. The builder is blocked if a planted bug survives them all.
+- A planted bug quotes text that must occur exactly once in a file in `src/`. If that file does not exist yet, use
+  the names, files and ports that `spec/architecture.md` fixes, and quote as little as possible.
 
 # Rules that never bend
 

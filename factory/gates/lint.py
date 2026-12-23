@@ -21,6 +21,14 @@ from factory.gates.common import (
 from factory.result import Finding
 
 TIMEOUT_S = 300
+# Off are a message about file names and those about a missing `timescale: it only scales delays, hygiene
+# allows none, and the trusted declaration of a macro has none.
+VERILATOR_ARGS = ["--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-TIMESCALEMOD", "--quiet"]
+ICARUS_ARGS = ["-g2012", "-Wall", "-Wno-timescale", "-t", "null"]
+_HINTS = {
+    "SYNCASYNCNET": " (hint: an asynchronous reset must not be read as data or as a synchronous reset too. Write a synchroniser"
+    " as two registers, `meta <= 1'b1; ready <= meta;`, and use only `ready` as the reset)",
+}
 _VERILATOR = re.compile(r"%(?:Warning|Error)(?:-(?P<rule>\w+))?: (?P<text>.*)")
 
 
@@ -48,13 +56,13 @@ def _run(ctx: Context, name: str, args: list[str], design: Design) -> tuple[int,
 
 
 def _verilator(ctx: Context, design: Design) -> list[Finding]:
-    args = ["--lint-only", "-Wall", "-Wno-DECLFILENAME", "--quiet", "--top-module", design.top]
-    code, output = _run(ctx, "verilator", args, design)
+    code, output = _run(ctx, "verilator", [*VERILATOR_ARGS, "--top-module", design.top], design)
     findings: list[Finding] = []
     for line in output.splitlines():
         if match := _VERILATOR.match(line):
             file, number = source_location(line)
-            findings.append(Finding(f"VERILATOR_{match['rule'] or 'ERROR'}", match["text"], file, number, window=""))
+            message = match["text"] + _HINTS.get(match["rule"], "")
+            findings.append(Finding(f"VERILATOR_{match['rule'] or 'ERROR'}", message, file, number, window=""))
         elif findings:
             findings[-1].window = f"{findings[-1].window}{line}\n"
     if not findings and (code != 0 or output):
@@ -63,8 +71,7 @@ def _verilator(ctx: Context, design: Design) -> list[Finding]:
 
 
 def _icarus(ctx: Context, design: Design) -> list[Finding]:
-    args = ["-g2012", "-Wall", "-t", "null", "-s", design.top]
-    code, output = _run(ctx, "iverilog", args, design)
+    code, output = _run(ctx, "iverilog", [*ICARUS_ARGS, "-s", design.top], design)
     findings = [Finding("ICARUS_MESSAGE", line, *source_location(line)) for line in output.splitlines()]
     if code != 0 and not findings:
         findings.append(Finding("ICARUS_MESSAGE", f"Icarus exited with {code} and no message"))

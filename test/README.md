@@ -1,47 +1,31 @@
-# Sample testbench for a Tiny Tapeout project
+# Smoke test of the chip
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
+`make` simulates the chip named in [info.yaml](../info.yaml) with [cocotb](https://docs.cocotb.org/en/stable/)
+and requires that every output is 0 or 1 after reset. It knows nothing about what the chip does, so it
+does not change when the chip does. The top module and the source files come from `info.yaml`.
 
-## Setting up
-
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
+What the chip does is judged by the factory's `sim` gate, with the scenarios in `test/scenarios/` and the
+test benches in `test/tb/`. See [the contracts](../factory/CONTRACTS.md).
 
 ## How to run
-
-To run the RTL simulation:
 
 ```sh
 make -B
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
-
-Then run:
+For the netlist, copy it from a finished chip build to `gate_level_netlist.v`, set `PDK_ROOT`, and run:
 
 ```sh
 make -B GATES=yes
 ```
 
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
+GitHub does this in the `gl_test` job after every chip build.
 
-```sh
-make -B FST=
-```
+Both write the waveform `tb.fst`. Open it with `gtkwave tb.fst tb.gtkw` or `surfer tb.fst`.
 
-This will generate `tb.vcd` instead of `tb.fst`.
+## If the chip uses the SRAM macro
 
-## How to view the waveform file
-
-Using GTKWave
-
-```sh
-gtkwave tb.fst tb.gtkw
-```
-
-Using Surfer
-
-```sh
-surfer tb.fst
-```
+The simulation then needs a model of it. The Makefile takes ours from `factory/fixtures/macros/model/`. Two
+things have not been tried, because no such build exists yet: a real netlist with the macro in it, which may
+name power pins that our model lacks, and a gate-level run with the PDK's own model. The Makefile has a note
+at the place to change.

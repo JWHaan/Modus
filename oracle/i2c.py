@@ -2,9 +2,10 @@
 
 Rules and timing are those of the I2C-bus specification (NXP UM10204, table "Characteristics of the
 SDA and SCL bus lines"): START and STOP are SDA edges while SCL is high, SDA is otherwise stable while
-SCL is high, and a byte is 8 bits, MSB first, followed by an acknowledge bit (0 = ACK). The
-specification gives minimum times, so clock stretching is legal. tHD;DAT is 0 for I2C devices: SDA may
-change in the cycle in which SCL falls, but not before.
+SCL is high, and a byte is 8 bits, MSB first, followed by an acknowledge bit (0 = ACK). Low and high
+times have only a minimum, so clock stretching is legal. tHD;DAT is 0 for I2C devices: SDA may change in
+the cycle in which SCL falls, but not before. A data or acknowledge bit must be valid tVD;DAT (tVD;ACK)
+after SCL falls, unless the clock is being stretched at that moment.
 
 With `exact` in the config the design is the controller, and each change that it makes has one legal time.
 """
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from oracle.check import ConfigError, Violation, choice, fields, hexes, integer, items, settled
+from oracle.check import ConfigError, Violation, choice, fields, hexes, idle_times, integer, items, settled
 from oracle.trace import PinTrace
 
 # Minimum times in ns.
@@ -21,7 +22,11 @@ LIMITS_NS = {
                  "tSU;STO": 4000, "tBUF": 4700, "1/fSCL": 10000},
     "fast": {"tHD;STA": 600, "tLOW": 1300, "tHIGH": 600, "tSU;STA": 600, "tSU;DAT": 100,
              "tSU;STO": 600, "tBUF": 1300, "1/fSCL": 2500},
+    "fast_plus": {"tHD;STA": 260, "tLOW": 500, "tHIGH": 260, "tSU;STA": 260, "tSU;DAT": 50,
+                  "tSU;STO": 260, "tBUF": 500, "1/fSCL": 1000},
 }
+# The one maximum, tVD;DAT and tVD;ACK, in ns.
+VALID_NS = {"standard": 3450, "fast": 900, "fast_plus": 450}
 
 
 @dataclass(frozen=True)
@@ -80,11 +85,7 @@ def _exact_config(given: object, expected: list[_Transfer]) -> dict:
         if starts > 1:
             raise ConfigError("exact needs idle_cycles, because a transfer follows a STOP; see oracle/README.md")
         e["idle_cycles"] = [None]
-    if len(items(e["idle_cycles"], "idle_cycles")) != starts:
-        raise ConfigError(f"idle_cycles needs {starts} entries, one for each START on an idle bus")
-    for cycles in e["idle_cycles"]:
-        if cycles is not None:
-            integer(cycles, "idle_cycles", 1)
+    idle_times(e["idle_cycles"], starts)
     return e
 
 
@@ -134,6 +135,8 @@ class _Bus:
         self.expected = expected
         self.minimum = {name: min_cycles(name, config["speed"], config["clock_hz"])
                         for name in LIMITS_NS[config["speed"]]}
+        self.valid = VALID_NS[config["speed"]] * config["clock_hz"] // 1_000_000_000  # rounded down
+        self.late = None  # cycle in which SDA changed too late for the bit of this clock pulse
         self.busy = False  # between START and STOP
         self.transfer = -1  # index of the current transfer
         self.seen: list[int] = []  # complete bytes of the current transfer
@@ -171,6 +174,9 @@ class _Bus:
             raise Violation("I2C_CLOCK_WHILE_IDLE", "SCL falls without a START", cycle, self.scl, "1", "0")
         if self.clocked:
             self._need("tHIGH", "rise", cycle, self.scl, "SCL high time")
+            if self.late is not None:  # now it is certain that the pulse was a bit and no STOP or repeated START
+                raise Violation("I2C_TVD_DAT", "SDA is valid too late after SCL falls", self.late, self.sda,
+                                f"at most {self.valid} cycles", f"{self.late - self.at['fall']} cycles")
             if len(self.bits) == 9:
                 self.bits = ""
         else:
@@ -183,6 +189,8 @@ class _Bus:
         self._need("1/fSCL", "rise", cycle, self.scl, "SCL period")
         self._need("tSU;DAT", "sda", cycle, self.sda, "data setup time")
         self.at["rise"] = cycle
+        change = self.at.get("sda", 0)
+        self.late = change if change - self.at["fall"] > self.valid and not self._stretched(change) else None
         self.bits += sda
         want = self.expected[self.transfer]
         index = len(self.seen)
@@ -202,6 +210,12 @@ class _Bus:
                 names = {True: "ACK (0)", False: "NACK (1)"}
                 raise Violation("I2C_ACK", f"wrong acknowledge after byte {index} of transfer {self.transfer}", cycle,
                                 self.sda, names[want.acks[index]], names[sda == "0"])
+
+    def _stretched(self, cycle: int) -> bool:
+        """Whether SCL is held low by another side than the one that made it fall, or by both."""
+        enables = [self.trace.levels(name) for name in (kind + self.scl[3:] for kind in ("uio_oe", "peer_oe"))
+                   if name in self.trace]
+        return any(pulls[cycle] != pulls[self.at["fall"]] for pulls in enables)
 
     def _sda_while_high(self, cycle: int, level: str) -> None:
         if not self.busy:

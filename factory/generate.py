@@ -3,7 +3,7 @@
     tools/asm/src/isa_table.rs   for the assembler
     model/isa_table.py           for the golden model
     src/isa_defs.vh              for the RTL: `include it above the module, not inside it
-    docs/isa.md                  for people
+    docs/isa-table.md                  for people
 
 Everything numeric is a mask and a value: a word is instruction I when `word & mask == value`. An
 operand is the bits of its own mask, highest first; they need not be neighbours.
@@ -248,5 +248,5 @@ TARGETS: dict[str, tuple[str, Callable[[dict], str]]] = {
     "tools/asm/src/isa_table.rs": ("tools/asm", rust),
     "model/isa_table.py": ("model", python),
     "src/isa_defs.vh": ("src", verilog),
-    "docs/isa.md": ("spec", markdown),
+    "docs/isa-table.md": ("spec", markdown),
 }

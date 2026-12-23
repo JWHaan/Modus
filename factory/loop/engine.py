@@ -15,10 +15,10 @@ from string import Template
 
 from factory.env import ToolError
 from factory.loop import packet as packets
-from factory.loop.checks import REGRESSION, run_checks
-from factory.loop.guard import AI_LOG, check_diff
-from factory.loop.project import MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
-from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, judge
+from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
+from factory.loop.guard import check_diff
+from factory.loop.project import AI_LOG, MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
+from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, is_picture, judge
 from factory.loop.runner import ERROR as SESSION_ERROR, KIT, Generator, GeneratorResult, Limits
 from factory.loop.workspace import Diff, Workspace, covers, export, git, overlay, remove, tree_paths, write_tree
 from factory.result import ERROR, FAIL, Finding, GateResult, verdict
@@ -53,6 +53,7 @@ class Record:
     cost_usd: float = 0.0
     models: list[str] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
+    rejected: list[str] = field(default_factory=list)  # the same without any text from the candidate
     attempts: int = 0
     gates: list[dict] = field(default_factory=list)
     branch: str | None = None
@@ -98,6 +99,8 @@ class Engine:
         """Tables that the `generated` gate will reject and that this package may not write itself."""
         from factory.generate import generate  # late, like the gates
 
+        if covers(plan.allowed, "spec/isa.yaml"):
+            return []  # they follow from this package's own work, and the gate judges them after it
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "root"
             export(self.repo, base, root)
@@ -127,6 +130,8 @@ class Engine:
         if plan.earlier_tests:
             command += f" --earlier {' '.join(plan.earlier_tests)}"
             gates += f" ({REGRESSION}: the tests of packages that landed before must still pass)"
+        if plan.landed:
+            command += f" --landed {' '.join(plan.landed)}"
         job = f"Do {package['id']}."
         if plan.writes_tests_for_builder:
             job = f"Write the acceptance tests for {package['id']}. Another agent will implement it later and cannot change your tests."
@@ -174,7 +179,7 @@ class Engine:
     ) -> Outcome:
         rules = self.project.policy["loop"]
         allowed_attempts = min(max_attempts or rules["max_attempts"], rules["max_attempts"])
-        prompt, last, last_signature, repeats = task, None, None, 0
+        prompt, last, last_signature, repeats, fault = task, None, None, 0, None
         reason = f"no accepted result after {allowed_attempts} attempts"
         for attempt in range(1, allowed_attempts + 1):
             if self._remaining(record) <= 0:
@@ -195,6 +200,11 @@ class Engine:
             for target in (directory, run_dir):
                 (target / "packet.json").write_text(json.dumps(last, indent=1) + "\n")
             record.history.append(packets.history_line(last))
+            record.rejected.append(packets.log_line(last))
+            fault = None if plan.role == VERIFIER else tests_at_fault(results)
+            if fault:
+                reason = fault
+                break
             repeats = repeats + 1 if last["signature"] == last_signature else 1
             last_signature = last["signature"]
             if repeats >= rules["same_failure_limit"]:
@@ -203,8 +213,8 @@ class Engine:
             prompt = packets.next_prompt(task, last)
         text = packets.escalation(record.package, record.run_id, reason, last, record.history)
         (run_dir / "ESCALATION.md").write_text(text)
-        # A check that could not run says nothing about the candidate.
-        undecided = last is not None and last["status"] == ERROR
+        # A check that could not run, or a gap in the tests, says nothing about the candidate.
+        undecided = fault is not None or (last is not None and last["status"] == ERROR)
         return Outcome(BLOCKED if undecided else REJECTED, f"{reason}; see {run_dir / 'ESCALATION.md'}", run_dir)
 
     def _remaining(self, record: Record) -> float:
@@ -267,7 +277,7 @@ class Engine:
         text = self._diff_text(record.base, diff, directory)
         (directory / "candidate.diff").write_text(text)
         if len(text) > MAX_DIFF_CHARS:
-            message = f"the change is {len(text)} characters; more than {MAX_DIFF_CHARS} cannot be reviewed in one session"
+            message = f"the change is {len(text)} characters; more than {MAX_DIFF_CHARS} cannot be reviewed in one session. Only a sound .png does not count"
             return GateResult("review", FAIL, [Finding("REVIEW_DIFF_TOO_LARGE", message)])
         if self._remaining(record) <= 0:
             return GateResult("review", ERROR, [Finding("REVIEW_NO_BUDGET", "no budget is left for the independent review")])
@@ -284,9 +294,17 @@ class Engine:
         return result
 
     def _diff_text(self, base: str, diff: Diff, directory: Path) -> str:
+        """The change as text. A picture is only named, on a line that no author can write: theirs begin with + or -."""
         tree = write_tree(self.repo, base, diff, directory / "index")
+        notes, rest = "", ["."]
+        for path in (p for p in diff.paths if p.endswith(".png")):
+            old = b"" if path in diff.added else git(self.repo, "cat-file", "blob", f"{base}:{path}").encode("utf-8", "surrogateescape")
+            new = b"" if path in diff.deleted else (diff.snapshot / path).read_bytes()
+            if all(is_picture(data) for data in (old, new) if data):
+                notes += f"Picture, not shown as text: {path}, {len(old)} bytes before, {len(new)} bytes now\n"
+                rest.append(f":(exclude,literal){path}")
         options = ("--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
-        return git(self.repo, "diff", *options, base, tree).encode("utf-8", "replace").decode()
+        return notes + git(self.repo, "diff", *options, base, tree, "--", *rest).encode("utf-8", "replace").decode()
 
     # After acceptance
 
@@ -337,7 +355,7 @@ class Engine:
             lines.append(f"- {REGRESSION} ran the tests of packages that landed before: {', '.join(plan.earlier_tests)}")
         if package.get("ci_only"):
             lines.append(f"- Not checked in this run, only in CI: {', '.join(package['ci_only'])}")
-        lines += [f"- Rejected {line}" for line in record.history]
+        lines += [f"- Rejected {line}" for line in record.rejected]
         lines.append("- Human review: none when this entry was written")
         return "\n".join(lines) + "\n"
 

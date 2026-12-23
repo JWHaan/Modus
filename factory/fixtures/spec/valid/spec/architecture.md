@@ -2,6 +2,12 @@
 
 An example of the expected form. The answers are not those of the chip.
 
+## Module interfaces
+
+| Module | File | Ports |
+|---|---|---|
+| `pin_regs` | `src/pin_regs.v` | `clk`, `rst_n` (low resets), `we`, `next[7:0]`; `pins[7:0]` takes `next` at the clock edge that sees `we` |
+
 ## Question 1: Encoding
 
 Every instruction fits in one 16-bit word except the two that need a full 16-bit constant. Those carry the constant in a second word, which costs one more slot. Large periods such as 521 clocks therefore need no register, and the short form of the deadline step reaches 4095 clocks.

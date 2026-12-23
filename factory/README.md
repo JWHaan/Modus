@@ -23,13 +23,15 @@ agent cannot change all pass. You decide what gets in. [CONTRACTS.md](CONTRACTS.
 ```
 
 Two roles, always in separate runs. The **verifier** writes a package's tests from the specification,
-without seeing the implementation. The **builder** then has to pass them and cannot change them.
+without seeing the implementation. They must fail while it is absent, and every scenario is tried on a chip
+that does nothing. The **builder** then has to pass them and cannot change them.
 
 A run never merges, never pushes by itself, and never changes the files you are working on.
 
 ## First-time setup
 
 1. Install Rust from <https://rustup.rs> and [Claude Code](https://code.claude.com). Log in to Claude once.
+   On Linux also run `sudo apt-get install bubblewrap`: it confines the code that agents write.
 2. Run these in the repository:
 
    ```bash
@@ -46,6 +48,8 @@ A run never merges, never pushes by itself, and never changes the files you are 
 
 The tests, the gates and the rules are *protected files* (listed in `policy.yaml`). A commit that
 changes one counts only if you signed it. The signature proves that you, not an agent, made the commit.
+The same goes for every file that no package in `packages.yaml` may write, such as `HANDOFF.md` or a new file
+in the main folder.
 
 **Make the key.** Choose a long passphrase when asked. Do not leave it empty.
 
@@ -104,7 +108,15 @@ You can run several packages at once, each in its own terminal.
 | `accepted` | All gates and the reviewer said yes | Read it with `git show BRANCH`, then merge |
 | `needs_human` | Tests or proofs that wait for you | Read every line, sign it, then merge |
 | `rejected` | The agent did not manage it | Read `ESCALATION.md` in the run's folder |
-| `blocked` | Something was missing, or a check could not run | Read the reason; it is not a verdict on the work |
+| `blocked` | Something was missing, a check could not run, or the tests need work | Read the reason; it is not a verdict on the work |
+
+"The tests need work" means that everything else passed, but some planted bugs went unnoticed. Run the
+verifier again (`./modus run W7 --role verifier`) for stronger scenarios. If a place that `ESCALATION.md` names
+is logic that nothing asks for, the design is at fault instead: run the builder again. `reached: false` in the
+report means that no scenario gives the bit the value that would matter. "The proofs need work" means that a planted bug
+is not caught or quotes text that the design does not have, or that a proof has no assertion or takes longer than 30
+minutes with its cover task and bugs. Correct `formal/` and sign it.
+The rejected design is in the run's folder, under `attempt-N/candidate/`.
 
 **To sign a verifier's branch:**
 
@@ -116,13 +128,16 @@ git switch main
 
 **To merge**, push the branch and open a pull request (`./modus run W1 --push` does both), wait until all
 checks are green, and use **Create a merge commit**. Do not use squash or rebase: both make new commits,
-and your signature does not carry over.
+and your signature does not carry over. Never force-push `main`: the guard then fails, because commits are lost.
+If the merge has a conflict, resolve it in a signed commit.
 
-**After you accept G1**, and after every change to `spec/isa.yaml`, run `./modus gen` and commit the tables that
-it writes. Later packages are blocked until these are up to date.
+**After you change `spec/isa.yaml` yourself**, run `./modus gen` and commit the tables that it writes. Later
+packages are blocked until these are up to date. A run of W1 brings them along.
 
 **To take a package back**, use `git revert` on its commit. `./modus status` then no longer counts it as landed.
-GitHub's own Revert button with a squash merge hides the commit number, so the factory cannot see it.
+This works only if git makes the revert by itself. If you had to resolve a conflict, or changed something else in
+the same commit, the package still counts as landed. GitHub's own Revert button with a squash merge hides the
+commit number, so the factory cannot see it.
 
 Each accepted run leaves a short report in `docs/ai-log/`, which the competition asks for.
 
@@ -144,14 +159,14 @@ Only `run` without `--dry-run` starts an agent.
 |---|---|
 | `./modus doctor` | Checks tools, versions, login and signing key |
 | `./modus status` | Shows every package, the gates G1 to G4 and the days left |
-| `./modus goals` | Checks your five deliverables against evidence |
+| `./modus goals` | Checks your five deliverables against evidence. `info.yaml`, `README.md` and `docs/info.md` must no longer describe the template |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
 | `./modus gate hygiene lint` | Runs gates by name on the current files |
-| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
 | `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |
-| `./modus guard --base main --head BRANCH` | Lists protected changes that are not signed |
+| `./modus guard --base main --head BRANCH` | Lists changes outside the packages' own files that are not signed |
 | `./modus gds-check FILE` | Judges the `metrics.csv` of a chip build |
 | `./modus packet RUN` | Shows why the last attempt of a run was rejected |
 
@@ -171,10 +186,18 @@ equivalent. A session can end slightly above its limit, and several runs at once
 - **Weak tests.** The gates are as good as the tests and proofs behind them. You are the one who accepts
   those, so that is where your reading time counts most.
 - **Bugs that only show late.** The mutation gate calls a planted bug harmless when it finds no difference
-  within a fixed number of clock cycles (40). That is bounded, not proved for all time.
+  within a fixed number of clock cycles (40). That is bounded, not proved for all time. The report lists these
+  bugs; one in the high bits of a long counter is an example. Those it calls `proven_equal` are proved.
+- **Bugs that depend on luck at power-up.** Registers start unknown, at 0, at 1 and at a few random values. The
+  random ones differ in every run, so a `sim` gate that passed once can fail later. That is a real bug: repeat it
+  with the seed from the message, `./modus gate sim --seed N`.
 - **Size and timing surprises.** The `budget` gate counts cells before layout, which is an estimate. Only the
   chip build on GitHub, judged by `gds-check`, has the real numbers.
 - **Two good changes that clash.** Regression runs the earlier tests on the state of `main` when the run began.
   If `main` has moved since, only the checks on GitHub after the merge see the combination.
+- **A commit that claims to be a package.** A package has landed when a commit says so (`Factory-Package: W2`)
+  and changes only files of that package. Whether the loop really made that commit cannot be seen, so a small
+  edit to W2's files with this line would count as W2. The gates on GitHub then run on it, except the review and
+  `mutation`. Look for the matching report in `docs/ai-log/` before you merge.
 - **Your own computer.** The sandbox confines the factory's agents. It does not confine other assistants that
   you start yourself in this folder.

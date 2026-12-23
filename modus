@@ -5,5 +5,6 @@ if [ ! -x "$here/.venv/bin/python" ]; then
   echo "modus: no Python environment yet; run scripts/setup.sh" >&2
   exit 2
 fi
-# -P keeps the current directory off the import path, so only this copy of factory/ can run.
-PYTHONPATH="$here" exec "$here/.venv/bin/python" -P -m factory "$@"
+# -I and launch.py keep the current directory and Python's variables off the import path, and put this
+# copy of the repository last on it.
+exec "$here/.venv/bin/python" -I "$here/factory/launch.py" factory "$@"

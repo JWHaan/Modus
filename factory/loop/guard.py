@@ -5,15 +5,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
-from factory.env import ToolError
+from factory.env import ToolError, parse_yaml
+from factory.loop.project import AI_LOG
 from factory.loop.workspace import Diff, covers, fold, git, tree_paths
 from factory.result import FAIL, PASS, Finding, GateResult
 
 SIGNERS = "factory/allowed_signers"
-AI_LOG = "docs/ai-log"  # one file per run, written by the engine after the change is judged
 POLICY = "factory/policy.yaml"
+PACKAGES = "factory/packages.yaml"
 _SSH_KEYGEN = "/usr/bin/ssh-keygen"
 
 
@@ -52,7 +51,7 @@ def _prefixes(path: str) -> list[str]:
 class CommitReport:
     commit: str
     subject: str
-    protected: list[str]
+    protected: list[str]  # what needs a signature: changed paths, or a merge that cannot be checked
     signed: bool
 
     @property
@@ -60,16 +59,18 @@ class CommitReport:
         return self.signed or not self.protected
 
 
-def check_commits(repo: Path, base: str, head: str) -> list[CommitReport]:
-    """Every commit in base..head that touches a protected path must be signed by a key in BASE.
+def check_commits(repo: Path, base: str, head: str, *, linear: bool = False) -> list[CommitReport]:
+    """Every commit in base..head that touches a path outside the packages' work must be signed by a key in BASE.
 
-    Rules and signers are read from BASE, so a pull request cannot widen its own permissions.
+    That work is what a package may write and what is not protected, plus the log of the loop's runs.
+    Rules and signers are read from BASE, so a pull request cannot widen its own permissions. With
+    `linear`, for a push, HEAD must contain BASE: otherwise the push drops commits, signed ones too.
     """
     base, head = (git(repo, "rev-parse", "--verify", "--end-of-options", f"{r}^{{commit}}").strip() for r in (base, head))
-    rules = yaml.safe_load(git(repo, "show", f"{base}:{POLICY}"))
-    protected = rules.get("protected") if isinstance(rules, dict) else None
-    if not protected:
-        raise ToolError(f"{POLICY} in the base commit lists no protected paths")
+    if linear and base not in git(repo, "merge-base", "--all", base, head, ok=(0, 1)).split():
+        raise ToolError("history was rewritten: the new head does not contain the old one, so earlier commits are lost")
+    protected, packages = _rule(repo, base, POLICY, "protected"), _rule(repo, base, PACKAGES, "packages")
+    unsigned = [f"{AI_LOG}/**", *(pattern for package in packages.values() for pattern in package.get("writes", []))]
     signers = git(repo, "show", f"{base}:{SIGNERS}") if SIGNERS in tree_paths(repo, base) else ""
     commits = git(repo, "rev-list", "--reverse", f"{base}..{head}").split()
     if not commits and base != head:
@@ -79,31 +80,44 @@ def check_commits(repo: Path, base: str, head: str) -> list[CommitReport]:
         signers_file.write_text(signers)
         reports = []
         for commit in commits:
-            touched = sorted(p for p in _changed(repo, commit) if covers(protected, p, folded=True))
+            parents = git(repo, "show", "-s", "--format=%P", commit).split()
+            if len(parents) > 2:
+                touched = [f"a merge of {len(parents)} commits at once, which git cannot redo for comparison"]
+            else:
+                changed = _changed(repo, commit, parents)
+                touched = sorted(p for p in changed if covers(protected, p, folded=True) or not covers(unsigned, p))
             signed = bool(touched) and has_signers(signers) and _is_signed(repo, commit, signers_file)
             subject = git(repo, "show", "-s", "--format=%s", commit).strip()
             reports.append(CommitReport(commit, subject, touched, signed))
     return reports
 
 
+def _rule(repo: Path, commit: str, path: str, key: str):
+    """One top-level entry of a rules file in a commit. An absent or empty one is an error."""
+    rules = parse_yaml(git(repo, "show", f"{commit}:{path}"))
+    if not isinstance(rules, dict) or not rules.get(key):
+        raise ToolError(f"{path} in the base commit lists no {key}")
+    return rules[key]
+
+
 def has_signers(text: str) -> bool:
     return any(line.strip() and not line.lstrip().startswith("#") for line in text.splitlines())
 
 
-def _changed(repo: Path, commit: str) -> list[str]:
-    """Paths a commit changes. For a merge: what differs from the merge git makes by itself."""
-    parents = git(repo, "show", "-s", "--format=%P", commit).split()
-    if len(parents) > 2:
-        # git cannot redo this merge here, so everything it brings in needs a signature.
-        before = parents[0]
-    elif len(parents) == 2:
-        # Exit 1 is a conflict: the tree then holds conflict markers, so each resolution shows up.
-        out = git(repo, "merge-tree", "--write-tree", "--no-messages", "--allow-unrelated-histories", *parents, ok=(0, 1))
-        before = out.split()[0]
+def _changed(repo: Path, commit: str, parents: list[str]) -> set[str]:
+    """Paths a commit changes. For a merge of two: conflicts, and what differs from the merge git makes by itself.
+
+    Git makes that merge without looking for renames, which would carry an edit of one file into another.
+    """
+    conflicts: list[str] = []
+    if len(parents) == 2:
+        plain = ("-c", "merge.renames=false", "-c", "merge.directoryRenames=false")
+        options = ("--write-tree", "--no-messages", "--name-only", "-z", "--allow-unrelated-histories")
+        before, *conflicts = git(repo, *plain, "merge-tree", *options, *parents, ok=(0, 1)).split("\0")
     else:
         before = parents[0] if parents else git(repo, "hash-object", "-t", "tree", "--stdin", stdin=b"").strip()
     names = git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", before, f"{commit}^{{tree}}")
-    return [p for p in names.split("\0") if p]
+    return {*names.split("\0"), *conflicts} - {""}
 
 
 def _is_signed(repo: Path, commit: str, signers: Path) -> bool:

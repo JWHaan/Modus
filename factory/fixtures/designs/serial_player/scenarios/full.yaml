@@ -1,18 +1,20 @@
 name: serial_player_full
 testbench: factory.fixtures.tb.passive
-max_cycles: 200000
+max_cycles: 24000  # the last row ends after 21372
 peers:
   - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0x96, 0x0F]}}
 checks:
   - id: line
     protocol: uart
     pins: {data: "uo_out[4]"}
-    config: {cycles_per_bit: 521}
+    config: {cycles_per_bit: 521, idle_cycles: [21, 0, 0, 0]}  # one clock more than row 0
     expect: {bytes: [0x55, 0x00, 0xFF, 0xA5]}
   - id: frame
     protocol: spi
     pins: {cs: "uio[0]", mosi: "uio[1]", miso: "uio[2]", sck: "uio[3]"}
-    config: {mode: 0, half_period_cycles: 15, min_setup_cycles: 14, min_hold_cycles: 15}
+    config:
+      {mode: 0, half_period_cycles: 15, min_setup_cycles: 14, min_hold_cycles: 15,
+       idle_cycles: [20861], lead_cycles: 15, lag_cycles: 15, first_data_cycles: 0}
     expect: {frames: [{mosi: [0xA5, 0x3C], miso: [0x96, 0x0F]}]}
   - id: others
     protocol: quiet

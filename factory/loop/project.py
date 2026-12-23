@@ -5,8 +5,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from factory.env import ToolError, load_yaml
-from factory.loop.checks import REGRESSION, TESTS_RED
+from factory.loop.checks import REGRESSION, TESTS_RED, TRYOUT
 from factory.loop.workspace import covers, git, tree_paths
 
 MAIN = "main"
@@ -15,6 +17,9 @@ VERIFIER = "verifier"
 PACKAGE_TRAILER = "Factory-Package"
 TESTS_TRAILER = "Factory-Tests"  # tests for a package are not the package itself
 RUN_TRAILER = "Factory-Run"
+AI_LOG = "docs/ai-log"  # one file per run, written by the engine after the change is judged
+SCENARIOS = "test/scenarios/*.yaml"
+ANY_SCENARIO = "test/scenarios/any.yaml"  # to ask whether a package's verifier may write scenarios
 _REVERT = re.compile(r"^This reverts commit ([0-9a-f]{40})\b", re.M)
 
 
@@ -29,10 +34,11 @@ class Plan:
     gates: list[str]
     tests: list[str]  # the acceptance tests to pass, or to write
     earlier_tests: list[str]  # those of landed packages, which must still pass
+    landed: list[str]  # packages whose scenarios must pass too
 
     def judged(self, package: dict) -> dict:
         """The package as the checks see it in this run."""
-        return {**package, "tests": self.tests, "earlier_tests": self.earlier_tests}
+        return {**package, "tests": self.tests, "earlier_tests": self.earlier_tests, "landed": self.landed}
 
 
 class Project:
@@ -54,24 +60,55 @@ class Project:
         return git(self.repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
 
     def landed(self, commit: str) -> set[str]:
-        """Packages built with the factory, or named by a trailer on a commit reachable from here.
+        """Packages built with the factory, or landed by a commit reachable from here."""
+        found = {name for name, _, stray in self.claims(commit) if not stray}
+        return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
 
-        The files do not tell: several packages write to the same folder. A reverted commit does not count.
+    def claims(self, commit: str) -> list[tuple[str, str, list[str]]]:
+        """Each trailer that names a package: the package, its commit, and why it does not count, if so.
+
+        The files alone do not tell what landed: several packages write to the same folder. The trailer
+        alone proves nothing either: anybody can write it, so the commit must hold that package's work
+        and nothing else. A reverted commit is left out, but only if the change is really undone.
         """
         if git(self.repo, "rev-parse", "--is-shallow-repository").strip() != "false":
             raise ToolError("this is a shallow clone, so landed packages cannot be seen; fetch the full history")
         log = git(self.repo, "log", "-z", "--topo-order", f"--format=%H%x01%(trailers:key={PACKAGE_TRAILER},valueonly)%x01%B", commit)
-        found: set[str] = set()
+        found: list[tuple[str, str, list[str]]] = []
         reverted: set[str] = set()
         for entry in filter(None, log.split("\0")):  # newest first, so a revert that was itself reverted is skipped in time
             sha, trailers, body = entry.split("\x01", 2)
             if sha in reverted:
                 continue
-            found.update(line.strip() for line in trailers.splitlines())
-            for target in _REVERT.findall(body):
+            names = {line.strip() for line in trailers.splitlines()} & self.packages.keys()
+            found += [(name, sha, self._not_its_work(name, sha)) for name in sorted(names)]
+            for target in filter(lambda t: self._undoes(sha, t), _REVERT.findall(body)):
                 # For a merge this is everything that it brought in; 128 is a commit that is not here.
                 reverted |= {target, *git(self.repo, "rev-list", f"{target}^1..{target}", ok=(0, 128)).split()}
-        return {n for n, p in self.packages.items() if n in found or p.get("status") == "built_with_factory"}
+        return found
+
+    def _not_its_work(self, name: str, commit: str) -> list[str]:
+        """What a commit changes, compared with its first parent, that a run of the package may not write."""
+        package = self.packages[name]
+        allowed = [*package.get("writes", []), *package.get("rebuilds", []), *(package.get("tests", []) if package.get("role") == VERIFIER else [])]
+        options = ("--root", "--no-commit-id", "--diff-merges=first-parent", "-r", "-z", "--no-renames", "--name-only")
+        changed = [p for p in git(self.repo, "diff-tree", *options, commit).split("\0") if p and not covers([AI_LOG], p)]
+        return sorted(p for p in changed if not covers(allowed, p)) if changed else ["no file of the package"]
+
+    def _undoes(self, commit: str, target: str) -> bool:
+        """Whether the commit leaves exactly what `git revert` of the target makes without help."""
+        parent = f"{commit}^1"
+        if git(self.repo, "merge-base", "--all", target, parent, ok=(0, 1, 128)).split() != [target]:
+            return False  # not an earlier commit of this history
+        reverted = git(self.repo, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={target}", parent, f"{target}^1", ok=(0, 1, 128))
+        return reverted.split()[:1] == git(self.repo, "rev-parse", f"{commit}^{{tree}}").split()
+
+    def unlanded_source(self, commit: str) -> list[str]:
+        """Files in src/ that differ from the template chip although no landed package may write them."""
+        landed = self.landed(commit)
+        writes = [w for n, p in self.packages.items() if n in landed for w in p.get("writes", [])]
+        names = git(self.repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", self.policy["toolchain"]["template_src"], f"{commit}:src")
+        return [path for path in (f"src/{n}" for n in names.split("\0") if n) if not covers(writes, path)]
 
     def missing_tests(self, package: dict, commit: str) -> list[str]:
         """Acceptance test paths that hold no committed file. A verifier package writes its own."""
@@ -81,8 +118,23 @@ class Project:
         return [t for t in package.get("tests", []) if not any(covers([t], p) for p in paths)]
 
     def lacks_scenarios(self, package: dict, commit: str) -> bool:
-        """The sim gate cannot pass without a committed scenario, and no builder may write one."""
-        return "sim" in package.get("gates", []) and not any(covers(["test/scenarios/*.yaml"], p) for p in tree_paths(self.repo, commit))
+        """The sim gate needs a committed scenario, and no builder may write one.
+
+        If the package's verifier writes scenarios, one of those must exist: others say nothing about it.
+        """
+        if "sim" not in package.get("gates", []):
+            return False
+        wanted = {package["id"]} if covers(package.get("verifier_writes", []), ANY_SCENARIO) else self.landed(commit) | {package["id"]}
+        paths = [p for p in tree_paths(self.repo, commit) if covers([SCENARIOS], p)]
+        return not any(self._owner(commit, p) in wanted for p in paths)
+
+    def _owner(self, commit: str, scenario: str) -> str | None:
+        try:
+            data = yaml.safe_load(git(self.repo, "show", f"{commit}:{scenario}"))
+        except yaml.YAMLError as exc:
+            raise ToolError(f"{scenario} is not valid YAML: {exc}") from exc
+        owner = data.get("package") if isinstance(data, dict) else None
+        return owner if isinstance(owner, str) else None
 
     def blockers(self, package: dict, commit: str) -> list[str]:
         """Unmet needs and human decisions, which stop every role."""
@@ -103,13 +155,18 @@ class Project:
         if role == own_role:
             earlier = self._earlier_tests(package, commit)
             allowed = [*writes, *tests] if role == VERIFIER else writes
-            return Plan(role, False, allowed, hides, [*gates, *([REGRESSION] if earlier else [])], tests, earlier)
+            if package.get("rebuilds") and any(covers(["programs/**/*.asm"], p) for p in tree_paths(self.repo, commit)):
+                allowed, gates = [*allowed, *package["rebuilds"]], [*gates, "programs"]
+            gates = [*gates, *([REGRESSION] if earlier else [])]
+            return Plan(role, False, allowed, hides, gates, tests, earlier, sorted(self.landed(commit)))
         if role == BUILDER:
             raise ToolError(f"{package['id']} is verifier work; run it without --role builder")
         own_tests = self.own_tests(package)
         if not own_tests:
             raise ToolError(f"{package['id']} has no acceptance tests to write; its gates judge it directly")
-        return Plan(role, True, [*own_tests, *package.get("verifier_writes", [])], [*hides, *writes], [TESTS_RED], own_tests, [])
+        allowed = [*own_tests, *package.get("verifier_writes", [])]
+        checks = [TESTS_RED, *([TRYOUT] if covers(allowed, ANY_SCENARIO) or covers(allowed, "formal/manifest.yaml") else [])]
+        return Plan(role, True, allowed, [*hides, *writes], checks, own_tests, [], [])
 
     def own_tests(self, package: dict) -> list[str]:
         """Without the tests that a needed package brings: those are not this package's to change."""

@@ -11,10 +11,16 @@ permissions:
 
 concurrency:
   group: gates-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # main is judged at every push
 
 jobs:
+  # The weekly mutation run is a second job, because it may take 30 minutes and the other checks need the rest.
   gates:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'push' && '["gates"]' || '["gates", "mutation"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -34,21 +40,49 @@ jobs:
         with:
           path: .tools
           key: tools-${{ runner.os }}-${{ hashFiles('factory/policy.yaml', 'scripts/setup.sh') }}
+      - name: Install the sandbox for candidate code
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          # Ubuntu lets only listed programs make user namespaces. If bwrap is not listed, allow them all.
+          bwrap --unshare-all --ro-bind / / true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/setup.sh
+      - name: Give main its name, which a branch checkout lacks
+        run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - run: ./modus doctor --ci
       - name: Factory and oracle tests
-        run: .venv/bin/python -m pytest -q factory/tests oracle/tests
+        if: matrix.part == 'gates'
+        run: .venv/bin/python -I factory/launch.py pytest -c factory/pytest.ini -q factory/tests oracle/tests
+      # The calibration is slow and judges only the factory. It is left out if exactly this factory has
+      # passed it before. A run that failed or was cancelled leaves no mark, so the next one repeats it.
+      - name: Name the factory by its content
+        id: factory
+        run: echo "hash=$(git ls-tree HEAD factory oracle scripts test modus .github | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - name: Look for a mark that it has passed
+        id: passed
+        uses: actions/cache/restore@v6
+        with:
+          path: .factory/calibrated
+          key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
+          lookup-only: true
       - name: The gates must catch every planted bug
-        run: ./modus calibrate
+        if: matrix.part == 'gates' && (steps.passed.outputs.cache-hit != 'true' || github.event_name == 'schedule')
+        run: ./modus calibrate && mkdir -p .factory && touch .factory/calibrated
+      - name: Mark it as passed
+        if: matrix.part == 'gates' && steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .factory/calibrated
+          key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
       - name: Gates on the current design
+        if: matrix.part == 'gates'
         run: ./modus gate --design
       - name: Mutation run
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: matrix.part == 'mutation'
         run: ./modus mutate --design --seed "${{ github.run_number }}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: factory-results
+          name: ${{ matrix.part }}-results
           path: |
             .factory/**/*.json
             .factory/**/*.xml

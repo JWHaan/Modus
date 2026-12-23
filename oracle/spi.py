@@ -5,14 +5,15 @@ sampled on the leading edge of each clock pulse and shifted on the trailing edge
 way round. CS is active low. Inside a frame SCK has no pauses: edge k lies at first + k * half_period.
 
 MOSI may change only on a shifting edge. Before the first sampling edge (the first bit must be set up)
-and after the last one it is free. MISO comes from the other chip with an unknown delay, so only setup
-and hold around the sampling edge are checked.
+and after the last one it is free, unless the config has `lead_cycles`, `lag_cycles` or `first_data_cycles`:
+then every edge of CS, SCK and MOSI in a frame has one legal time. MISO comes from the other chip with an
+unknown delay, so only setup and hold around the sampling edge are checked.
 """
 from __future__ import annotations
 
 from bisect import bisect_left
 
-from oracle.check import ConfigError, Violation, choice, fields, hexes, integer, items, settled, words
+from oracle.check import ConfigError, Violation, choice, fields, hexes, idle_times, integer, items, settled, words
 from oracle.trace import PinTrace
 
 DATA_PINS = ("mosi", "miso")
@@ -21,7 +22,8 @@ DATA_PINS = ("mosi", "miso")
 def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expect: object,
           settle_cycles: int | None) -> None:
     c = fields(config, "spi config", ("mode", "half_period_cycles"), {
-        "bits": 8, "msb_first": True, "min_setup_cycles": 1, "min_hold_cycles": 1, "tolerance_cycles": 0})
+        "bits": 8, "msb_first": True, "min_setup_cycles": 1, "min_hold_cycles": 1, "tolerance_cycles": 0,
+        "idle_cycles": None, "lead_cycles": None, "lag_cycles": None, "first_data_cycles": None})
     integer(c["mode"], "mode", 0, 3)
     integer(c["bits"], "bits", 1, 64)
     choice(c["msb_first"], "msb_first", (True, False))
@@ -34,6 +36,13 @@ def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expec
     if not data_pins:
         raise ConfigError("spi needs a mosi pin, a miso pin or both")
     expected = _expected(expect, tuple(data_pins), c["bits"])
+    idle_before = idle_times(c["idle_cycles"], len(expected)) if "idle_cycles" in config else [None] * len(expected)
+    for key, low in (("lead_cycles", c["min_setup_cycles"]), ("lag_cycles", c["min_hold_cycles"]), ("first_data_cycles", 0)):
+        if key in config:
+            integer(c[key], key, low)
+    if "first_data_cycles" in config and (c["mode"] & 1 or "mosi" not in data_pins):
+        raise ConfigError("first_data_cycles needs a mosi pin and mode 0 or 2; in the others SCK shifts out the first bit")
+    free_from = start  # the end of reset, then the end of each frame
 
     cs, sck = pins["cs"], pins["sck"]
     idle = str(c["mode"] >> 1)
@@ -47,12 +56,15 @@ def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expec
     clock = [e.cycle for e in trace.edges(sck) if e.cycle > start]
 
     selects = list(zip(cs_edges[0::2], [*cs_edges[1::2], None]))
-    free_from = start
     for i, (fall, rise) in enumerate(selects):
         _deselected(trace, sck, clock, idle, free_from, fall)
         if i == len(expected):
             raise Violation("SPI_EXTRA_FRAME", f"CS falls again after the {len(expected)} expected frames", fall, cs,
                             f"{len(expected)} frames", "one more")
+        gap = idle_before[i]
+        if gap is not None and abs(fall - free_from - gap) > c["tolerance_cycles"]:
+            raise Violation("SPI_IDLE_TIME", f"the idle time before frame {i} is off", fall, cs, f"{gap} cycles",
+                            f"{fall - free_from} cycles")
         _Frame(trace, cs, sck, data_pins, c, fall, rise, clock).check(expected[i], i)
         free_from = rise
     _deselected(trace, sck, clock, idle, free_from, trace.n_cycles)
@@ -115,6 +127,13 @@ class _Frame:
         if first - self.fall < setup:
             found.append(Violation("SPI_CS_TIMING", "SCK starts too soon after CS falls", first, self.sck,
                                    f"at least {setup} cycles", f"{first - self.fall} cycles"))
+        lead, lag = self.config["lead_cycles"], self.config["lag_cycles"]
+        if lead is not None and abs(first - self.fall - lead) > tolerance:
+            found.append(Violation("SPI_CS_TIMING", "the time from CS falling to the first SCK edge is off", first,
+                                   self.sck, f"{lead} cycles", f"{first - self.fall} cycles"))
+        if lag is not None and self.rise is not None and abs(self.rise - last - lag) > tolerance:
+            found.append(Violation("SPI_CS_TIMING", "the time from the last SCK edge to CS rising is off", self.rise,
+                                   self.cs, f"{lag} cycles", f"{self.rise - last} cycles"))
         for k, edge in enumerate(self.clock):
             if abs(edge - first - k * half) > tolerance:
                 found.append(Violation("SPI_HALF_PERIOD", f"SCK edge {k} is {edge - first - k * half:+d} cycles off",
@@ -142,9 +161,15 @@ class _Frame:
             return []
         setup, hold = self.config["min_setup_cycles"], self.config["min_hold_cycles"]
         tolerance, shifting = self.config["tolerance_cycles"], set(self.shifting)
-        for change in (e.cycle for e in self.trace.edges(pin) if self.fall < e.cycle < self.end):
+        first_data = self.config["first_data_cycles"]
+        exact = any(self.config[key] is not None for key in ("lead_cycles", "lag_cycles", "first_data_cycles"))
+        for change in (e.cycle for e in self.trace.edges(pin) if self.fall <= e.cycle < self.end):
             on_shift = any(change + d in shifting for d in range(-tolerance, tolerance + 1))
-            free = change < self.sampling[0] or change > self.sampling[-1]
+            if exact:
+                free = (first_data is not None and change < self.sampling[0]
+                        and abs(change - self.fall - first_data) <= tolerance)
+            else:
+                free = change < self.sampling[0] or change > self.sampling[-1]
             if name == "mosi" and not on_shift and not free:
                 return [Violation("SPI_DATA_EDGE", "MOSI changes away from the shifting edge of SCK", change, pin,
                                   "a change on the shifting edge", "a change " + self._where(change))]

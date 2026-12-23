@@ -54,8 +54,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--root", type=Path, default=env.REPO)
     sub.add_argument("--package", help="the package whose tests the acceptance gate runs")
     sub.add_argument("--earlier", nargs="+", default=[], metavar="PATH", help="tests of landed packages, for the regression check")
+    sub.add_argument("--landed", nargs="+", metavar="ID", help="run only scenarios of these packages and of --package; default: all")
     sub.add_argument("--design", action="store_true", help="every gate of the packages that have landed")
     sub.add_argument("--out", type=Path, default=env.STATE / "gate", help="where results and logs go")
+    sub.add_argument("--seed", type=_positive, help="repeat the sim run that printed this seed")
     sub = add("gen", _gen, "write the encoding tables from spec/isa.yaml")
     sub.add_argument("--check", action="store_true", help="only report tables that are out of date")
     sub.add_argument("--root", type=Path, default=env.REPO)
@@ -64,9 +66,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = add("mutate", _mutate, "plant bugs in the design and require the tests to catch them")
     sub.add_argument("--seed", type=int, default=1)
     sub.add_argument("--design", action="store_true", help="succeed when no RTL has landed yet")
-    sub = add("guard", _guard, "require a signed commit for every change to a protected file")
+    sub = add("guard", _guard, "require a signed commit for every change outside the packages' own files")
     sub.add_argument("--base", required=True)
     sub.add_argument("--head", required=True)
+    sub.add_argument("--linear", action="store_true", help="for a push: also refuse a head that does not contain the base")
     sub = add("gds-check", _gds_check, "judge a Tiny Tapeout stats/metrics.csv")
     sub.add_argument("path", type=Path)
     sub = add("packet", _packet, "print the last feedback packet of a run")
@@ -163,6 +166,9 @@ def _gate(args: argparse.Namespace) -> int:
         if names:
             raise ValueError("--design chooses the gates itself; leave out names and --package")
         names, package = _design_gates(project)
+        if unknown := project.unlanded_source(project.commit("HEAD")):
+            print(f"No landed package accounts for {', '.join(unknown[:8])}, so nothing has judged this design.")
+            return REJECTED
         if not names:
             print("No package with gates has landed, so there is no design to judge yet.")
             return PASSED
@@ -170,8 +176,8 @@ def _gate(args: argparse.Namespace) -> int:
         raise ValueError("name at least one gate, or give --package or --design")
     if args.package:
         tests = project.own_tests(package) if TESTS_RED in names else package.get("tests", [])
-        package = {**package, "tests": tests, "earlier_tests": args.earlier}
-    return _judge(names, args.root.resolve(), args.out.resolve(), package, {})
+        package = {**package, "tests": tests, "earlier_tests": args.earlier, "landed": args.landed}
+    return _judge(names, args.root.resolve(), args.out.resolve(), package, {"seed": args.seed} if args.seed else {})
 
 
 def _design_gates(project) -> tuple[list[str], dict]:
@@ -185,7 +191,7 @@ def _design_gates(project) -> tuple[list[str], dict]:
     if unknown:
         raise env.ToolError(f"unknown gates in packages.yaml: {', '.join(sorted(unknown))}")
     tests = list(dict.fromkeys(t for p in packages for t in p.get("tests", [])))
-    return [g for g in REGISTRY if g in wanted], {"id": "design", "title": "All landed packages", "tests": tests}
+    return [g for g in REGISTRY if g in wanted], {"id": "design", "title": "All landed packages", "tests": tests, "landed": sorted(landed)}
 
 
 def _mutate(args: argparse.Namespace) -> int:
@@ -198,7 +204,7 @@ def _mutate(args: argparse.Namespace) -> int:
         print("No RTL package has landed, so there is nothing to mutate yet.")
         return PASSED
     tests = list(dict.fromkeys(t for p in packages for t in p.get("tests", [])))
-    package = {"id": "design", "title": "All landed packages", "tests": tests}
+    package = {"id": "design", "title": "All landed packages", "tests": tests, "landed": sorted(landed)}
     return _judge(["mutation"], env.REPO, env.STATE / "mutate", package, {"seed": args.seed})
 
 
@@ -263,7 +269,7 @@ def _calibrate(args: argparse.Namespace) -> int:
 def _guard(args: argparse.Namespace) -> int:
     from factory.loop.guard import check_commits
 
-    reports = check_commits(env.REPO, args.base, args.head)
+    reports = check_commits(env.REPO, args.base, args.head, linear=args.linear)
     for r in reports:
         if r.protected:
             shown = ", ".join(r.protected[:8]) + (f" and {len(r.protected) - 8} more" if len(r.protected) > 8 else "")

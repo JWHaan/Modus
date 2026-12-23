@@ -2,7 +2,8 @@
 
 Idle is 1. A frame is a start bit (0), the data bits, an optional parity bit and one or two stop bits
 (1). Boundary k of a frame lies at start + k * cycles_per_bit; every edge must land on the cycle
-nearest to a boundary. A frame may start at any cycle once the previous stop bits are complete.
+nearest to a boundary. A frame may start at any cycle once the previous stop bits are complete;
+`idle_cycles` gives each start edge one legal time, counted from the last boundary of the frame before.
 """
 from __future__ import annotations
 
@@ -10,14 +11,15 @@ from bisect import bisect_left
 from fractions import Fraction
 from math import ceil, floor
 
-from oracle.check import ConfigError, Violation, choice, fields, hexes, integer, settled, words
+from oracle.check import ConfigError, Violation, choice, fields, hexes, idle_times, integer, settled, words
 from oracle.trace import PinTrace
 
 
 def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expect: object,
           settle_cycles: int | None) -> None:
     c = fields(config, "uart config", ("cycles_per_bit",), {
-        "data_bits": 8, "parity": "none", "stop_bits": 1, "lsb_first": True, "tolerance_cycles": 0})
+        "data_bits": 8, "parity": "none", "stop_bits": 1, "lsb_first": True, "tolerance_cycles": 0,
+        "idle_cycles": None})
     data_bits = integer(c["data_bits"], "data_bits", 5, 9)
     choice(c["parity"], "parity", ("none", "even", "odd"))
     choice(c["stop_bits"], "stop_bits", (1, 2))
@@ -27,6 +29,8 @@ def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expec
     if tolerance and 2 * tolerance + 1 >= period:
         raise ConfigError("tolerance_cycles must be well below half a bit")
     expected = words(fields(expect, "uart expect", ("bytes",), {})["bytes"], "bytes", data_bits)
+    idle = idle_times(c["idle_cycles"], len(expected), later=0) if "idle_cycles" in config else [None] * len(expected)
+    free_from = Fraction(start)  # the end of reset, then the ideal end of each frame
 
     pin = pins["data"]
     line = trace.levels(pin)
@@ -41,9 +45,13 @@ def check(trace: PinTrace, start: int, pins: dict[str, str], config: dict, expec
             raise Violation("UART_EXTRA_DATA", f"a frame starts after the {len(expected)} expected bytes",
                             begin, pin, hexes(expected), "one more start bit")
         frame = _Frame(pin, line, edges, begin, period, tolerance)
-        want = expected[len(seen)]
+        gap, want = idle[len(seen)], expected[len(seen)]
+        if gap is not None and abs(begin - free_from - gap) > frame.slack:
+            raise Violation("UART_IDLE_TIME", f"the idle time before byte {len(seen)} is off", begin, pin,
+                            f"{gap} cycles", f"{float(begin - free_from):g} cycles")
         seen.append(_data(frame, len(seen), want, data_bits, c["parity"], c["lsb_first"]))
         at = _stop(frame, c["stop_bits"])
+        free_from = frame.boundary(frame.index + 1)
     if len(seen) < len(expected):
         raise Violation("UART_MISSING_DATA", f"only {len(seen)} of {len(expected)} bytes were sent",
                         trace.n_cycles - 1, pin, hexes(expected), hexes(seen))

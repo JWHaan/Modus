@@ -3,7 +3,10 @@
 # hides:      paths removed from the agent's workspace, so it cannot read them
 # tests:      acceptance tests that must already exist; a verifier proposes them and Han lands them
 # verifier_writes: more paths that the package's verifier may propose, besides its tests
+# rebuilds:   what the programs gate makes from the .asm files. Once there is one, the package also gets
+#             that gate and may write these: a change to the encoding or the assembler alters them
 # gates:      checks that must all pass, in order
+# needs:      also every package whose work a gate or test of this one uses, or it could start too early
 # human_gate: decision in human_gates.yaml that must be accepted first
 packages:
   W0:
@@ -14,13 +17,27 @@ packages:
   W1:
     title: Instruction set and architecture spec
     needs: []
-    writes: ["spec/**", "docs/decisions/**", "docs/isa.md", "src/isa_defs.vh"]  # the last two come from ./modus gen
+    # The last four come from ./modus gen, which leaves out the model and the assembler until they exist.
+    writes: ["spec/**", "docs/decisions/**", "docs/isa-table.md", "src/isa_defs.vh", "model/isa_table.py", "tools/asm/src/isa_table.rs"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: []
     gates: [hygiene, spec, generated]
     tests: []
     done_when: >-
-      All 7 questions in HANDOFF.md section 4 are answered; UART, SPI, I2C and low-speed USB inner
-      loops are hand-written with cycle budgets.
+      docs/SPEC.md and docs/ISA.md are the design that Han accepted on 2026-12-23 as the basis for this package. Gate G1 is
+      decided after it. Where they differ from HANDOFF.md they win. spec/ states every rule, number, encoding, exact time and proof of them that W2 to W14 need, so completely that
+      no later package has to read those two files; it changes none of them. A gap or a contradiction in them is
+      reported, not filled by a guess.
+      Three things are left to this package on purpose. They are not gaps; it chooses them so that every exact time in
+      docs/SPEC.md holds, and says in docs/decisions/ what it chose and why. (1) `## Module interfaces` in
+      spec/architecture.md fixes the module names, files in src/, parameters (or that there are none) and ports of all modules in
+      docs/SPEC.md section 2, and what each port means in which cycle, also which module holds the FIFOs, the SRAM output
+      registers and the multiplexers between host and core: the tests of W5 and proofs of W6 are written from it before the RTL
+      exists. (2) `## Trace` there fixes what CONTRACTS.md, "Spec files that W1 must produce", asks for: the tests of W2 and W5
+      are written from it. (3) The low-speed USB loop for sending, a complete small program with its words in the form
+      of docs/ISA.md section 8.
+      All 7 questions in HANDOFF.md section 4 have the answers of docs/SPEC.md section 13, also what it says is not tried; UART,
+      SPI, I2C and low-speed USB inner loops are hand-written with cycle budgets.
   W2:
     title: Python golden model
     needs: [W1]
@@ -35,6 +52,7 @@ packages:
     needs: [W1]
     human_gate: G1
     writes: ["tools/asm/**"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: ["src/**", "model/**"]
     gates: [hygiene, spec, generated, acceptance]
     tests: ["test/asm"]
@@ -45,6 +63,7 @@ packages:
     needs: [W1, W3]
     human_gate: G1
     writes: ["tools/asm/**"]
+    rebuilds: ["programs/**/*.hex", "programs/**/*.cert.json"]
     hides: ["src/**", "model/**"]
     gates: [hygiene, spec, generated, acceptance]
     tests: ["test/asm", "test/timing"]
@@ -52,22 +71,26 @@ packages:
       Writes a timing certificate for each good program; rejects a set of programs each broken by one cycle.
   W5:
     title: Core RTL
-    needs: [W1]
+    needs: [W1, W2]  # the tests compare with the model's trace
     human_gate: G1
     writes: ["src/**", "info.yaml"]
     hides: ["model/**"]
-    gates: [hygiene, generated, lint, structure, budget, acceptance]
+    gates: [hygiene, generated, flow, lint, structure, budget, acceptance]
     tests: ["test/core"]
-    done_when: Matches the model's trace on directed tests; lint clean.
+    done_when: >-
+      Matches the model's trace on directed tests; lint clean. src/project.v no longer holds the template's
+      adder but a thin top level, with a tt_um_ name of our own, that instantiates the core. Names, files
+      and ports are those of spec/architecture.md.
   W6:
     title: Pin layer RTL
-    needs: [W1]
+    needs: [W1, W5]  # structure and budget judge the whole chip, which has no top level before W5
     human_gate: G1
     writes: ["src/**", "info.yaml"]
     hides: ["model/**"]
-    gates: [hygiene, generated, lint, structure, budget, formal, acceptance]
+    gates: [hygiene, generated, flow, lint, structure, budget, formal, acceptance]
     tests: ["test/pins", "formal"]
-    done_when: Properties P1 to P4 pass.
+    done_when: >-
+      Properties P1 to P4 pass. Names, files and ports are those of spec/architecture.md.
   W7:
     title: Top level, SRAM and host loader
     needs: [W5, W6]
@@ -77,7 +100,9 @@ packages:
     gates: [hygiene, generated, flow, lint, structure, budget, sim, formal, acceptance, mutation]
     tests: ["test/top"]
     verifier_writes: ["test/scenarios/**", "test/tb/**"]
-    done_when: A program loads through pins and runs; reload after reset works.
+    done_when: >-
+      A program loads through pins and runs; a second program, loaded later without a reset, runs as well.
+      The pinout in info.yaml and docs/info.md describe this chip, not the template's adder.
   W8:
     title: Physical build
     needs: [W0, W7]
@@ -101,13 +126,13 @@ packages:
   W10:
     title: Constrained random testing
     role: verifier
-    needs: [W2, W5]
+    needs: [W2, W5, W6]  # deadlines, snapshots and edge times are the pin layer's
     human_gate: G1
     writes: ["test/random/**"]
     hides: []
     gates: [acceptance]
     tests: ["test/random"]
-    done_when: Coverage goals in HANDOFF.md section 7 met with zero mismatches.
+    done_when: Model and RTL agree in every cycle of random programs that cover V1 to V7 and V11 of docs/SPEC.md section 10.2.
   W11:
     title: Independent protocol checkers
     status: built_with_factory
@@ -115,7 +140,7 @@ packages:
     done_when: Accept known-good waveforms; reject each listed kind of bad one.
   W12:
     title: uart.asm, spi.asm and i2c.asm
-    needs: [W3, W7, W11]
+    needs: [W3, W4, W7, W11]  # the programs gate wants W4's certificates
     human_gate: G1
     writes: ["programs/**"]
     hides: []
@@ -125,7 +150,8 @@ packages:
     done_when: >-
       uart.asm (configurable baud, 8N1, TX and RX), spi.asm (full duplex, modes 0 to 3) and i2c.asm
       (start, stop, ACK, NACK, clock stretching) pass the oracle in RTL and gate-level simulation, with
-      timing certificates. `./modus goals` lists every feature that a scenario must cover.
+      timing certificates. `./modus goals` lists every feature that a scenario must cover; factory/CONTRACTS.md,
+      "What a tag needs", says how. What uart.asm and spi.asm receive, they send again.
   W13:
     title: Surprise protocols, written blind from public documentation only
     needs: [W12]
@@ -137,7 +163,7 @@ packages:
     verifier_writes: ["test/scenarios/**"]
     done_when: At least 3 pass with no RTL change.
   W14:
-    title: "Stretch: USB and Ethernet transmit"
+    title: "Stretch: USB transmit"
     needs: [W12]
     human_gate: G2
     writes: ["programs/**"]
@@ -153,4 +179,6 @@ packages:
     hides: []
     gates: [hygiene, claims]
     tests: []
-    done_when: A newcomer can follow it, and every claim links to a test or proof.
+    done_when: >-
+      A newcomer can follow it, and every claim links to a test or proof. README.md and docs/info.md describe
+      the project as it is now. The layout picture is a PNG file.

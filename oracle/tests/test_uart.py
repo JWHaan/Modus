@@ -94,6 +94,38 @@ def test_one_cycle_baud_error_is_seen_in_random_data(seed):
             == ["UART_BIT_TIMING"]
 
 
+@pytest.mark.parametrize("cycles, gap", [(16, 0), (16, 7), (86.8, 0), (520.8333, 0), (520.8333, 3)])
+def test_idle_cycles(cycles, gap):
+    data = [0x35, 0xA2, 0x0F]
+    levels = uart(PIN, data, cycles_per_bit=cycles, gap=gap)
+    idle = [20, gap, gap]
+    assert codes(data, levels, cycles_per_bit=cycles, idle_cycles=idle) == []
+    assert codes(data, levels, cycles_per_bit=cycles, idle_cycles=[None] * 3) == []
+    for i in range(3):
+        for off in (-1, 1):
+            if idle[i] + off >= 0:
+                wrong = [*idle[:i], idle[i] + off, *idle[i + 1:]]
+                assert codes(data, levels, cycles_per_bit=cycles, idle_cycles=wrong) == ["UART_IDLE_TIME"]
+                assert codes(data, levels, cycles_per_bit=cycles, idle_cycles=wrong, tolerance_cycles=1) == []
+
+
+def test_the_first_idle_time_counts_from_the_end_of_reset_also_when_the_line_settles():
+    s = scenario([0x35], cycles_per_bit=16, idle_cycles=[20])
+    s["checks"][0]["settle_cycles"] = 12
+    levels = unsettled(uart(PIN, [0x35], cycles_per_bit=16), PIN, 1, 12)
+    assert judge(s, PinTrace.from_levels(levels)) == []
+
+
+def test_a_fractional_rate_restarts_at_each_start_bit():
+    """A baud generator that runs on across frames is off by up to a cycle in each frame that follows."""
+    edges = [round(k * 520.8333) for k in range(31)]
+    line = [1] * 20
+    for k in range(30):
+        line += [[0, *[1, 0] * 4, 1][k % 10]] * (edges[k + 1] - edges[k])
+    assert codes([0x55] * 3, typed(line + [1] * 20), cycles_per_bit=520.8333) == ["UART_BIT_TIMING"]
+    assert codes([0x55] * 3, uart(PIN, [0x55] * 3, cycles_per_bit=520.8333), cycles_per_bit=520.8333) == []
+
+
 def test_every_single_flipped_cycle_is_rejected():
     clean = uart(PIN, [0xA5], cycles_per_bit=3)
     assert codes([0xA5], clean, cycles_per_bit=3) == []
@@ -174,7 +206,9 @@ def test_settling_does_not_hide_a_wrong_frame_or_a_line_that_starts_right_and_wi
     {"cycles_per_bit": 16, "parity": "mark"}, {"cycles_per_bit": 16, "stop_bits": 3},
     {"cycles_per_bit": 16, "stop_bits": True}, {"cycles_per_bit": 16, "lsb_first": 1},
     {"cycles_per_bit": 16, "tolerance_cycles": 8}, {"cycles_per_bit": 5, "tolerance_cycles": 2}, {"cycles_per_bit": 16, "tolerance_cycles": -1},
-    {"cycles_per_bit": 16, "tolerence_cycles": 0},
+    {"cycles_per_bit": 16, "tolerence_cycles": 0}, {"cycles_per_bit": 16, "idle_cycles": None},
+    {"cycles_per_bit": 16, "idle_cycles": [0]}, {"cycles_per_bit": 16, "idle_cycles": [20, 0]},
+    {"cycles_per_bit": 16, "idle_cycles": []}, {"cycles_per_bit": 16, "idle_cycles": 20},
 ])
 def test_bad_config_raises(config):
     with pytest.raises(ConfigError):

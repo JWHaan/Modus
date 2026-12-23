@@ -3,6 +3,7 @@ silicon:
   title: Tapeout-ready silicon repository
   top_file: src/project.v
   placeholder_top: tt_um_example
+  template_pins: '(a|b|sum)\[\d\]'          # what the template's adder calls its pins in info.yaml
   ci_jobs: [gds, precheck, gl_test, gds_check]   # gds_check: 0 DRC, 0 LVS, no negative slack
 assembler:
   title: Working Rust assembler CLI
@@ -11,7 +12,9 @@ assembler:
 programs:
   title: Three proven reference programs
   files: [programs/uart.asm, programs/spi.asm, programs/i2c.asm]
-  # Every tag must appear in the `covers` list of a scenario in test/scenarios that passes.
+  # Every tag must appear in the `covers` list of a scenario in test/scenarios that passes. The scenario
+  # must run that program and have a check of that protocol with all exact times that shows what the tag says:
+  # see "What a tag needs" in CONTRACTS.md, and `_exact` and `_shown` in goals.py.
   covers:
     - uart.tx
     - uart.rx
@@ -34,3 +37,7 @@ readme:
   file: README.md
   headings: [Instruction set, Timing guarantees, Pin mapping, Layout]
   layout_image: docs/images/layout.png
+  # Text from before there was a chip. A page that still has it describes the template.
+  outdated:
+    README.md: ["the chip is not designed yet", "is still the Tiny Tapeout template"]
+    docs/info.md: ["The design has not started", "read their sum on `uo_out`", "once the real design lands"]

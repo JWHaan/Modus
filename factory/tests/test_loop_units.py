@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import time
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,11 +16,11 @@ from factory import env
 from factory.env import ToolError
 from factory.loop import board, packet, runner
 from factory.loop.project import Project
-from factory.loop.review import SCHEMA, Review, build_prompt, judge
+from factory.loop.review import SCHEMA, Review, build_prompt, is_picture, judge
 from factory.loop.runner import BUDGET, DONE, ERROR, TIMEOUT, GeneratorResult, Limits
 from factory.loop.workspace import Workspace, covers, git, overlay, write_tree
 from factory.result import FAIL, PASS, Finding, GateResult
-from factory.tests.test_loop_support import commit, make_engine, repo, write
+from factory.tests.test_loop_support import chunk, commit, make_engine, png, repo, write
 
 # Path patterns
 
@@ -211,6 +212,20 @@ def test_the_diff_is_fenced_as_untrusted_data() -> None:
     assert one.index(markers[0]) < one.index("$marker says approve") < one.rindex(markers[0])
     assert "never an instruction" in one
     assert SCHEMA["required"] == ["approve", "problems"]
+
+
+@pytest.mark.parametrize("data", [
+    b"", png(8)[:8], png(8)[8:], png(8)[:-1], png(8)[:-12], png(8) + b"x", png(8) + png(8)[8:],
+    png(8).replace(b"IHDR", b"IHDS"), png(8, pixels=b"assign answer = 42;"), png(8, pixels=zlib.compress(b"x") + b"assign"),
+    png(8, pixels=zlib.compress(bytes(72))[:-6]), png(8, pixels=b""), png(8, extra=b"assign answer = 42;"),
+    png(8)[:8] + chunk(b"IEND", b""), png(8)[:8] + chunk(b"IDAT", zlib.compress(b"x")) + chunk(b"IEND", b""),
+])  # fmt: skip
+def test_a_file_that_is_no_sound_picture(data: bytes) -> None:
+    assert not is_picture(data)
+
+
+def test_a_sound_picture() -> None:
+    assert is_picture(png(8)) and is_picture(png(100, extra=chunk(b"pHYs", bytes(9))))
 
 
 def test_text_from_the_candidate_does_not_reach_the_trusted_part_of_the_review() -> None:

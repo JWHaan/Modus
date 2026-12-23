@@ -6,8 +6,8 @@ import re
 from dataclasses import dataclass
 
 from oracle import i2c, quiet, spi, uart
-from oracle.check import Checker, ConfigError, Violation, fields, integer, items, pin_health
-from oracle.trace import PinTrace
+from oracle.check import Checker, ConfigError, Violation, fields, integer, items, not_driven, pin_health
+from oracle.trace import PinTrace, TraceError
 
 # What the test bench must dump: every signal a check can depend on.
 SIGNALS = ["clk", "rst_n", "ui_in", "uo_out", "uio_out", "uio_oe", "pad", "peer_oe", "peer_out", "conflict"]
@@ -20,11 +20,13 @@ class _Protocol:
     check: Checker
     pins: tuple[str, ...]
     optional_pins: tuple[str, ...] = ()
+    outputs: tuple[str, ...] = ()  # the design must drive these all the time
+    selected_outputs: tuple[str, ...] = ()  # and these while `cs` is low
 
 
 PROTOCOLS = {
-    "uart": _Protocol(uart.check, ("data",)),
-    "spi": _Protocol(spi.check, ("cs", "sck"), spi.DATA_PINS),
+    "uart": _Protocol(uart.check, ("data",), outputs=("data",)),
+    "spi": _Protocol(spi.check, ("cs", "sck"), spi.DATA_PINS, outputs=("cs", "sck"), selected_outputs=("mosi",)),
     "i2c": _Protocol(i2c.check, ("scl", "sda")),
     "quiet": _Protocol(quiet.check, ("all",)),
 }
@@ -38,11 +40,15 @@ def judge(scenario: dict, trace: PinTrace) -> list[dict]:
 def judge_by_check(scenario: dict, trace: PinTrace) -> dict[str, list[dict]]:
     """Findings per check id."""
     s = fields(scenario, "scenario", ("name", "checks"), {
-        "testbench": None, "max_cycles": None, "program": None, "plusargs": None, "peers": None,
+        "package": None, "testbench": None, "max_cycles": None, "program": None, "plusargs": None, "peers": None,
         "covers": [], "clock_hz": None, "output_delay_ns": 0})
     if not isinstance(s["covers"], list) or not all(isinstance(tag, str) and tag for tag in s["covers"]):
         raise ConfigError(f"covers must be a list of strings, not {s['covers']!r}")
     start = _reset_end(trace)
+    if "max_cycles" in scenario:
+        cycles = trace.n_cycles - start
+        if cycles < integer(s["max_cycles"], "max_cycles", 1):
+            raise TraceError(f"the trace has {cycles} cycles after reset, not the {s['max_cycles']} of max_cycles")
     if "clock_hz" in scenario:
         trace.check_clock(integer(s["clock_hz"], "clock_hz", 1), start)
     delay = _output_delay(s["output_delay_ns"], trace)
@@ -66,13 +72,11 @@ def _output_delay(value: object, trace: PinTrace) -> float:
 
 
 def _reset_end(trace: PinTrace) -> int:
-    """The cycle in which rst_n first goes high; 0 if it is high all the time."""
-    rises = [e.cycle for e in trace.edges("rst_n") if e.new == "1"]
-    if rises:
-        return rises[0]
-    if trace.level("rst_n", 0) != "1":
-        raise ConfigError("rst_n never goes high, so there is nothing to judge")
-    return 0
+    """The cycle in which rst_n goes high. A second reset would hide a part of the run."""
+    levels = trace.levels("rst_n")
+    if not re.fullmatch("[0xz]*01+", levels):
+        raise ConfigError("rst_n must be low, go high exactly once and stay high")
+    return levels.index("1")
 
 
 def _run(check: dict, trace: PinTrace, start: int, output_delay_ns: float) -> list[tuple[Violation, list[str]]]:
@@ -96,8 +100,12 @@ def _run(check: dict, trace: PinTrace, start: int, output_delay_ns: float) -> li
         trace.check_clock(integer(check["config"]["clock_hz"], "clock_hz", 1), start)
 
     found = pin_health(trace, start, names, output_delay_ns)
-    # Behind an undefined level or a glitch, protocol errors are only a consequence. So there the
-    # protocol is judged up to that cycle, ignoring that the trace then ends.
+    for role in protocol.outputs + protocol.selected_outputs:
+        if role in pins:
+            select = pins["cs"] if role in protocol.selected_outputs else None
+            found += not_driven(trace, start, pins[role], settle, select)
+    # Behind an undefined or undriven level or a glitch, protocol errors are only a consequence. So there
+    # the protocol is judged up to that cycle, ignoring that the trace then ends.
     broken = min((v.cycle for v in found if v.code != "PIN_CONTENTION"), default=trace.n_cycles)
     try:
         protocol.check(trace.head(max(broken, start + 1)), start, pins, check["config"], check["expect"],

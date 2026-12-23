@@ -7,7 +7,8 @@
 //   - nothing happens at a clock edge without A_MEN; A_DOUT keeps the word that was read last;
 //   - A_WEN writes the bits whose A_BM bit is 1; contents are unknown until written;
 //   - A_WEN with A_REN returns the new word (write-through); A_WEN alone leaves A_DOUT as it is.
-// Different on purpose: any other A_DLY or A_BIST_EN makes A_DOUT unknown.
+// Different on purpose: any other A_DLY or A_BIST_EN makes A_DOUT unknown, and an unknown enable or
+// address of a write is not taken for "no write": what the memory may then hold is unknown.
 `default_nettype none
 /* verilator lint_off UNUSEDSIGNAL */
 module RM_IHPSG13_1P_256x16_c2_bm_bist (
@@ -31,12 +32,19 @@ module RM_IHPSG13_1P_256x16_c2_bm_bist (
 );
   reg [15:0] memory [0:255];
   wire [15:0] written = (A_DIN & A_BM) | (memory[A_ADDR] & ~A_BM);
+  wire write = A_MEN & A_WEN;
+  wire read  = A_MEN & A_REN;
+  integer i;
 
   always @(posedge A_CLK) begin
     if (A_DLY !== 1'b1 || A_BIST_EN !== 1'b0) A_DOUT <= 16'hxxxx;
-    else if (A_MEN) begin
-      if (A_WEN) memory[A_ADDR] <= written;
-      if (A_REN) A_DOUT <= A_WEN ? written : memory[A_ADDR];
+    else begin
+      // An `if` would take an unknown enable for 0; `?:` keeps what both cases have in common.
+      if (write !== 1'b0) begin
+        if (^A_ADDR === 1'bx) for (i = 0; i < 256; i = i + 1) memory[i] <= 16'hxxxx;
+        else memory[A_ADDR] <= write ? written : memory[A_ADDR];
+      end
+      A_DOUT <= read ? (A_WEN ? written : memory[A_ADDR]) : A_DOUT;
     end
   end
 endmodule
