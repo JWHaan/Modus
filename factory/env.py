@@ -44,6 +44,7 @@ def clean_env(**extra: str) -> dict[str, str]:
     path = [SHIMS, VENV / "bin", SUITE / "bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     env["PATH"] = ":".join(map(str, path))
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"  # personal settings change results, and git fails where the sandbox hides them
     env["PYTHONHASHSEED"] = "0"
     env.update(extra)
     return env

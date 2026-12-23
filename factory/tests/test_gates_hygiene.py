@@ -318,6 +318,15 @@ def test_bytecode(tmp_path: Path) -> None:
     assert codes(root) == {"HYG_BYTECODE"}
 
 
+def test_personal_git_settings_play_no_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The agent's sandbox hides them, and git then stops, unless it is told not to look."""
+    root = project(tmp_path / "p", HEAD + "module a; endmodule")
+    assert env.run([env.tool("git"), "init", "-q"], cwd=root, timeout=60).returncode == 0
+    (tmp_path / ".gitconfig").write_text("[broken\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert codes(root) == set()
+
+
 def test_included_file_is_the_same_for_every_tool(tmp_path: Path) -> None:
     root = project(tmp_path, HEAD + '`include "defs.vh"\nmodule a; endmodule')
     (root / "src" / "defs.vh").write_text("`define W 8\n")

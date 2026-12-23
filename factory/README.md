@@ -175,7 +175,8 @@ Only `run` without `--dry-run` starts an agent.
 The limits are in `policy.yaml` under `loop`. As shipped: at most $5 for one agent session, $25 for one run,
 8 attempts, and one hour per session. Three identical failures in a row also stop the run. With a Claude
 subscription, a run uses your plan's allowance, and the dollar amounts are what Claude Code reports as the
-equivalent. A session can end slightly above its limit, and several runs at once each have their own.
+equivalent. If your plan's usage limit is reached, the run waits up to 6 hours for it to reset and then goes
+on with the same attempt; keep the computer awake. A session can end slightly above its limit, and several runs at once each have their own.
 
 ## What it does not protect against
 

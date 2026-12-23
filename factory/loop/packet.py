@@ -8,7 +8,7 @@ import re
 from factory.result import Finding, GateResult
 
 MAX_FINDINGS = 5
-_MAX_MESSAGE = 600
+_MAX_MESSAGE = 1_800  # a finding of the reviewer often ends with its failing case
 _MAX_WINDOW = 2_000
 
 

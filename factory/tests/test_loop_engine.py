@@ -13,7 +13,8 @@ import yaml
 from factory.loop.checks import run_checks
 from factory.loop.engine import ACCEPTED, BLOCKED, NEEDS_HUMAN, REJECTED, push
 from factory.loop.guard import check_commits
-from factory.loop.runner import ERROR, TIMEOUT, GeneratorResult
+from factory.loop.review import Review
+from factory.loop.runner import ERROR, TIMEOUT, USAGE_LIMIT, GeneratorResult
 from factory.loop.workspace import git
 from factory.env import ToolError
 from factory.result import ERROR as GATE_ERROR, PASS, GateResult
@@ -66,6 +67,63 @@ def test_failure_is_fed_back_and_the_fix_becomes_a_branch(repo: Path) -> None:
     log = git(repo, "show", f"{outcome.branch}:{log_file}")
     for fact in ("Adder tool", "Attempts: 2", "$0.50", "hygiene, acceptance", "approved", "Rejected attempt 1: acceptance fail, ACC_FAIL"):
         assert fact in log
+
+
+REFUSED = GeneratorResult(USAGE_LIMIT, "You've hit your 5-hour limit", 0.25)
+
+
+def refuse(engine, sessions: int = 0, reviews: int = 0) -> list[float]:
+    """Let the plan refuse the first sessions of the agent and of the reviewer. Returns the waits."""
+    generate, review = engine.generator.generate, engine.reviewer.review
+    left = {"sessions": sessions, "reviews": reviews}
+
+    def limited(kind, start, refusal):
+        def call(*args):
+            left[kind] -= 1
+            return refusal if left[kind] >= 0 else start(*args)
+        return call
+
+    engine.generator.generate = limited("sessions", generate, REFUSED)
+    engine.reviewer.review = limited("reviews", review, Review(None, REFUSED))
+    waits: list[float] = []
+    engine.wait = waits.append
+    return waits
+
+
+def test_a_usage_limit_is_waited_out_and_costs_no_attempt(repo: Path) -> None:
+    engine = make_engine(repo, GOOD)
+    waits = refuse(engine, sessions=5, reviews=4)
+    outcome = engine.run("P1", max_attempts=1)
+    record = json.loads((outcome.run_dir / "run.json").read_text())
+    assert (outcome.status, len(waits), record["attempts"], record["cost_usd"]) == (ACCEPTED, 9, 1, 9 * 0.25)
+    assert record["history"] == [] and "waiting" not in record["reason"]
+
+
+def test_the_record_says_that_a_run_waits(repo: Path) -> None:
+    engine = make_engine(repo, GOOD)
+    refuse(engine, sessions=1)
+    seen = []
+    engine.wait = lambda s: seen.append(json.loads(next((repo / ".factory/runs").glob("*/run.json")).read_text()))
+    assert engine.run("P1").status == ACCEPTED
+    assert [(r["status"], r["reason"]) for r in seen] == [("running", "waiting: You've hit your 5-hour limit")]
+
+
+@pytest.mark.parametrize("who", ["sessions", "reviews"])
+def test_a_usage_limit_that_stays_blocks_the_run(repo: Path, who: str) -> None:
+    engine = make_engine(repo, GOOD)
+    engine.project.policy["loop"].update(usage_limit_wait_s=1800, run_budget_usd=100)
+    waits = refuse(engine, **{who: 1000})
+    outcome = engine.run("P1")
+    assert outcome.status == BLOCKED and "5-hour limit" in outcome.reason and "start the run again later" in outcome.reason
+    assert len(waits) == 3 and branches(repo) == ["main"]
+
+
+def test_waiting_stops_when_the_money_is_spent(repo: Path) -> None:
+    engine = make_engine(repo, GOOD)
+    engine.project.policy["loop"]["run_budget_usd"] = 1
+    waits = refuse(engine, sessions=1000)
+    assert engine.run("P1").status == BLOCKED
+    assert len(waits) == 3 and engine.generator.prompts == []
 
 
 def test_a_builder_branch_passes_the_guard_unsigned_and_a_verifier_branch_does_not(repo: Path) -> None:

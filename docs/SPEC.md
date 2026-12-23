@@ -274,7 +274,7 @@ The five loops that `spec/budgets.yaml` must list. One slot is 4 cycles.
 | `uart_tx`, 115,200 baud | 521 | 130 | 2 | `OUT`, `JMP` |
 | `uart_rx`, 115,200 baud | 521 | 130 | 2 | `SET`, `DJNZ`. The first data bit needs 3; from the middle of the stop bit to the next start bit it is 7 |
 | `spi_controller`, 3.75 MHz | 16 | 4 | 3 | `OUT`, `SET`, `JMP` |
-| `i2c_controller`, 400 kHz | 150 | 37 | 11 | `OUT`, `GET`, `SWAP`, `TSTI`, 3 `SET`, `WAIT`, 2 `JMP`, `IN`. The acknowledge bit needs 14: 3 more `JMP`. After a NACK that goes on it needs 18: also 2 `TSTI`, 2 `JMP` |
+| `i2c_controller`, 400 kHz | 150 | 37 | 11 | `OUT`, `GET`, `SWAP`, `TSTI`, 3 `SET`, `WAIT`, 2 `JMP`, `IN`. The acknowledge bit needs 14, or 16 before a repeated START. After a NACK that goes on it needs 18, or 20 before a repeated START. The 20 are the reason for the least OFS of 48 |
 | `usb_low_speed`, sending | 40 | 10 | at most 6 | W1 writes the loop and lists its path. The one that was tried has `BIT`, 2 `JMP`, `SET`, `LDI`, `DJNZ` |
 
 ### 9.4 If the SRAM fails
@@ -353,7 +353,7 @@ The first simulator and checker had the same author as this text, so they can sh
 | Repeating bit loop, two events per bit | 3 slots, 8 cycles per half | 3.75 Mbit/s; 7.5 Mbit/s unrolled |
 | Pulse widths that carry data | 3 events and 5 slots per bit | 1.25 µs bits use 75 cycles; at least 24 are needed |
 | Two-phase codes | 2 events per bit, 8 cycles per half | 3.75 Mbit/s |
-| Toggle code with bit stuffing | 6 slots per bit | 2.5 Mbit/s |
+| Toggle code with bit stuffing | At most 6 slots per bit | At least 2.5 Mbit/s |
 | Unknown bit rate | Measure it with `WAIT`, limit it, use it as a step | Certified for the whole range to which it is limited |
 | One wire in both directions | Release and sample are timed events | Any slot of 0.2 µs or more |
 | Pulse measurement | Two `WAIT` | 1 cycle (16.7 ns) resolution, 546 µs without extra code, longer in steps |

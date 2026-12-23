@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -21,6 +22,7 @@ DONE = "done"
 BUDGET = "budget"
 TIMEOUT = "timeout"
 ERROR = "error"
+USAGE_LIMIT = "usage_limit"  # of the Claude plan. It says nothing about the work, and it passes
 
 KIT = "kit"  # beside the workspace: a read-only copy of the project, to run its gates and tests from
 
@@ -212,6 +214,8 @@ def _parse(out: str, err: str, returncode: int, limits: Limits, took: float) -> 
         status = DONE
     else:
         status = BUDGET if subtype == "error_max_budget_usd" else ERROR
+        if status == ERROR and re.match(r"You've hit your [\w -]{0,30}limit\b", summary):
+            status = USAGE_LIMIT
     return GeneratorResult(status, summary or subtype, cost, took, model), raw
 
 

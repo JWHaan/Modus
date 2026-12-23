@@ -7,19 +7,21 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from string import Template
+from typing import TypeVar
 
 from factory.env import ToolError
 from factory.loop import packet as packets
 from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
 from factory.loop.guard import check_diff
 from factory.loop.project import AI_LOG, MAIN, PACKAGE_TRAILER, RUN_TRAILER, TESTS_TRAILER, VERIFIER, Plan, Project
-from factory.loop.review import MAX_DIFF_CHARS, Reviewer, build_prompt, is_picture, judge
-from factory.loop.runner import ERROR as SESSION_ERROR, KIT, Generator, GeneratorResult, Limits
+from factory.loop.review import MAX_DIFF_CHARS, Review, Reviewer, build_prompt, is_picture, judge
+from factory.loop.runner import ERROR as SESSION_ERROR, KIT, USAGE_LIMIT, Generator, GeneratorResult, Limits
 from factory.loop.workspace import Diff, Workspace, covers, export, git, overlay, remove, tree_paths, write_tree
 from factory.result import ERROR, FAIL, Finding, GateResult, verdict
 
@@ -28,7 +30,14 @@ NEEDS_HUMAN = "needs_human"
 REJECTED = "rejected"
 BLOCKED = "blocked"
 
+USAGE_POLL_S = 600  # a session that the plan refuses costs nothing
+Answer = TypeVar("Answer", GeneratorResult, Review)
+
 GateRunner = Callable[[list[str], Path, Path, dict, dict], list[GateResult]]
+
+
+class UsageLimitError(ToolError):
+    """The plan refused sessions for longer than the policy allows a run to wait."""
 
 
 @dataclass
@@ -67,6 +76,7 @@ class Engine:
         reviewer: Reviewer,
         gate_runner: GateRunner = run_checks,
         missing_tools: Callable[[], list[str]] = lambda: [],
+        wait: Callable[[float], None] = time.sleep,
     ) -> None:
         self.repo = repo
         self.project = Project(repo)
@@ -74,6 +84,7 @@ class Engine:
         self.reviewer = reviewer
         self.gate_runner = gate_runner
         self.missing_tools = missing_tools
+        self.wait = wait
 
     # Before any money is spent
 
@@ -190,7 +201,7 @@ class Engine:
             directory = run_dir / f"attempt-{attempt}"
             directory.mkdir()
             (directory / "prompt.md").write_text(prompt)
-            session = self._generate(prompt, workspace, record)
+            session = self._patiently(lambda: self._generate(prompt, workspace, record), run_dir, record)
             (directory / "session.json").write_text(json.dumps(session.__dict__, indent=1) + "\n")
             results, diff = self._evaluate(package, plan, workspace, session, directory, record)
             record.gates = [r.to_dict() for r in results]
@@ -223,6 +234,19 @@ class Engine:
     def _limits(self, record: Record) -> Limits:
         rules = self.project.policy["loop"]
         return Limits(rules["attempt_timeout_s"], min(rules["attempt_budget_usd"], self._remaining(record)))
+
+    def _patiently(self, start: Callable[[], Answer], run_dir: Path, record: Record) -> Answer:
+        """Start a session again while the Claude plan's usage limit refuses it. The edits so far stay in the workspace."""
+        for _ in range(0, self.project.policy["loop"]["usage_limit_wait_s"], USAGE_POLL_S):
+            answer = start()
+            session = answer.session if isinstance(answer, Review) else answer
+            if session.status != USAGE_LIMIT or self._remaining(record) <= 0:
+                record.reason = ""
+                return answer
+            record.reason = f"waiting: {session.summary[:200]}"
+            _save(run_dir, record)
+            self.wait(USAGE_POLL_S)
+        raise UsageLimitError(f"{record.reason}. It did not pass in time; start the run again later")
 
     def _generate(self, prompt: str, workspace: Workspace, record: Record) -> GeneratorResult:
         limits = self._limits(record)
@@ -283,10 +307,19 @@ class Engine:
             return GateResult("review", ERROR, [Finding("REVIEW_NO_BUDGET", "no budget is left for the independent review")])
         template = (self.repo / "factory" / "prompts" / "reviewer.md").read_text()
         limits = self._limits(record)
-        try:
+
+        def ask() -> Review:
+            nonlocal limits
+            limits = self._limits(record)
             review = self.reviewer.review(build_prompt(template, package, plan.role, text, gates), root, limits)
             _charge(record, review.session, limits, f"{self.reviewer.name} reviewer")
+            return review
+
+        try:
+            review = self._patiently(ask, directory.parent, record)
             result = judge(review)
+        except UsageLimitError:
+            raise
         except Exception as exc:
             record.cost_usd += limits.budget_usd
             return GateResult("review", ERROR, [Finding("REVIEW_CRASH", f"{type(exc).__name__}: {exc}")])

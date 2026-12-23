@@ -354,6 +354,8 @@ Feedback packet (`packet.json`): `package, attempt, attempts_left, gate, finding
 first, with cycle and window), `signature`, `artifacts`, `history` (one line per earlier attempt).
 The signature is a hash of gate, finding codes, files and scenarios, without line or cycle numbers.
 The same signature `same_failure_limit` times in a row stops the run and writes `ESCALATION.md`.
+A session that the Claude plan's usage limit refuses is no attempt: the loop starts it again every 10 minutes, up to
+`usage_limit_wait_s`, and then ends as `blocked`. The edits so far stay in the workspace.
 
 The reviewer gets the change as text. A PNG file that is sound from its first to its last byte is left out, and a
 line gives its path and size, so that the reviewer can open it. Any other file is shown as text and counts for the

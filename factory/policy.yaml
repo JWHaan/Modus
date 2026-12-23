@@ -126,6 +126,7 @@ loop:
   attempt_timeout_s: 3600
   attempt_budget_usd: 5
   run_budget_usd: 25
+  usage_limit_wait_s: 21600        # how long a session waits for the Claude plan's limit to reset, asking every 10 minutes
   model: null                      # null: whatever the claude command defaults to
   review_model: null
   max_changed_files: 60
