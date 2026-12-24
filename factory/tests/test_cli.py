@@ -71,7 +71,8 @@ def test_gate_takes_names_and_tests_from_the_package(here: Path, monkeypatch: py
     assert names == ["hygiene", "acceptance"] and ctx.package["tests"] == ["test/p1"] and ctx.root == here
 
 
-@pytest.mark.parametrize("argv", [["gate"], ["gate", "lint", "--root", "/no/such/dir"], ["gate", "--package", "P9"], ["gate", "lint", "--design"]])
+@pytest.mark.parametrize("argv", [["gate"], ["gate", "lint", "--root", "/no/such/dir"], ["gate", "--package", "P9"], ["gate", "lint", "--design"],
+                                  ["gate", "lint", "--only", "lint"], ["gate", "--design", "--without", "fromal"]])  # fmt: skip
 def test_gate_that_cannot_run(here: Path, argv: list[str]) -> None:
     assert cli.main(argv) == 2
 
@@ -83,6 +84,16 @@ def test_design_gates_follow_what_has_landed(here: Path, monkeypatch: pytest.Mon
     commit(here, "Tool\n\nFactory-Package: P1")
     assert cli.main(["gate", "--design"]) == 2  # the stand-in returned nothing
     assert set(seen[0][0]) == {"hygiene", "acceptance"} and seen[0][1].package["tests"] == ["test/p1"]
+
+
+def test_design_gates_in_two_parts_leave_nothing_out(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    write(here, "tools/a.py", "new\n")
+    commit(here, "Tool\n\nFactory-Package: P1")
+    seen = gates_return(monkeypatch)
+    cli.main(["gate", "--design", "--only", "acceptance"])
+    cli.main(["gate", "--design", "--without", "acceptance"])
+    assert [names for names, _ in seen] == [["acceptance"], ["hygiene"]] and "NOT RUN HERE: acceptance" in capsys.readouterr().out
+    assert cli.main(["gate", "--design", "--only", "formal"]) == 0 and len(seen) == 2  # no landed package asks for it
 
 
 def test_guard_exit_codes(here: Path) -> None:

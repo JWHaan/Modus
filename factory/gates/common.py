@@ -253,7 +253,9 @@ def read_junit(path: Path) -> JUnit | None:
 
 
 def workers() -> int:
-    return max(1, (os.cpu_count() or 4) - 2)
+    """Two processors stay free for the person at the computer. A small CI machine has nobody to wait for."""
+    count = os.cpu_count() or 4
+    return count - 2 if count > 4 else count
 
 
 def parallel(work: Callable[[T], R], items: Iterable[T], threads: int) -> list[R]:

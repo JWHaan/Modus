@@ -162,7 +162,7 @@ Only `run` without `--dry-run` starts an agent.
 | `./modus goals` | Checks your five deliverables against evidence. `info.yaml`, `README.md` and `docs/info.md` must no longer describe the template |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
 | `./modus gate hygiene lint` | Runs gates by name on the current files |
-| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for. `--only NAME` runs one of them, `--without NAME` all but one: on GitHub the proofs are a job of their own |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
 | `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |

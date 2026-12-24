@@ -63,7 +63,7 @@ def run(ctx: Context, report: Report) -> list[Finding]:
             message = f"{name} has {size} cells after synthesis, more than the {limit} left beside the macros"
             findings.append(Finding("OVER_BUDGET", message, expected=limit, actual=size))
     package = ctx.package or {}
-    may_be_empty = blocks and package and chip["connected_by"] not in {package.get("id"), *package.get("landed", [])}
+    may_be_empty = blocks and package and chip["connected_by"] not in {package.get("id"), *(package.get("landed") or [])}
     if cells == 0 and not may_be_empty:
         findings.append(Finding("EMPTY_DESIGN", "synthesis left no cells at all"))
     findings += [

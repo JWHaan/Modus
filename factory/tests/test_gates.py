@@ -221,6 +221,7 @@ def test_unconnected_chip_is_empty_only_until_the_package_that_connects_it(tmp_p
         ({"id": "design", "landed": ["W5", "W6"]}, (PASS, [])),
         ({"id": "W7", "landed": ["W5", "W6"]}, (FAIL, ["EMPTY_DESIGN"])),
         ({"id": "W8", "landed": ["W5", "W6", "W7"]}, (FAIL, ["EMPTY_DESIGN"])),
+        ({"id": "W6", "landed": None}, (PASS, [])),  # `./modus gate budget --package W6` without --landed
         (None, (FAIL, ["EMPTY_DESIGN"])),
     ]:
         ctx.package = package

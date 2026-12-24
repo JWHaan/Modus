@@ -413,3 +413,5 @@ Fixture designs are never part of the chip.
 
 On GitHub it is left out if exactly the same factory (`factory`, `oracle`, `scripts`, `test`, `modus`,
 `.github`) has passed it before. A run that failed or was cancelled does not count. The weekly run always does it.
+The same holds for the proofs, which have a job of their own there, with `src`, `formal`, `factory`, `scripts`, `modus` and
+`.github`. The job `gates` says that it leaves them out.

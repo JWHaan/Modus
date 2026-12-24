@@ -5,7 +5,9 @@ are in test_gates.py.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -245,7 +247,26 @@ def test_the_scenarios_that_kill_most_go_first(serial: Context, monkeypatch: pyt
 def test_the_weekly_run_has_a_ci_job_for_itself() -> None:
     """With the calibration and all tests in the same 60 minutes, it might not fit."""
     job = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]["gates"]
-    for command, part in {"mutate": "mutation", "calibrate": "gates", "pytest": "gates", "gate --design": "gates"}.items():
+    for command, part in {"mutate": "mutation", "calibrate": "gates", "pytest": "gates", "gate --design --without formal": "gates", "gate --design --only formal": "proofs"}.items():
         (step,) = [s for s in job["steps"] if command in s.get("run", "")]
         assert step["if"].split(" && ")[0] == f"matrix.part == '{part}'"
-    assert job["timeout-minutes"] * 60 >= 1.5 * env.policy()["mutation"]["timeout_s"]
+    proofs, others = map(int, re.fullmatch(r"\$\{\{ matrix\.part == 'proofs' && (\d+) \|\| (\d+) \}\}", job["timeout-minutes"]).groups())
+    assert proofs > others and others * 60 >= 1.5 * env.policy()["mutation"]["timeout_s"]
+    parts = job["strategy"]["matrix"]["part"]
+    assert parts.count('"gates", "proofs"') == 2 and parts.count('"mutation"') == 1  # the proofs run at every push, too
+
+
+def test_ci_leaves_out_the_proofs_only_for_a_chip_that_passed_them(tmp_path: Path) -> None:
+    steps = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]["gates"]["steps"]
+    by_id = {s["id"]: s for s in steps if "id" in s}
+    (save,) = [s for s in steps if s.get("name") == "Mark them as passed"]
+    assert "cache-hit != 'true' ||" in by_id["proofs"]["if"] and "steps.proofs.outputs.ran == 'yes'" in save["if"] and "always()" not in save["if"]
+    assert save["with"] == {k: v for k, v in by_id["proved"]["with"].items() if k != "lookup-only"} and "restore-keys" not in save["with"]
+    assert {"src", "formal", "factory", "scripts", "modus", ".github"} <= set(by_id["chip"]["run"].split())
+    for result, code, ran in ((True, 0, True), (False, 0, False), (True, 1, False)):  # passed; nothing to prove yet; failed
+        here = tmp_path / f"{result}{code}"
+        (here / ".factory/gate").mkdir(parents=True)
+        (here / "modus").write_text(f"#!/bin/sh\n{'touch .factory/gate/results.json' if result else ':'}\nexit {code}\n")
+        (here / "modus").chmod(0o755)
+        done = subprocess.run(["bash", "-e", "-c", by_id["proofs"]["run"]], cwd=here, env={**os.environ, "GITHUB_OUTPUT": str(here / "output")})
+        assert done.returncode == code and (here / ".factory/proved").exists() == (here / "output").exists() == ran

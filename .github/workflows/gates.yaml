@@ -14,15 +14,15 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # main is judged at every push
 
 jobs:
-  # The weekly mutation run is a second job, because it may take 30 minutes and the other checks need the rest.
+  # The proofs and the weekly mutation run have jobs of their own: together with the other checks they would not fit in the time.
   gates:
     name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'push' && '["gates"]' || '["gates", "mutation"]') }}
+        part: ${{ fromJSON(github.event_name == 'push' && '["gates", "proofs"]' || '["gates", "proofs", "mutation"]') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 60 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -75,7 +75,33 @@ jobs:
           key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
       - name: Gates on the current design
         if: matrix.part == 'gates'
-        run: ./modus gate --design
+        run: ./modus gate --design --without formal
+      # The proofs take an hour or more here. They are left out if exactly this chip has passed exactly these proofs
+      # and this factory before. A run without proofs, because no landed package asks for them, leaves no mark.
+      - name: Name the chip and its proofs by their content
+        id: chip
+        if: matrix.part == 'proofs'
+        run: echo "hash=$(git ls-tree HEAD src formal factory scripts modus .github | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - name: Look for a mark that its proofs have passed
+        id: proved
+        if: matrix.part == 'proofs'
+        uses: actions/cache/restore@v6
+        with:
+          path: .factory/proved
+          key: proved-${{ runner.os }}-${{ steps.chip.outputs.hash }}
+          lookup-only: true
+      - name: Proofs of the current design
+        id: proofs
+        if: matrix.part == 'proofs' && (steps.proved.outputs.cache-hit != 'true' || github.event_name == 'schedule')
+        run: |
+          ./modus gate --design --only formal
+          if [ -f .factory/gate/results.json ]; then touch .factory/proved; echo "ran=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Mark them as passed
+        if: matrix.part == 'proofs' && steps.proofs.outputs.ran == 'yes' && steps.proved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .factory/proved
+          key: proved-${{ runner.os }}-${{ steps.chip.outputs.hash }}
       - name: Mutation run
         if: matrix.part == 'mutation'
         run: ./modus mutate --design --seed "${{ github.run_number }}"

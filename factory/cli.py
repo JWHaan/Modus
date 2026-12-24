@@ -56,6 +56,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_argument("--earlier", nargs="+", default=[], metavar="PATH", help="tests of landed packages, for the regression check")
     sub.add_argument("--landed", nargs="+", metavar="ID", help="run only scenarios of these packages and of --package; default: all")
     sub.add_argument("--design", action="store_true", help="every gate of the packages that have landed")
+    part = sub.add_mutually_exclusive_group()
+    part.add_argument("--only", metavar="NAME", help="with --design: this gate alone, if a landed package asks for it")
+    part.add_argument("--without", metavar="NAME", help="with --design: every gate but this one, which then has to run elsewhere")
     sub.add_argument("--out", type=Path, default=env.STATE / "gate", help="where results and logs go")
     sub.add_argument("--seed", type=_positive, help="repeat the sim run that printed this seed")
     sub = add("gen", _gen, "write the encoding tables from spec/isa.yaml")
@@ -157,11 +160,15 @@ def _dry_run(loop, args: argparse.Namespace) -> int:
 
 
 def _gate(args: argparse.Namespace) -> int:
+    from factory.gates import REGISTRY
     from factory.loop.project import Project
 
     project = Project(env.REPO)
     package = project.package(args.package) if args.package else None
     names = args.names or (package or {}).get("gates", [])
+    left_out = args.only or args.without
+    if left_out and (not args.design or left_out not in REGISTRY):
+        raise ValueError("--only and --without belong to --design and take the name of one gate")
     if args.design:
         if names:
             raise ValueError("--design chooses the gates itself; leave out names and --package")
@@ -172,6 +179,12 @@ def _gate(args: argparse.Namespace) -> int:
         if not names:
             print("No package with gates has landed, so there is no design to judge yet.")
             return PASSED
+        if args.only and args.only not in names:
+            print(f"No landed package asks for the gate {args.only}, so it has nothing to judge yet.")
+            return PASSED
+        if args.without in names:
+            print(f"NOT RUN HERE: {args.without}")
+        names = [n for n in names if n != args.without and args.only in (None, n)]
     if not names:
         raise ValueError("name at least one gate, or give --package or --design")
     if args.package:
