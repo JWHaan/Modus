@@ -2,18 +2,49 @@
 use crate::expr::Tokens;
 use crate::isa::{self, Operand};
 use crate::isa_table::{Instruction, THREADS};
-use crate::{flow, Error};
+use crate::Error;
 use std::collections::HashMap;
 
 pub struct Program {
     pub base: usize,
     pub words: Vec<u16>,
+    lines: Vec<usize>, // of each word
+    pub entries: Vec<Entry>,
+    pub loads: Vec<Load>,
 }
 
-struct Entry {
-    thread: i128,
-    word: usize,
+/// A `.thread` line. `word` is the index of the word that follows.
+pub struct Entry {
+    pub thread: u16,
+    pub word: usize,
     line: usize,
+}
+
+/// An LDW. `word` is the index of its first word; without `in`, `low` and `high` equal `value`.
+pub struct Load {
+    pub word: usize,
+    pub register: u16,
+    pub value: u16,
+    pub low: u16,
+    pub high: u16,
+    pub ranged: bool,
+}
+
+impl Program {
+    /// Every word with its address.
+    pub fn addressed(&self) -> impl Iterator<Item = (usize, u16)> + '_ {
+        self.words.iter().enumerate().map(|(i, &word)| (self.base + i, word))
+    }
+
+    /// The source line of the word at an address of this file.
+    pub fn line(&self, address: usize) -> usize {
+        self.lines[address - self.base]
+    }
+
+    /// The name of the instruction at an address of this file.
+    pub fn instruction(&self, address: usize) -> &'static str {
+        isa::decode(self.words[address - self.base]).map_or("illegal word", |i| i.name)
+    }
 }
 
 #[derive(Default)]
@@ -22,6 +53,7 @@ struct Assembler {
     raw: bool,
     base: Option<usize>,
     entries: Vec<Entry>,
+    loads: Vec<Load>,
     words: Vec<u16>,
     lines: Vec<usize>, // of each word
     constants: HashMap<String, i128>,
@@ -59,22 +91,17 @@ impl Assembler {
         if !self.raw && self.entries.is_empty() {
             return Err(Error { line: 1, message: "the file has neither .thread nor .raw".to_string() });
         }
-        let mut owners: HashMap<u16, (i128, usize)> = HashMap::new();
-        for entry in &self.entries {
-            if entry.word == self.words.len() {
-                return Err(Error { line: entry.line, message: "no word follows this .thread".to_string() });
-            }
-            for (pin, word) in flow::claimed_pins(&self.words, base, entry.word) {
-                let line = self.lines[word];
-                let &mut (thread, first) = owners.entry(pin).or_insert((entry.thread, line));
-                if thread != entry.thread {
-                    let (name, other) = (isa::pin_name("uo", pin), entry.thread);
-                    let message = format!("thread {other} claims {name}, which thread {thread} claims on line {first}");
-                    return Err(Error { line, message });
-                }
+        if let Some(entry) = self.entries.iter().find(|e| e.word == self.words.len()) {
+            return Err(Error { line: entry.line, message: "no word follows this .thread".to_string() });
+        }
+        if !self.raw {
+            let host_link = self.words.iter().position(|&w| isa::claimed_pin(w) == Some(isa::HOST_LINK_PIN));
+            if let Some(word) = host_link {
+                let message = "uo5 belongs to the host link; no thread can claim it".to_string();
+                return Err(Error { line: self.lines[word], message });
             }
         }
-        Ok(Program { base, words: self.words })
+        Ok(Program { base, words: self.words, lines: self.lines, entries: self.entries, loads: self.loads })
     }
 
     fn statement(&mut self, code: &str) -> Result<(), String> {
@@ -124,7 +151,7 @@ impl Assembler {
             }
             ".thread" | ".org" if self.raw => return Err(EXCLUDED.to_string()),
             ".thread" => {
-                let thread = within(tokens.number()?, 0, i128::from(THREADS) - 1)?;
+                let thread = within(tokens.number()?, 0, i128::from(THREADS) - 1)? as u16;
                 self.entries.push(Entry { thread, word: self.words.len(), line: self.line });
             }
             ".org" => {
@@ -162,14 +189,18 @@ impl Assembler {
         let register = register(tokens)?;
         tokens.expect(",")?;
         let value = within(tokens.expression(&self.constants)?, 0, 0xffff)?;
-        if tokens.eat("in") {
-            let low = within(tokens.expression(&self.constants)?, 0, 0xffff)?;
+        let (mut low, mut high) = (value, value);
+        let ranged = tokens.eat("in");
+        if ranged {
+            low = within(tokens.expression(&self.constants)?, 0, 0xffff)?;
             tokens.expect("..")?;
-            let high = within(tokens.expression(&self.constants)?, 0, 0xffff)?;
+            high = within(tokens.expression(&self.constants)?, 0, 0xffff)?;
             within(value, low, high)?;
         }
-        self.push(encode("LDI", &[('d', register), ('i', (value % 256) as u16)]))?;
-        self.push(encode("LDIH", &[('d', register), ('i', (value / 256) as u16)]))
+        let (value, low, high) = (value as u16, low as u16, high as u16);
+        self.loads.push(Load { word: self.words.len(), register, value, low, high, ranged });
+        self.push(encode("LDI", &[('d', register), ('i', value % 256)]))?;
+        self.push(encode("LDIH", &[('d', register), ('i', value / 256)]))
     }
 
     fn instruction(&mut self, instruction: &Instruction, tokens: &mut Tokens) -> Result<u16, String> {

@@ -2,12 +2,13 @@
 mod asm;
 mod disasm;
 mod expr;
-mod flow;
 mod isa;
 mod isa_table;
 mod sha256;
+mod timing;
 
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::process::ExitCode;
 use std::{env, fs, io};
 
@@ -39,21 +40,83 @@ fn main() -> ExitCode {
 
 fn build(source: &str, hex_path: &str, cert_path: &str) -> Result<(), String> {
     let bytes = read(source)?;
-    let program = asm::assemble(&String::from_utf8_lossy(&bytes)).map_err(|e| located(source, &e))?;
+    let checked = asm::assemble(&String::from_utf8_lossy(&bytes)).and_then(|p| timing::check(&p).map(|t| (p, t)));
+    let (program, threads) = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            let message = located(source, &error);
+            return Err(match delete_old(hex_path, source) {
+                Ok(()) => message,
+                Err(e) => format!("{message}\n{hex_path}:1: error: cannot delete the old file: {e}"),
+            });
+        }
+    };
     let hex: String = program.words.iter().map(|w| format!("{w:04x}\n")).collect();
-    // `threads` lists the entries whose timing was checked (spec/isa.md section 7). There is no timing
-    // checker yet, so the list is empty and the certificate certifies nothing.
-    let cert = format!(
-        "{{\n  \"format\": 1,\n  \"source_sha256\": \"{}\",\n  \"hex_sha256\": \"{}\",\n  \"clock_hz\": {CLOCK_HZ},\n  \
-         \"base\": {},\n  \"words\": {},\n  \"threads\": []\n}}\n",
-        sha256::hex_digest(&bytes),
-        sha256::hex_digest(hex.as_bytes()),
-        program.base,
-        program.words.len(),
-    );
+    let cert = certificate(&bytes, &hex, &program, &threads);
     // The certificate first: if one of the two cannot be written, no hex file is left without it.
     write(cert_path, &cert)?;
     write(hex_path, &hex)
+}
+
+/// Removes the hex file of an earlier build, so that nobody loads it by mistake, but never the source.
+fn delete_old(hex_path: &str, source: &str) -> io::Result<()> {
+    let old = match fs::symlink_metadata(hex_path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        old => old?,
+    };
+    let id = |m: &fs::Metadata| (m.dev(), m.ino());
+    // The source can be a link, and neither the link nor its file may go.
+    let is_source = [fs::symlink_metadata(source)?, fs::metadata(source)?].iter().any(|m| id(m) == id(&old));
+    if is_source || !(old.is_file() || old.is_symlink()) {
+        return Ok(());
+    }
+    fs::remove_file(hex_path)
+}
+
+/// The JSON of spec/isa.md section 7.6. No string in it needs an escape.
+fn certificate(source: &[u8], hex: &str, program: &asm::Program, threads: &[timing::Thread]) -> String {
+    let threads = threads.iter().map(|t| {
+        let pins: Vec<String> = t.pins.iter().map(|p| format!("\"{p}\"")).collect();
+        let events = t.events.iter().map(|e| {
+            format!(
+                "{{\"line\": {}, \"address\": {}, \"instruction\": \"{}\", \"start_lag_max\": {}, \"spare_cycles\": {}}}",
+                e.line, e.address, e.instruction, e.start_lag_max, e.spare_cycles
+            )
+        });
+        let patches = t.patches.iter().map(|p| {
+            let least = p.least.map_or("null".to_string(), |v| v.to_string());
+            format!(
+                "{{\"register\": \"{}\", \"address\": {}, \"value\": {}, \"low\": {}, \"high\": {}, \"least\": {least}}}",
+                p.register, p.address, p.value, p.low, p.high
+            )
+        });
+        format!(
+            "{{\n      \"thread\": {}, \"entry\": {},\n      \"pins\": [{}],\n      \"events\": {},\n      \"patches\": {}\n    }}",
+            t.thread,
+            t.entry,
+            pins.join(", "),
+            list(events, 6),
+            list(patches, 6)
+        )
+    });
+    format!(
+        "{{\n  \"format\": 1,\n  \"source_sha256\": \"{}\",\n  \"hex_sha256\": \"{}\",\n  \"clock_hz\": {CLOCK_HZ},\n  \
+         \"base\": {},\n  \"words\": {},\n  \"threads\": {}\n}}\n",
+        sha256::hex_digest(source),
+        sha256::hex_digest(hex.as_bytes()),
+        program.base,
+        program.words.len(),
+        list(threads, 2),
+    )
+}
+
+/// A JSON list with one item on each line, inside something that is indented by `indent`.
+fn list(items: impl Iterator<Item = String>, indent: usize) -> String {
+    let items: Vec<String> = items.map(|item| format!("\n{:indent$}  {item}", "")).collect();
+    if items.is_empty() {
+        return "[]".to_string();
+    }
+    format!("[{}\n{:indent$}]", items.join(","), "")
 }
 
 fn disassemble(path: &str) -> Result<(), String> {

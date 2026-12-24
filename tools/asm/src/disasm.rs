@@ -51,10 +51,7 @@ fn statement(word: u16) -> Option<String> {
         let written = operands.iter().map(|&(letter, operand)| match operand {
             Operand::Register => register(letter),
             Operand::Unsigned => get(letter).to_string(),
-            Operand::Signed => {
-                let (value, width) = (i32::from(get(letter)), instruction.width(letter));
-                (if value >> (width - 1) == 1 { value - (1 << width) } else { value }).to_string()
-            }
+            Operand::Signed => instruction.get_signed(letter, word).to_string(),
             Operand::Lane => format!("L{}", get(letter)),
             Operand::Label => label(usize::from(get(letter))),
             Operand::Name(names) => names[usize::from(get(letter))].to_string(),
