@@ -1,0 +1,44 @@
+# modus_core and modus_pins together, bounded. The first clock edge is step 0 with reset, so step n + 1 is cycle n of the architecture:
+# depth 22 ends with cycle 20, depth 26 with cycle 24. One task per group of assertions and thread.
+[tasks]
+time_t0 time bounded t0
+time_t1 time bounded t1
+time_t2 time bounded t2
+time_t3 time bounded t3
+snapshot_t0 snapshot bounded t0
+snapshot_t1 snapshot bounded t1
+snapshot_t2 snapshot bounded t2
+snapshot_t3 snapshot bounded t3
+pins_t0 pins bounded t0
+pins_t1 pins bounded t1
+pins_t2 pins bounded t2
+pins_t3 pins bounded t3
+cover
+
+[options]
+bounded: mode bmc
+time: depth 22
+pins: depth 22
+snapshot: depth 26
+cover: mode cover
+cover: depth 30
+
+[engines]
+bounded: smtbmc bitwuzla
+cover: smtbmc boolector
+
+[script]
+time: verilog_defines -DCHECK -DCHECK_TIME
+snapshot: verilog_defines -DCHECK -DCHECK_SNAPSHOT
+pins: verilog_defines -DCHECK -DCHECK_PINS
+t0: verilog_defines -DME=0
+t1: verilog_defines -DME=1
+t2: verilog_defines -DME=2
+t3: verilog_defines -DME=3
+cover: verilog_defines -DCOVER -DME=0
+read_verilog -formal -sv -I src src/core.v src/fifo.v src/pins.v formal/planted.sv formal/interface.sv formal/pin_reference.sv formal/core_pins.sv
+prep -top core_pins_proof
+
+[files]
+src
+formal

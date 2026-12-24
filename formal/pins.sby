@@ -1,0 +1,136 @@
+# modus_pins alone. Each proof holds for all time and for every core that keeps to interface.sv.
+# act_*: one pin and one thread as its owner; hold_*: four pins; in_*: one pin. Tried on two designs of different structure, each took seconds to
+# 5 minutes. With all threads in one proof, one pin did not finish in 30 minutes on the design that keeps the pending actions by thread. pins.sv says why the tasks together leave nothing out.
+# uo[5] has no act_*, because no thread can own it; that is asserted in hold_uo4_7.
+[tasks]
+act_uo0_t0 proof out act0 pin_0
+act_uo0_t1 proof out act1 pin_0
+act_uo0_t2 proof out act2 pin_0
+act_uo0_t3 proof out act3 pin_0
+act_uo1_t0 proof out act0 pin_1
+act_uo1_t1 proof out act1 pin_1
+act_uo1_t2 proof out act2 pin_1
+act_uo1_t3 proof out act3 pin_1
+act_uo2_t0 proof out act0 pin_2
+act_uo2_t1 proof out act1 pin_2
+act_uo2_t2 proof out act2 pin_2
+act_uo2_t3 proof out act3 pin_2
+act_uo3_t0 proof out act0 pin_3
+act_uo3_t1 proof out act1 pin_3
+act_uo3_t2 proof out act2 pin_3
+act_uo3_t3 proof out act3 pin_3
+act_uo4_t0 proof out act0 pin_4
+act_uo4_t1 proof out act1 pin_4
+act_uo4_t2 proof out act2 pin_4
+act_uo4_t3 proof out act3 pin_4
+act_uo6_t0 proof out act0 pin_6
+act_uo6_t1 proof out act1 pin_6
+act_uo6_t2 proof out act2 pin_6
+act_uo6_t3 proof out act3 pin_6
+act_uo7_t0 proof out act0 pin_7
+act_uo7_t1 proof out act1 pin_7
+act_uo7_t2 proof out act2 pin_7
+act_uo7_t3 proof out act3 pin_7
+act_uio0_t0 proof out act0 pin_8
+act_uio0_t1 proof out act1 pin_8
+act_uio0_t2 proof out act2 pin_8
+act_uio0_t3 proof out act3 pin_8
+act_uio1_t0 proof out act0 pin_9
+act_uio1_t1 proof out act1 pin_9
+act_uio1_t2 proof out act2 pin_9
+act_uio1_t3 proof out act3 pin_9
+act_uio2_t0 proof out act0 pin_10
+act_uio2_t1 proof out act1 pin_10
+act_uio2_t2 proof out act2 pin_10
+act_uio2_t3 proof out act3 pin_10
+act_uio3_t0 proof out act0 pin_11
+act_uio3_t1 proof out act1 pin_11
+act_uio3_t2 proof out act2 pin_11
+act_uio3_t3 proof out act3 pin_11
+act_uio4_t0 proof out act0 pin_12
+act_uio4_t1 proof out act1 pin_12
+act_uio4_t2 proof out act2 pin_12
+act_uio4_t3 proof out act3 pin_12
+act_uio5_t0 proof out act0 pin_13
+act_uio5_t1 proof out act1 pin_13
+act_uio5_t2 proof out act2 pin_13
+act_uio5_t3 proof out act3 pin_13
+act_uio6_t0 proof out act0 pin_14
+act_uio6_t1 proof out act1 pin_14
+act_uio6_t2 proof out act2 pin_14
+act_uio6_t3 proof out act3 pin_14
+act_uio7_t0 proof out act0 pin_15
+act_uio7_t1 proof out act1 pin_15
+act_uio7_t2 proof out act2 pin_15
+act_uio7_t3 proof out act3 pin_15
+hold_uo0_3 proof out hold pins_0
+hold_uo4_7 proof out hold pins_1
+hold_uio0_3 proof out hold pins_2
+hold_uio4_7 proof out hold pins_3
+in_ui0 proof in pin_0
+in_ui1 proof in pin_1
+in_ui2 proof in pin_2
+in_ui3 proof in pin_3
+in_ui4 proof in pin_4
+in_ui5 proof in pin_5
+in_ui6 proof in pin_6
+in_ui7 proof in pin_7
+in_uio0 proof in pin_8
+in_uio1 proof in pin_9
+in_uio2 proof in pin_10
+in_uio3 proof in pin_11
+in_uio4 proof in pin_12
+in_uio5 proof in pin_13
+in_uio6 proof in pin_14
+in_uio7 proof in pin_15
+cover_out cover
+cover_in cover
+
+[options]
+proof: mode prove
+cover: mode cover
+cover: depth 50
+
+[engines]
+proof: abc pdr
+cover: smtbmc yices
+
+[script]
+act0: verilog_defines -DACT=0
+act1: verilog_defines -DACT=1
+act2: verilog_defines -DACT=2
+act3: verilog_defines -DACT=3
+hold: verilog_defines -DHOLD
+out: verilog_defines -DOUTPUTS
+in: verilog_defines -DP4
+pin_0: verilog_defines -DPIN=0
+pin_1: verilog_defines -DPIN=1
+pin_2: verilog_defines -DPIN=2
+pin_3: verilog_defines -DPIN=3
+pin_4: verilog_defines -DPIN=4
+pin_5: verilog_defines -DPIN=5
+pin_6: verilog_defines -DPIN=6
+pin_7: verilog_defines -DPIN=7
+pin_8: verilog_defines -DPIN=8
+pin_9: verilog_defines -DPIN=9
+pin_10: verilog_defines -DPIN=10
+pin_11: verilog_defines -DPIN=11
+pin_12: verilog_defines -DPIN=12
+pin_13: verilog_defines -DPIN=13
+pin_14: verilog_defines -DPIN=14
+pin_15: verilog_defines -DPIN=15
+pins_0: verilog_defines -DPINS=0
+pins_1: verilog_defines -DPINS=1
+pins_2: verilog_defines -DPINS=2
+pins_3: verilog_defines -DPINS=3
+cover_out: verilog_defines -DOUTPUTS -DCOVER_OUTPUTS
+cover_in: verilog_defines -DP4 -DCOVER_P4
+read_verilog -formal -sv -I src src/pins.v formal/planted.sv formal/interface.sv formal/pin_reference.sv formal/pins.sv
+prep -top pins_proof
+# An index out of range in the design gives any value, not x
+proof: techmap t:$shiftx t:$shift
+proof: setundef -anyseq
+
+[files]
+src
+formal

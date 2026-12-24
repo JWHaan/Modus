@@ -1,0 +1,845 @@
+# Proofs of W6. ARCH is spec/architecture.md. P1 to P4 are the properties of its section 10.1.
+#   act_*      P1 in the pin layer, for all time, for one output pin and one thread as its owner. D' is there the cycle ε + 2 + act_delay
+#              of the port table.
+#   hold_*     P2 in the pin layer, for all time, for four output pins. P1 and P2 need all tasks act_* and hold_*; pins.sv says why.
+#   in_*       P4 in the pin layer, for all time, for one input pin: snapshots, `look`, `host_pins`.
+#   time_*, snapshot_*, pins_*   P1 to P4 with σ, ε and D' of the instructions, in core and pin layer together. BOUNDED.
+# So P1, P2 and P4 are proved for all time only from the ports of modus_pins on; P3 is bounded. The rest is W9's.
+# The planted bugs only quote the head of a module; planted.sv says how they work.
+# act_*: the bugs are shared among the four threads of a pin, so that each pin sees each of them. in_*: each pin sees two of five.
+# A repeated bug would tell nothing new and cost a third of the time.
+proofs:
+  - id: act_uo0_t0
+    property: "P1 at uo[0], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo0_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo0_t1
+    property: "P1 at uo[0], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo0_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo0_t2
+    property: "P1 at uo[0], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo0_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo0_t3
+    property: "P1 at uo[0], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo0_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo1_t0
+    property: "P1 at uo[1], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo1_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo1_t1
+    property: "P1 at uo[1], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo1_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo1_t2
+    property: "P1 at uo[1], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo1_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo1_t3
+    property: "P1 at uo[1], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo1_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo2_t0
+    property: "P1 at uo[2], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo2_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo2_t1
+    property: "P1 at uo[2], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo2_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo2_t2
+    property: "P1 at uo[2], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo2_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo2_t3
+    property: "P1 at uo[2], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo2_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo3_t0
+    property: "P1 at uo[3], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo3_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo3_t1
+    property: "P1 at uo[3], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo3_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo3_t2
+    property: "P1 at uo[3], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo3_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo3_t3
+    property: "P1 at uo[3], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo3_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo4_t0
+    property: "P1 at uo[4], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo4_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo4_t1
+    property: "P1 at uo[4], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo4_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo4_t2
+    property: "P1 at uo[4], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo4_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo4_t3
+    property: "P1 at uo[4], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo4_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo6_t0
+    property: "P1 at uo[6], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo6_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo6_t1
+    property: "P1 at uo[6], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo6_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo6_t2
+    property: "P1 at uo[6], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo6_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo6_t3
+    property: "P1 at uo[6], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo6_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo7_t0
+    property: "P1 at uo[7], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo7_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo7_t1
+    property: "P1 at uo[7], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo7_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uo7_t2
+    property: "P1 at uo[7], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo7_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uo7_t3
+    property: "P1 at uo[7], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uo7_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio0_t0
+    property: "P1 at uio[0], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio0_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio0_t1
+    property: "P1 at uio[0], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio0_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio0_t2
+    property: "P1 at uio[0], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio0_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio0_t3
+    property: "P1 at uio[0], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio0_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio1_t0
+    property: "P1 at uio[1], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio1_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio1_t1
+    property: "P1 at uio[1], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio1_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio1_t2
+    property: "P1 at uio[1], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio1_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio1_t3
+    property: "P1 at uio[1], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio1_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio2_t0
+    property: "P1 at uio[2], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio2_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio2_t1
+    property: "P1 at uio[2], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio2_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio2_t2
+    property: "P1 at uio[2], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio2_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio2_t3
+    property: "P1 at uio[2], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio2_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio3_t0
+    property: "P1 at uio[3], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio3_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio3_t1
+    property: "P1 at uio[3], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio3_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio3_t2
+    property: "P1 at uio[3], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio3_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio3_t3
+    property: "P1 at uio[3], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio3_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio4_t0
+    property: "P1 at uio[4], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio4_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio4_t1
+    property: "P1 at uio[4], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio4_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio4_t2
+    property: "P1 at uio[4], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio4_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio4_t3
+    property: "P1 at uio[4], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio4_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio5_t0
+    property: "P1 at uio[5], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio5_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio5_t1
+    property: "P1 at uio[5], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio5_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio5_t2
+    property: "P1 at uio[5], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio5_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio5_t3
+    property: "P1 at uio[5], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio5_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio6_t0
+    property: "P1 at uio[6], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio6_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio6_t1
+    property: "P1 at uio[6], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio6_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio6_t2
+    property: "P1 at uio[6], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio6_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio6_t3
+    property: "P1 at uio[6], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio6_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: act_uio7_t0
+    property: "P1 at uio[7], owned by thread 0: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio7_t0
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+  - id: act_uio7_t1
+    property: "P1 at uio[7], owned by thread 1: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio7_t1
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+  - id: act_uio7_t2
+    property: "P1 at uio[7], owned by thread 2: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio7_t2
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: act_uio7_t3
+    property: "P1 at uio[7], owned by thread 3: in cycle D' of an action of the owner the pin has the value of its lane. That nothing shows before D' is in hold_*."
+    sby: pins.sby
+    task: act_uio7_t3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: release_clears_the_value, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 5\nmodule modus_pins_inner"}
+  - id: hold_uo0_3
+    property: "P2 at uo[0] to uo[3]: a pin changes at no other time but cycle D' of an action of its owner, a stop of its owner or reset, which put it at rest."
+    sby: pins.sby
+    task: hold_uo0_3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_early_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 2\nmodule modus_pins_inner"}
+      - {id: only_one_stop_at_a_time, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 6\nmodule modus_pins_inner"}
+      - {id: stop_one_cycle_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 7\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+      - {id: action_without_lane_moves_pin, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 8\nmodule modus_pins_inner"}
+  - id: hold_uo4_7
+    property: "P2 at uo[4] to uo[7]: a pin changes at no other time but cycle D' of an action of its owner, a stop of its owner or reset, which put it at rest. uo[5] is host_miso in every cycle, and every claim of it is refused."
+    sby: pins.sby
+    task: hold_uo4_7
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_early_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 2\nmodule modus_pins_inner"}
+      - {id: only_one_stop_at_a_time, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 6\nmodule modus_pins_inner"}
+      - {id: stop_one_cycle_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 7\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+      - {id: host_pin_can_be_claimed, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 9\nmodule modus_pins_inner"}
+  - id: hold_uio0_3
+    property: "P2 at uio[0] to uio[3]: a pin changes at no other time but cycle D' of an action of its owner, a stop of its owner or reset, which put it at rest."
+    sby: pins.sby
+    task: hold_uio0_3
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_early_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 2\nmodule modus_pins_inner"}
+      - {id: only_one_stop_at_a_time, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 6\nmodule modus_pins_inner"}
+      - {id: stop_one_cycle_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 7\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: hold_uio4_7
+    property: "P2 at uio[4] to uio[7]: a pin changes at no other time but cycle D' of an action of its owner, a stop of its owner or reset, which put it at rest."
+    sby: pins.sby
+    task: hold_uio4_7
+    cover_task: cover_out
+    claim: unbounded
+    bugs:
+      - {id: action_early_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 2\nmodule modus_pins_inner"}
+      - {id: only_one_stop_at_a_time, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 6\nmodule modus_pins_inner"}
+      - {id: stop_one_cycle_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 7\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: in_ui0
+    property: "P4 at ui[0]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui0
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: in_ui1
+    property: "P4 at ui[1]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui1
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_ui2
+    property: "P4 at ui[2]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui2
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_ui3
+    property: "P4 at ui[3]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui3
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_ui4
+    property: "P4 at ui[4]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui4
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_ui5
+    property: "P4 at ui[5]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui5
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: in_ui6
+    property: "P4 at ui[6]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui6
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_ui7
+    property: "P4 at ui[7]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_ui7
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_uio0
+    property: "P4 at uio[0]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio0
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_uio1
+    property: "P4 at uio[1]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio1
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_uio2
+    property: "P4 at uio[2]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio2
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: in_uio3
+    property: "P4 at uio[3]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio3
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_uio4
+    property: "P4 at uio[4]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio4
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_uio5
+    property: "P4 at uio[5]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio5
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: in_uio6
+    property: "P4 at uio[6]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio6
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+      - {id: third_input_register, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 14\nmodule modus_pins_inner"}
+  - id: in_uio7
+    property: "P4 at uio[7]: S holds the level of cycle D', of the lane mapping of ε, from ε + 8 on; look and host_pins show the cycles that ARCH states."
+    sby: pins.sby
+    task: in_uio7
+    cover_task: cover_in
+    claim: unbounded
+    bugs:
+      - {id: oldest_wait_snapshot_wrong, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 10\nmodule modus_pins_inner"}
+      - {id: stop_ignored, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 12\nmodule modus_pins_inner"}
+  - id: time_t0
+    property: "P1, P3 and P4 in the core: ε, δ and LATE of SET, OUT and WAIT, and D = t* after a WAIT. Thread 0."
+    sby: core_pins.sby
+    task: time_t0
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: late_action_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 1\nmodule modus_core_inner"}
+      - {id: late_wait_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 2\nmodule modus_core_inner"}
+      - {id: late_flag_too_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 3\nmodule modus_core_inner"}
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: wait_result_one_late, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 6\nmodule modus_core_inner"}
+      - {id: wait_searches_one_cycle_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 7\nmodule modus_core_inner"}
+      - {id: action_waits_one_slot_too_long, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 8\nmodule modus_core_inner"}
+      - {id: deadline_with_wrong_step, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 9\nmodule modus_core_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: time_t1
+    property: "P1, P3 and P4 in the core: ε, δ and LATE of SET, OUT and WAIT, and D = t* after a WAIT. Thread 1."
+    sby: core_pins.sby
+    task: time_t1
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: late_action_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 1\nmodule modus_core_inner"}
+      - {id: late_wait_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 2\nmodule modus_core_inner"}
+      - {id: late_flag_too_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 3\nmodule modus_core_inner"}
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: wait_result_one_late, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 6\nmodule modus_core_inner"}
+      - {id: wait_searches_one_cycle_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 7\nmodule modus_core_inner"}
+      - {id: action_waits_one_slot_too_long, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 8\nmodule modus_core_inner"}
+      - {id: deadline_with_wrong_step, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 9\nmodule modus_core_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: time_t2
+    property: "P1, P3 and P4 in the core: ε, δ and LATE of SET, OUT and WAIT, and D = t* after a WAIT. Thread 2."
+    sby: core_pins.sby
+    task: time_t2
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: late_action_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 1\nmodule modus_core_inner"}
+      - {id: late_wait_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 2\nmodule modus_core_inner"}
+      - {id: late_flag_too_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 3\nmodule modus_core_inner"}
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: wait_result_one_late, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 6\nmodule modus_core_inner"}
+      - {id: wait_searches_one_cycle_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 7\nmodule modus_core_inner"}
+      - {id: action_waits_one_slot_too_long, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 8\nmodule modus_core_inner"}
+      - {id: deadline_with_wrong_step, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 9\nmodule modus_core_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: time_t3
+    property: "P1, P3 and P4 in the core: ε, δ and LATE of SET, OUT and WAIT, and D = t* after a WAIT. Thread 3."
+    sby: core_pins.sby
+    task: time_t3
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: late_action_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 1\nmodule modus_core_inner"}
+      - {id: late_wait_is_silent, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 2\nmodule modus_core_inner"}
+      - {id: late_flag_too_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 3\nmodule modus_core_inner"}
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: wait_result_one_late, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 6\nmodule modus_core_inner"}
+      - {id: wait_searches_one_cycle_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 7\nmodule modus_core_inner"}
+      - {id: action_waits_one_slot_too_long, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 8\nmodule modus_core_inner"}
+      - {id: deadline_with_wrong_step, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 9\nmodule modus_core_inner"}
+      - {id: oldest_level_missing, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 13\nmodule modus_pins_inner"}
+  - id: snapshot_t0
+    property: "P4 from the instruction to S: the levels of cycle D', ε + 2 or t*. Thread 0."
+    sby: core_pins.sby
+    task: snapshot_t0
+    cover_task: cover
+    claim: bounded
+    depth: 26
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+  - id: snapshot_t1
+    property: "P4 from the instruction to S: the levels of cycle D', ε + 2 or t*. Thread 1."
+    sby: core_pins.sby
+    task: snapshot_t1
+    cover_task: cover
+    claim: bounded
+    depth: 26
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+  - id: snapshot_t2
+    property: "P4 from the instruction to S: the levels of cycle D', ε + 2 or t*. Thread 2."
+    sby: core_pins.sby
+    task: snapshot_t2
+    cover_task: cover
+    claim: bounded
+    depth: 26
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+  - id: snapshot_t3
+    property: "P4 from the instruction to S: the levels of cycle D', ε + 2 or t*. Thread 3."
+    sby: core_pins.sby
+    task: snapshot_t3
+    cover_task: cover
+    claim: bounded
+    depth: 26
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: wait_snapshot_one_early, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 5\nmodule modus_core_inner"}
+      - {id: snapshot_one_slot_late, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 11\nmodule modus_pins_inner"}
+  - id: pins_t0
+    property: "P1 and P2 from the instruction to every pin register. Thread 0."
+    sby: core_pins.sby
+    task: pins_t0
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: pins_t1
+    property: "P1 and P2 from the instruction to every pin register. Thread 1."
+    sby: core_pins.sby
+    task: pins_t1
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: pins_t2
+    property: "P1 and P2 from the instruction to every pin register. Thread 2."
+    sby: core_pins.sby
+    task: pins_t2
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  - id: pins_t3
+    property: "P1 and P2 from the instruction to every pin register. Thread 3."
+    sby: core_pins.sby
+    task: pins_t3
+    cover_task: cover
+    claim: bounded
+    depth: 22
+    bugs:
+      - {id: delay_one_too_short, file: src/core.v, find: "module modus_core", replace: "`define PLANTED_CORE 4\nmodule modus_core_inner"}
+      - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
+      - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
+      - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
