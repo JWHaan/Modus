@@ -29,7 +29,7 @@ module tt_um_jwhaan_modus (
     end
   end
 
-  // Ports of the core. Those with a constant belong to the host link and the pin layer, which are not in the chip yet.
+  // Ports of the core. Those with a constant belong to the host link, which is not in the chip yet.
   wire pmem_en;
   wire pmem_we;
   wire [7:0] pmem_addr;
@@ -66,14 +66,16 @@ module tt_um_jwhaan_modus (
   wire [3:0] act_drive;
   wire snap_valid;
   wire [3:0] snap_age;
-  wire [3:0] snap = 4'd0;
+  wire [3:0] snap;
   wire [1:0] look_lane;
-  wire [12:0] look = 13'h1fff;
+  wire [12:0] look;
   wire cfg_valid;
   wire [2:0] cfg_reg;
   wire [4:0] cfg_data;
-  wire cfg_refused = 1'b0;
+  wire cfg_refused;
   wire [3:0] stop;
+  wire host_miso = 1'b1;
+  wire [2:0] host_pins;
   wire tr_valid;
   wire tr_first;
   wire tr_last;
@@ -160,15 +162,37 @@ module tt_um_jwhaan_modus (
       .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0),
       .A_BIST_ADDR(8'd0), .A_BIST_DIN(16'd0), .A_BIST_BM(16'd0));
 
-  // The pins at rest, until the pin layer drives them.
-  assign uo_out  = 8'hff;
-  assign uio_out = 8'h00;
-  assign uio_oe  = 8'h00;
+  modus_pins u_pins (
+      .clk(clk),
+      .rst_n(ready),
+      .ui_in(ui_in),
+      .uio_in(uio_in),
+      .uo_out(uo_out),
+      .uio_out(uio_out),
+      .uio_oe(uio_oe),
+      .host_miso(host_miso),
+      .host_pins(host_pins),
+      .x_thread(x_thread),
+      .act_valid(act_valid),
+      .act_delay(act_delay),
+      .act_touch(act_touch),
+      .act_level(act_level),
+      .act_drive(act_drive),
+      .snap_valid(snap_valid),
+      .snap_age(snap_age),
+      .snap(snap),
+      .look_lane(look_lane),
+      .look(look),
+      .cfg_valid(cfg_valid),
+      .cfg_reg(cfg_reg),
+      .cfg_data(cfg_data),
+      .cfg_refused(cfg_refused),
+      .stop(stop)
+  );
 
   wire _unused = &{
-      rxq_word, stat, halted, pmem_done, pmem_word, dmem_done, dmem_word, x_thread, act_valid, act_delay,
-      act_touch, act_level, act_drive, snap_valid, snap_age, look_lane, cfg_valid, cfg_reg, cfg_data, stop,
+      rxq_word, stat, halted, pmem_done, pmem_word, dmem_done, dmem_word, host_pins,
       tr_valid, tr_first, tr_last, tr_pc, tr_word, tr_faults, tr_d, tr_we, tr_rd, tr_data, tr_ld_we,
-      tr_ld_data, ui_in, uio_in, ena, 1'b0};
+      tr_ld_data, ena, 1'b0};
 
 endmodule
