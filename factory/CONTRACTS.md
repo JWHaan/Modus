@@ -168,6 +168,8 @@ are x whatever the pins do, and leaves every other register to the search. So a 
 differs. The search holds reset until nothing changes any more in this calculation, neither a fixed value nor what follows a
 pin: one cycle in most designs, more if a value or a strap pin passes through several registers.
 
+A bit that the source leaves undefined, such as one past the end of a register, is 0 in both copies.
+
 A mutant that Yosys cannot make is an `error` (`MUTANT_UNREADABLE`): neither the tests nor the design can cure it.
 
 ## Test bench and scenario

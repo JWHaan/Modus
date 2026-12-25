@@ -157,6 +157,23 @@ def test_a_change_that_merging_alone_explains_is_proven_equal(tmp_path: Path) ->
     assert not mutants.proven(mutants.find("-mode const1 .* -wire never -wirebit 0 "))
 
 
+PAST_THE_END = """
+  reg [5:0] past;
+  always @(posedge clk) if (!rst_n) past <= 6'd0; else past <= {past[4:0], ui_in[0]};
+  assign uo_out = {7'd0, past[ui_in[3:1]]};"""
+
+
+def test_an_index_past_the_end_can_be_compared(tmp_path: Path) -> None:
+    """The first chip with a host link reads its history this way. The gate then failed on every such design."""
+    mutants = Mutants(tmp_path, PAST_THE_END)
+    assert mutants.difference(mutation.UNCHANGED) is None
+    assert mutants.proven(mutation.UNCHANGED)
+    for number in range(6):
+        change = mutants.find(rf"-mode inv .* -port Q -portbit {number} -wire past ")
+        assert mutants.difference(change) == mutation.DIFFERS, change
+        assert not mutants.proven(change), change
+
+
 def test_no_mutant_asks_yosys_for_a_memory_that_it_cannot_write(tmp_path: Path) -> None:
     """A memory that is read without a clock has reset pins for its output, which must stay constant."""
     mutants = Mutants(tmp_path, LOADER)

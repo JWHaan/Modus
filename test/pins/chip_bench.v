@@ -22,11 +22,11 @@ module chip_bench;
     if (!$value$plusargs("pins=%s", name)) $finish;
     pins = $fopen(name, "r");
     if (!$value$plusargs("prog=%s", name)) $finish;
-    $readmemh(name, dut.u_pmem.memory);
     got = $fscanf(pins, "%d %h %h\n", next, next_ui, next_uio);
     force dut.u_core.run = 4'd0;
     force dut.u_core.entry = 32'hc0804000;
     repeat (3) begin #5 clk = 0; #5 clk = 1; end
+    $readmemh(name, dut.u_pmem.memory);  // in reset, after clock edges: before the first one the registers of a host link are unknown, and so is its write to the memory
     #1 rst_n = 1;
     #4 clk = 0; #5 clk = 1; #5 clk = 0; #5 clk = 1;
     for (c = 0; c < cycles; c = c + 1) begin

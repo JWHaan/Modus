@@ -362,6 +362,9 @@ def _difference(ctx: Context, design: Design, work: Path, command: str) -> str |
 def _miter(ctx: Context, design: Design, work: Path, command: str, memories: str) -> None:
     """Write miter.aig: the design and the mutant after the same reset, and one output that is 1 when they differ.
 
+    An index past the end of a register reads an undefined bit, which AIGER does not have. It is 0 in both copies,
+    like the constants that the source left open.
+
     A register starts with an arbitrary value, the same in both copies. One that reset leaves unknown gets such a
     value in the first cycle after reset too. Otherwise garbage from before the reset would pass through the
     change into that register, and be a difference that no scenario can show.
@@ -382,7 +385,7 @@ def _miter(ctx: Context, design: Design, work: Path, command: str, memories: str
     script = copies + (
         "design -copy-from gold gold\ndesign -copy-from gate gate\n"
         "miter -equiv -flatten gold gate miter\nhierarchy -top miter\nopt -full\n"
-        f"techmap\nopt -fast\ndffunmap\nsimplemap\naigmap\nwrite_aiger -zinit {work}/miter.aig\n"
+        f"techmap\nsetundef -zero\nopt -fast\ndffunmap\nsimplemap\naigmap\nwrite_aiger -zinit {work}/miter.aig\n"
     )
     yosys(ctx, work, script, YOSYS_TIMEOUT_S, "miter")
 
