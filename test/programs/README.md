@@ -16,6 +16,8 @@ specification; Han signs them with the tests. The other points name their source
 - **(W12)** One entry per thread that it uses. Every `LDW ... in` holds k * BIT / 2, rounded down, with k from 1 to 24.
 - **(W12)** The echo of a byte: its start bit falls exactly 12 bit times after the start edge of the received frame, or directly at the end of the stop bit of the echo before, if that is later.
 - A pulse that is over before the middle of the start bit and a byte whose stop bit is 0 are dropped (isa.md section 8.1).
+- **(W12)** At most 6 bytes wait for their echo, not counting the one that is being sent. If 6 wait in the middle of the last data bit of another byte, that byte is dropped without a sign to the host, and the 6 are still sent.
+  The tests leave 40 cycles before and 80 after that point free of the start of an echo, because there the answer depends on the program.
 - **(W12)** What the program does with the FIFOs is its own choice. The host writes no `TX` and reads no `RX`.
 
 ## `spi.asm`
@@ -40,4 +42,6 @@ specification; Han signs them with the tests. The other points name their source
 
 ## What these tests do not cover
 
-- `uart.asm`, echoes that are less than 2 bit times apart but not directly after each other. Only `w12_uart_slow_sender.yaml` has such pauses, at 521 cycles per bit. At faster rates nothing checks them.
+- `uart.asm`, a full queue at other rates than 521 cycles per bit, and in the RTL: `test_full_queue` runs in the model only.
+- `uart.asm`, echoes that are less than 2 bit times apart: `test_short_pauses` runs them in the model at 8 rates, not at every rate, and not in the RTL. There, only
+  `w12_uart_slow_sender.yaml` has such pauses, at 521 cycles per bit.
