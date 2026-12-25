@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "source_sha256": "7e8d3ca0f991b7bca44b8c1ce2adf109693db286c7a88c99a88c9305f36f9df7",
+  "hex_sha256": "4888ff7121e2ceec1b1cc923be2dc3eb787cf216a9b5c2044dd049887990ad82",
+  "clock_hz": 60000000,
+  "base": 0,
+  "words": 85,
+  "threads": [
+    {
+      "thread": 0, "entry": 0,
+      "pins": ["uo4"],
+      "events": [
+        {"line": 33, "address": 7, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 46, "address": 20, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 54, "address": 28, "instruction": "OUT", "start_lag_max": -30, "spare_cycles": 28},
+        {"line": 66, "address": 40, "instruction": "SET", "start_lag_max": -14, "spare_cycles": 12},
+        {"line": 69, "address": 43, "instruction": "SET", "start_lag_max": -42, "spare_cycles": 40}
+      ],
+      "patches": [
+        {"register": "A", "address": 2, "value": 521, "low": 60, "high": 521, "least": 48},
+        {"register": "B", "address": 4, "value": 5210, "low": 600, "high": 5210, "least": 0}
+      ]
+    },
+    {
+      "thread": 1, "entry": 45,
+      "pins": [],
+      "events": [
+        {"line": 81, "address": 56, "instruction": "WAIT", "start_lag_max": -4, "spare_cycles": 17},
+        {"line": 82, "address": 57, "instruction": "WAIT", "start_lag_max": 9, "spare_cycles": 4},
+        {"line": 85, "address": 60, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 90, "address": 65, "instruction": "SET", "start_lag_max": -42, "spare_cycles": 40},
+        {"line": 102, "address": 77, "instruction": "SET", "start_lag_max": -14, "spare_cycles": 12},
+        {"line": 108, "address": 83, "instruction": "WAIT", "start_lag_max": 10, "spare_cycles": 3}
+      ],
+      "patches": [
+        {"register": "A", "address": 49, "value": 521, "low": 60, "high": 521, "least": 48},
+        {"register": "B", "address": 51, "value": 260, "low": 30, "high": 260, "least": 28},
+        {"register": "r2", "address": 53, "value": 6252, "low": 720, "high": 6252, "least": null}
+      ]
+    }
+  ]
+}
