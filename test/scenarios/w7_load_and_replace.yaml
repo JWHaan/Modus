@@ -1,0 +1,46 @@
+# "A program loads through pins and runs; a second program, loaded later without a reset, runs as well."
+# First the UART of isa.md section 8.1 with BIT = 60, then at the same addresses the SPI controller of section 8.2, mode 0, H = 15.
+# The words of both files are the listings; in the first, the three LDW hold 60, 60 and 30, which their ranges allow.
+name: w7_load_and_replace
+package: W7
+testbench: test.tb.loader
+max_cycles: 28612
+plusargs:
+  tap: 1
+  host: "load test/scenarios/w7_uart_60.hex @0; write 0x14 0; write 0x15 0x11; write 1 3; tx 0 0x55 0xA3 0x0F; wait 900; read 0x1D 2; read 0x10 1; read 0x11 1; write 1 0; load test/scenarios/w7_spi.hex @0; read 4 1; write 4 0; read 5 3; tx 0 0xA5 0x3C; write 1 1; wait 700; read 0x1C 2; read 0x10 1; read 2 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 60, bytes: [0x9C, 0x31], delay_cycles: 12092}}  # after thread 1 has started
+  - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0x96, 0x0B]}}
+checks:
+  - id: first_program
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # The first word for TX has its last edge in cycle 12368 and can be seen from 12372 on. The loop looks in every slot of thread 0, NOW 8 follows 4 cycles later:
+    # the start bit is in cycle 12384. The oracle counts from the end of reset at the pin, 2 cycles earlier. The other words arrive during the first frame.
+    config: {cycles_per_bit: 60, idle_cycles: [12386, 0, 0]}
+    expect: {bytes: [0x55, 0xA3, 0x0F]}
+  - id: second_program
+    protocol: spi
+    pins: {cs: "uio[0]", mosi: "uio[1]", miso: "uio[2]", sck: "uio[3]"}
+    settle_cycles: 25914  # the pins are released until the first SET, in cycle 25912, and are then driven for ever
+    # TX was filled before the start. The edge that sets RUN is in 25860, the first slot in 25868. The second NOW 8 is the 13th instruction, in 25916: CS falls in 25924. The other times are H.
+    config: {mode: 0, half_period_cycles: 15, min_setup_cycles: 13, min_hold_cycles: 15, idle_cycles: [25926], lead_cycles: 15, lag_cycles: 15, first_data_cycles: 0}
+    expect: {frames: [{mosi: [0xA5, 0x3C], miso: [0x96, 0x0B]}]}
+  - id: host_reads  # each word: 8 dummy bits, then 16 bits. HMISO moves 4 cycles after the falling edge (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x9C, 0xFF, 0x00, 0x31]}  # RX of thread 1: what the sender sent
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1
+        - {miso: [0xFF, 0xFF, 0x00, 0x17]}  # PPTR after 23 words: the program
+        - {miso: [0xFF, 0xFF, 0x30, 0x19, 0xFF, 0x35, 0x0A, 0xFF, 0x32, 0x1B]}  # PDATA
+        - {miso: [0xFF, 0xFF, 0x00, 0x96, 0xFF, 0x00, 0x0B]}  # RX of thread 0: what the target sent
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR
+  - id: others  # architecture.md section 5.2: uo pins without an owner rest at 1
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]"]}
+    config: {level: 1}
