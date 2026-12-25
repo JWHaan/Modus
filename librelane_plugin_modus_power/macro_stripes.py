@@ -17,7 +17,6 @@ Words used here:
 
 import re
 from collections import defaultdict
-from decimal import Decimal
 from typing import NamedTuple
 
 # Limits of Tiny Tapeout's precheck (pin_check.py, tech_data.py), in microns.
@@ -502,143 +501,19 @@ def make_plan(stripes, rails, pieces, macros, tile_pins, rules):
     return plan
 
 
-class OpenGap(NamedTuple):
-    """A gap between two supply pins where the macro's GDS was seen empty."""
-
-    macro: str  # name of the LEF macro
-    layer: str
-    y0: int  # in the macro, not turned, in nanometres
-    y1: int
-    gds_sha256: str  # of the file in which it was seen
-
-
-class Crossing(NamedTuple):
-    """Where stripe metal may cross an open gap of a placed macro."""
-
-    instance: str
-    layer: str
-    use: str  # POWER or GROUND, of the pins at both ends of the gap
-    rect: Rect  # in the tile, in nanometres
-
-
-def nanometres(text):
-    value = Decimal(str(text)) * 1000
-    if value != int(value):
-        raise GridError(f"{text} um is not a whole number of nanometres")
-    return int(value)
-
-
-def read_open_gap(text):
-    words = text.split()
-    if len(words) != 5 or not re.fullmatch("[0-9a-f]{64}", words[4]):
-        raise GridError(f"not an open gap: {text!r}")
-    return OpenGap(words[0], words[1], *map(nanometres, words[2:4]), words[4])
-
-
-def read_lef_supplies(text, macro, layer):
-    """Return (width, height, [(use, Rect)]) of the supply pins on a layer."""
-    body = re.search(
-        rf"^MACRO {re.escape(macro)}\s*$(.*?)^END {re.escape(macro)}\s*$",
-        text,
-        re.M | re.S,
-    )
-    size = body and re.search(r"^\s*SIZE (\S+) BY (\S+) ;", body[1], re.M)
-    if not size:
-        raise GridError(f"the LEF has no macro {macro} with a size")
-    supplies = []
-    for pin in re.finditer(r"^\s*PIN (\S+)\s*$(.*?)^\s*END \1\s*$", body[1], re.M | re.S):
-        use = re.search(r"^\s*USE (POWER|GROUND) ;", pin[2], re.M)
-        here = None
-        for line in pin[2].splitlines() if use else []:
-            words = line.split()
-            if words[:1] == ["LAYER"]:
-                here = words[1]
-            elif words[:1] == ["RECT"] and here == layer:
-                supplies.append((use[1], Rect(*map(nanometres, words[1:5]))))
-    return nanometres(size[1]), nanometres(size[2]), supplies
-
-
-def find_crossings(gap, lef, instances):
-    """Return every Crossing that an open gap allows.
-
-    `instances` is a list of (name, x, y, orientation), the places in microns.
-    A gap that the LEF does not show is an error: then the list is out of date.
-    """
-    width, height, supplies = read_lef_supplies(lef, gap.macro, gap.layer)
-    columns = defaultdict(list)
-    for use, rect in supplies:
-        columns[use, rect.x0, rect.x1].append(rect)
-    holes = []
-    for (use, x0, x1), rects in columns.items():
-        rects.sort(key=lambda rect: rect.y0)
-        for low, high in zip(rects, rects[1:]):
-            if (low.y1, high.y0) == (gap.y0, gap.y1):
-                holes.append((use, Rect(x0, gap.y0, x1, gap.y1)))
-    if not holes:
-        raise GridError(f"the LEF of {gap.macro} has no supply gap at {gap[2:4]}")
-    turns = {"N": "R0", "R0": "R0", "FS": "MX", "MX": "MX"}
-    return [
-        Crossing(
-            name,
-            gap.layer,
-            use,
-            place(
-                rect,
-                width,
-                height,
-                nanometres(x),
-                nanometres(y),
-                turns.get(str(orient), str(orient)),
-            ),
-        )
-        for name, x, y, orient in instances
-        for use, rect in holes
-    ]
-
-
-ENTRY = re.compile(
-    r"violation type: (.*)\n"
-    r"\tsrcs:(.*)\n"
-    r"(?:\tcomment: .*\n)?"
-    r"\tbbox = \((\S+), (\S+)\) - \((\S+), (\S+)\) on Layer (\S+)\n?"
-)
-
-
-def is_crossing(entry, net, use, crossings):
-    """True if an entry of the report is stripe metal in an open gap."""
-    match = ENTRY.fullmatch(entry)
-    if not match or match[1] != "Shorts":
-        return False
-    box = Rect(*map(nanometres, match.group(3, 4, 5, 6)))
-    return any(
-        match[2].split() == [f"net:{net}", f"inst:{crossing.instance}"]
-        and match[7] == crossing.layer
-        and use == crossing.use
-        and crossing.rect.x0 <= box.x0 < box.x1 <= crossing.rect.x1
-        and crossing.rect.y0 <= box.y0 < box.y1 <= crossing.rect.y1
-        for crossing in crossings
-    )
-
-
-def count_violations(net, status, report, use=None, crossings=()):
-    """Return (faults, crossings) that OpenROAD's grid check found on a net.
+def count_violations(net, status, report):
+    """Return how many faults OpenROAD's grid check found on a net.
 
     `status` is what check_grid.tcl wrote after the check came back, `report`
     is the text of OpenROAD's own error file. Both must agree. If they do
-    not, nothing was measured and the step must fail.
-
-    OpenROAD calls it a short when a stripe crosses an open gap, because the
-    LEF marks the whole macro between its pins as blocked. Such an entry is
-    counted apart. Everything else is a fault, also what cannot be read.
+    not, nothing was measured and the step must fail. No fault is forgiven.
     """
     count = sum("bbox =" in line for line in report.splitlines())
-    entries = re.split(r"^(?=violation type:)", report, flags=re.M)
-    crossed = sum(is_crossing(entry, net, use, crossings) for entry in entries)
     status = status.strip()
     if status == "connected" and not report.strip():
-        return 0, 0
+        return 0
     if status.startswith("failed") and count > 0:
-        return count - crossed, crossed
+        return count
     raise GridError(
         f"the grid check of {net} gave no clear result: status {status!r}, "
         f"{count} entries in its report"

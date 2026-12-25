@@ -3,11 +3,12 @@
 """LibreLane plugin: power hard macros from a single layer of stripes.
 
 Modus.PowerMacros draws the stripes, Modus.CheckPowerGrid then measures the
-finished grid. Both are placed in the flow by config.json, see
-config_fragment.json.
+finished grid. Modus.CompareMagicErrors holds Magic's report against the
+errors that are known inside the memories. All are placed in the flow by
+config.json, see config_fragment.json.
 """
 
-import hashlib
+import glob
 import os
 from decimal import Decimal
 
@@ -22,11 +23,12 @@ from librelane.steps import (
     StepException,
 )
 
-from . import macro_stripes
+from . import known_errors, macro_stripes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 METRIC = "design__power_grid_violation__count"
-CROSSINGS = "design__power_grid_open_gap_crossing__count"
+MAGIC = "magic__drc_error__count"
+KNOWN_ERRORS = os.path.join(HERE, "known_magic_errors.rpt")
 
 
 def borrow(step, *names):
@@ -110,60 +112,19 @@ class CheckPowerGrid(OpenROADStep):
 
     outputs = []
 
-    config_vars = OpenROADStep.config_vars + [
-        Variable(
-            "MACRO_POWER_OPEN_GAPS",
-            list[str] | None,
-            "Gaps between two supply pins of a macro that stripes may cross, because the macro's GDS has no metal there. Each is 'macro layer y0 y1 sha256': the height inside the macro in microns, and the checksum of the GDS that was looked at.",
-        ),
-    ]
-
     def get_script_path(self):
         return os.path.join(HERE, "check_grid.tcl")
-
-    def find_crossings(self):
-        found = []
-        for text in self.config["MACRO_POWER_OPEN_GAPS"] or []:
-            gap = macro_stripes.read_open_gap(text)
-            macro = (self.config["MACROS"] or {}).get(gap.macro)
-            if macro is None or len(macro.gds) != 1 or len(macro.lef) != 1:
-                raise macro_stripes.GridError(
-                    f"{gap.macro} is not a macro with one GDS and one LEF"
-                )
-            with open(macro.gds[0], "rb") as file:
-                if hashlib.sha256(file.read()).hexdigest() != gap.gds_sha256:
-                    raise macro_stripes.GridError(
-                        f"the GDS of {gap.macro} is not the one that was looked at"
-                    )
-            places = []
-            for name, instance in macro.instances.items():
-                if instance.location is None or instance.orientation is None:
-                    raise macro_stripes.GridError(f"{name} has no fixed place")
-                orient = getattr(
-                    instance.orientation, "value", instance.orientation
-                )
-                places.append((name, *instance.location, orient))
-            with open(macro.lef[0], encoding="utf8") as file:
-                found += macro_stripes.find_crossings(gap, file.read(), places)
-        return found
 
     def run(self, state_in, **kwargs):
         views, metrics = super().run(state_in, **kwargs)
         power, ground = supply_nets(self.config)
-        uses = [(net, "POWER") for net in power] + [(net, "GROUND") for net in ground]
-        metrics[CROSSINGS] = 0
         try:
-            crossings = self.find_crossings()
-            for net, use in uses:
-                faults, crossed = macro_stripes.count_violations(
+            for net in [*power, *ground]:
+                metrics[f"{METRIC}__net:{net}"] = macro_stripes.count_violations(
                     net,
                     self.read(f"{net}-grid-status.txt"),
                     self.read(f"{net}-grid-errors.rpt"),
-                    use,
-                    crossings,
                 )
-                metrics[f"{METRIC}__net:{net}"] = faults
-                metrics[CROSSINGS] += crossed
         except (OSError, UnicodeError, macro_stripes.GridError) as error:
             raise StepException(f"{self.id}: {error}") from error
         return views, aggregate_metrics(metrics, {METRIC: (0, sum)})
@@ -171,3 +132,54 @@ class CheckPowerGrid(OpenROADStep):
     def read(self, name):
         with open(os.path.join(self.step_dir, name), encoding="utf8") as file:
             return file.read()
+
+
+@Step.factory.register()
+class CompareMagicErrors(Step):
+    """
+    Compares the report of Magic.DRC with known_magic_errors.rpt, the errors
+    inside the two memories. Runs right after Magic.DRC and replaces its count
+    by the number of differences: errors that the list does not have, and
+    places of the list without an error. LibreLane's own checker comes next
+    and fails if that is not 0.
+    """
+
+    id = "Modus.CompareMagicErrors"
+    name = "Compare Magic Errors"
+
+    inputs = []
+    outputs = []
+
+    def run(self, state_in, **kwargs):
+        try:
+            with open(self.find_report(), encoding="utf8") as file:
+                report = file.read()
+            with open(KNOWN_ERRORS, encoding="utf8") as file:
+                known = file.read()
+            total = known_errors.read_report(report)[2]
+            if state_in.metrics.get(MAGIC) != total:
+                raise known_errors.ReportError(
+                    f"Magic.DRC counted {state_in.metrics.get(MAGIC)} boxes, its report has {total}"
+                )
+            new, missing = known_errors.compare(report, known)
+        except (OSError, UnicodeError, known_errors.ReportError) as error:
+            raise StepException(f"{self.id}: {error}") from error
+        with open(os.path.join(self.step_dir, "differences.txt"), "w", encoding="utf8") as file:
+            for kind, found in (("new", new), ("missing", missing)):
+                for rule, box in found:
+                    place = " ".join(f"{value / 1000:.3f}" for value in box)
+                    file.write(f"{kind}: {place} um: {rule}\n")
+        return {}, {
+            MAGIC: len(new) + len(missing),
+            f"{MAGIC}__all": total,
+            f"{MAGIC}__new": len(new),
+            f"{MAGIC}__missing": len(missing),
+        }
+
+    def find_report(self):
+        """The one report of Magic.DRC in this run of the flow."""
+        run_dir = os.path.dirname(os.path.abspath(self.step_dir))
+        found = glob.glob(os.path.join(glob.escape(run_dir), "*-magic-drc", "reports", "drc.magic.rpt"))
+        if len(found) != 1:
+            raise known_errors.ReportError(f"expected one report of Magic.DRC, found {len(found)}")
+        return found[0]

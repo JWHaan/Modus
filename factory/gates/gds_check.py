@@ -2,7 +2,8 @@
 
 The file has two columns, Metric and Value, and is written by LibreLane. The Tiny Tapeout flow runs
 the foundry's design rules in the separate `precheck` job, which is the authority on them. LibreLane's
-own Magic and KLayout counts are checked when present; designs with SRAM macros switch them off.
+own Magic count must be there and 0: Modus.CompareMagicErrors has replaced it by the number of differences
+from the signed list of errors inside the memories. Its KLayout count is checked when present.
 """
 from __future__ import annotations
 
@@ -22,12 +23,13 @@ ZERO = {
     "design__max_slew_violation__count": "SLEW_VIOLATIONS",
     "design__max_cap_violation__count": "CAPACITANCE_VIOLATIONS",
     "design__power_grid_violation__count": "POWER_GRID_VIOLATIONS",
+    "magic__drc_error__count": "DRC_ERRORS",
 }
-OPTIONAL_DRC = ("magic__drc_error__count", "klayout__drc_error__count")
+OPTIONAL_DRC = ("klayout__drc_error__count",)
 CELLS = "design__instance__count__stdcell"
 UTILISATION = "design__instance__utilization"
-# Places where a stripe crosses a gap of a macro that its GDS shows to be empty (librelane_plugin_modus_power). Only reported.
-CROSSINGS = "design__power_grid_open_gap_crossing__count"
+# All boxes in Magic's report, known or not. Only reported.
+MAGIC_ALL = "magic__drc_error__count__all"
 
 
 @gate
@@ -73,8 +75,8 @@ def run(ctx: Context, report: Report) -> list[Finding]:
 
     cells, utilisation = number(CELLS), number(UTILISATION)
     report.metrics.update(cells=cells, utilisation=utilisation)
-    if CROSSINGS in values:
-        report.metrics["open_gap_crossings"] = number(CROSSINGS)
+    if MAGIC_ALL in values:
+        report.metrics["magic_boxes"] = number(MAGIC_ALL)
     if cells is not None and not 0 < cells <= chip["max_cells"]:
         message = f"{cells:g} standard cells, allowed are 1 to {chip['max_cells']}"
         findings.append(Finding("OVER_BUDGET", message, name, expected=chip["max_cells"], actual=cells))

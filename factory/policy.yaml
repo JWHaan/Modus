@@ -66,17 +66,19 @@ chip:
   macros:
     RM_IHPSG13_1P_256x16_c2_bm_bist:
       area_um2: 28127
-      # The only files that src/config.json may name for it. They come from the PDK, never from src/.
-      # Same paths as in TinyTapeout/ttihp-cmos5l-sram-example.
+      # The only files that src/config.json may name for it, never from src/. The LEF is the PDK's with 16 strips of
+      # Metal4 opened where the GDS has no metal; its head says which. The others come from the PDK, with the same
+      # paths as in TinyTapeout/ttihp-cmos5l-sram-example.
       views:
         gds: ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"]
-        lef: ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"]
+        lef: ["dir::../librelane_plugin_modus_power/RM_IHPSG13_1P_256x16_c2_bm_bist_open.lef"]
         lib:
           "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"]
           "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"]
           "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
   min_setup_slack_ns: 0.0
-  min_hold_slack_ns: 0.0
+  # More than 0, because no clock speed repairs a finished chip that fails hold. Build 3 had 0.04.
+  min_hold_slack_ns: 0.1
 
 flow:
   # Settings in src/config.json that a builder may change, and the values it may give them. Everything
@@ -86,8 +88,8 @@ flow:
   free:
     CLOCK_PERIOD: {min: 5}
     PL_TARGET_DENSITY_PCT: {min: 10, max: 100}
-    PL_RESIZER_HOLD_SLACK_MARGIN: {min: 0, max: 2}
-    PL_RESIZER_SETUP_SLACK_MARGIN: {min: 0, max: 2}
+    PL_RESIZER_HOLD_SLACK_MARGIN: {min: 0.2, max: 2}
+    PL_RESIZER_SETUP_SLACK_MARGIN: {min: 0, max: 4}
     GRT_RESIZER_HOLD_SLACK_MARGIN: {min: 0, max: 2}
     GRT_RESIZER_SETUP_SLACK_MARGIN: {min: 0, max: 2}
     GRT_DESIGN_REPAIR_RUN_GRT: {one_of: [0, 1]}
@@ -102,20 +104,18 @@ flow:
     PDN_VPITCH: {min: 10, max: 200}
     PDN_VOFFSET: {min: 0, max: 200}
     PDN_VSPACING: {min: 0.5, max: 100}
-    # The tile has one layer of power stripes, and the generator cuts them at a macro. Two steps of our own, and no
-    # others, draw them across the macros and measure the finished grid again. See librelane_plugin_modus_power/.
+    # The tile has one layer of power stripes, and the generator cuts them at a macro. Two steps of our own
+    # draw them across the macros and measure the finished grid again. A third compares Magic's errors with the signed
+    # list of those inside the memories. No other steps. See librelane_plugin_modus_power/.
     meta:
       one_of:
-        - version: 2
+        - version: 1
           flow: Classic
           substituting_steps:
             +OpenROAD.GeneratePDN: Modus.PowerMacros
             +Modus.PowerMacros: Modus.CheckPowerGrid
+            +Magic.DRC: Modus.CompareMagicErrors
     PDN_CFG: {one_of: ["dir::../librelane_plugin_modus_power/pdn_cfg.tcl"]}
-    # Where the macro's GDS, with this checksum, was seen to have no metal between two supply pins.
-    MACRO_POWER_OPEN_GAPS:
-      one_of:
-        - ["RM_IHPSG13_1P_256x16_c2_bm_bist Metal4 38.825 45.465 763ddd53d812e0400c2cb89af192a0000d7b3f27e049de93aef41a2be9b547c6"]
 
 hygiene:
   # A block named after one protocol breaks the project's hard rule on hardware.

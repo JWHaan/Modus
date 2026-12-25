@@ -83,8 +83,8 @@ ENTRY = "violation type: Unconnected shape\n\tsrcs: net:VPWR\n\tbbox = (1, 2) - 
 
 
 def test_count_violations():
-    assert ms.count_violations("VPWR", "connected\n", "\n") == (0, 0)
-    assert ms.count_violations("VPWR", "failed: PSM-0069", ENTRY * 3) == (3, 0)
+    assert ms.count_violations("VPWR", "connected\n", "\n") == 0
+    assert ms.count_violations("VPWR", "failed: PSM-0069", ENTRY * 3) == 3
     for status, report in [
         ("", ""),
         ("connected", ENTRY),

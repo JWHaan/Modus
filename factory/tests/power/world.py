@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Han (JWHaan)
 """A stand-in for the design at the moment pdngen has finished.
 
-Reads the real macro LEF and the real tile DEF with its own small parsers and
+Reads the macro LEF and the real tile DEF with its own small parsers and
 imitates what pdngen draws: stripes cut at the macros, rails on the rows that
 are left, and via stacks. It shares no code with macro_stripes.py.
 """
@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[3]
 SOURCES = Path(__file__).resolve().parent / "sources"
 PLUGIN = ROOT / "librelane_plugin_modus_power"
 MODULE = PLUGIN / "macro_stripes.py"
-LEF = (SOURCES / "RM_IHPSG13_1P_256x16_c2_bm_bist.lef").read_text()
+PDK_LEF = (SOURCES / "RM_IHPSG13_1P_256x16_c2_bm_bist.lef").read_text()
+LEF = (PLUGIN / "RM_IHPSG13_1P_256x16_c2_bm_bist_open.lef").read_text()  # the one that the flow uses
 DEF = (SOURCES / "tt_block_8x4_pgvdd.def").read_text()
 W, H = 236800, 118780
 PIN_NET = {"VDD!": "VPWR", "VDDARRAY!": "VPWR", "VSS!": "VGND"}
@@ -34,11 +35,11 @@ def nm(text):
     return round(float(text) * 1000)
 
 
-def read_lef():
+def read_lef(text=LEF):
     """Return ({pin: Metal4 rects}, Metal4 obstructions, {pin: Metal2 rects})."""
     supply, blocked, signal = {}, [], {}
     owner = layer = None
-    for line in LEF.splitlines():
+    for line in text.splitlines():
         words = line.split()
         if not words:
             continue

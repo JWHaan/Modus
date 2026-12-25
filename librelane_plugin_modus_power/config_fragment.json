@@ -1,11 +1,12 @@
 {
   "//": "Settings for src/config.json that place and power the two memories. LibreLane loads the plugin because Tiny Tapeout starts it from the repository root.",
   "meta": {
-    "version": 2,
+    "version": 1,
     "flow": "Classic",
     "substituting_steps": {
       "+OpenROAD.GeneratePDN": "Modus.PowerMacros",
-      "+Modus.PowerMacros": "Modus.CheckPowerGrid"
+      "+Modus.PowerMacros": "Modus.CheckPowerGrid",
+      "+Magic.DRC": "Modus.CompareMagicErrors"
     }
   },
 
@@ -20,12 +21,15 @@
     "u_dmem VPWR VGND VDDARRAY! VSS!"
   ],
 
-  "//": "Metal4 of this GDS was looked at on 25 Dec 2026: these gaps between VDD! and VDDARRAY! are empty.",
-  "MACRO_POWER_OPEN_GAPS": [
-    "RM_IHPSG13_1P_256x16_c2_bm_bist Metal4 38.825 45.465 763ddd53d812e0400c2cb89af192a0000d7b3f27e049de93aef41a2be9b547c6"
-  ],
+  "//": "Hold: build 3 asked for 0.1 ns and kept 0.04 ns after routing. A chip that fails hold fails at every clock speed.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.25,
 
-  "//": "Side by side at the bottom edge, signal pins up.",
+  "//": "Setup: with 2 ns the repair found nothing to do in build 3, and the long chains of weak buffers behind the thread number stayed.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 3,
+  "PL_TARGET_DENSITY_PCT": 75,
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
+
+  "//": "Side by side at the bottom edge, signal pins up. known_magic_errors.rpt holds for exactly these two places. The LEF is ours: open where the GDS has no Metal4.",
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
       "instances": {
@@ -33,7 +37,7 @@
         "u_dmem": {"location": [486.72, 3.78], "orientation": "FS"}
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
-      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
+      "lef": ["dir::../librelane_plugin_modus_power/RM_IHPSG13_1P_256x16_c2_bm_bist_open.lef"],
       "lib": {
         "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"],
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"],

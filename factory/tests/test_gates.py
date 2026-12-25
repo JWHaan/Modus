@@ -542,7 +542,6 @@ PLACED = {"memory": {"location": [10.5, 20], "orientation": "N"}}
 FREE = env.policy()["flow"]["free"]
 META = FREE["meta"]["one_of"][0]
 STEPS = META["substituting_steps"]
-GAPS = FREE["MACRO_POWER_OPEN_GAPS"]["one_of"][0]
 POWER = flow._load((env.REPO / "librelane_plugin_modus_power" / "config_fragment.json").read_text())[0]
 
 
@@ -567,8 +566,13 @@ POWER = flow._load((env.REPO / "librelane_plugin_modus_power" / "config_fragment
     ({"meta": {**META, "substituting_steps": {"+OpenROAD.GeneratePDN": "Modus.PowerMacros"}}}, "FLOW_VALUE"),
     ({"meta": {**META, "substituting_steps": {**STEPS, "+OpenROAD.GeneratePDN": "Mine.Step"}}}, "FLOW_VALUE"),
     ({"PDN_CFG": "dir::pdn_cfg.tcl"}, "FLOW_VALUE"),
-    ({"MACRO_POWER_OPEN_GAPS": [*GAPS, GAPS[0].replace("38.825", "0")]}, "FLOW_VALUE"),
-    ({"MACRO_POWER_OPEN_GAPS": [GAPS[0].replace("38.825", "0")]}, "FLOW_VALUE"),
+    ({"meta": {**META, "version": 2}}, "FLOW_VALUE"),
+    ({"meta": {**META, "substituting_steps": {k: v for k, v in STEPS.items() if k != "+Magic.DRC"}}}, "FLOW_VALUE"),
+    ({"RUN_MAGIC_DRC": 0}, "FLOW_SETTING"),
+    ({"ERROR_ON_MAGIC_DRC": 0}, "FLOW_SETTING"),
+    ({"MAGIC_DRC_MAGLEFS": ["dir::memory.mag"]}, "FLOW_SETTING"),
+    ({"MACRO_POWER_OPEN_GAPS": []}, "FLOW_SETTING"),
+    ({"PL_RESIZER_HOLD_SLACK_MARGIN": 0.19}, "FLOW_VALUE"),
     ({"MACRO_POWER_MAX_GAP": 500}, "FLOW_SETTING"),
     ({"ERROR_ON_PDN_VIOLATIONS": 0}, "FLOW_SETTING"),
     ({"PL_RESIZER_ALLOW_SETUP_VIOS": 1}, "FLOW_SETTING"),
@@ -1037,11 +1041,13 @@ def test_sentence_lines() -> None:
     ("timing__setup__ws__corner:nom_slow_1p08V_125C,10.303752809280665", "timing__setup__ws__corner:nom_slow_1p08V_125C,nan", FAIL, "METRIC_UNUSABLE"),
     ("design__die__area,31318.4", "timing__hold__ws__corner:max_new_corner,-1", FAIL, "HOLD_SLACK"),
     ("magic__drc_error__count,0", "magic__drc_error__count,1", FAIL, "DRC_ERRORS"),
+    ("magic__drc_error__count,0\n", "", FAIL, "METRIC_MISSING"),
+    ("design__die__area,31318.4", "timing__hold__ws__corner:max_new_corner,0.0999", FAIL, "HOLD_SLACK"),
     ("design__die__area,31318.4", "klayout__drc_error__count,3", FAIL, "DRC_ERRORS"),
     ("route__drc_errors,0", "route__drc_errors,7", FAIL, "DRC_ERRORS"),
     ("antenna__violating__nets,0", "antenna__violating__nets,1", FAIL, "ANTENNA_VIOLATIONS"),
     ("antenna__violating__nets,0\n", "", FAIL, "METRIC_MISSING"),
-    ("design__die__area,31318.4", "design__power_grid_open_gap_crossing__count,x", FAIL, "METRIC_UNUSABLE"),
+    ("design__die__area,31318.4", "magic__drc_error__count__all,x", FAIL, "METRIC_UNUSABLE"),
     ("count__stdcell,95", "count__stdcell,32001", FAIL, "OVER_BUDGET"),
     ("count__stdcell,95", "count__stdcell,0", FAIL, "OVER_BUDGET"),
     ("instance__utilization,0.0302175", "instance__utilization,1.2", FAIL, "UTILISATION"),
@@ -1056,17 +1062,17 @@ def test_gds_check(tmp_path: Path, find: str, replace: str, status: str, code: s
     assert gate("gds_check", ctx) == (status, [code])
 
 
-def test_gds_check_reports_open_gap_crossings(tmp_path: Path) -> None:
-    """They are no fault, but a real one beside them still is."""
-    text = (FIXTURES / "gds" / "metrics.csv").read_text() + "design__power_grid_open_gap_crossing__count,20\n"
+def test_gds_check_reports_all_magic_boxes(tmp_path: Path) -> None:
+    """The known ones are no fault, but one difference from the list is."""
+    text = (FIXTURES / "gds" / "metrics.csv").read_text() + "magic__drc_error__count__all,58587\n"
     ctx = Context(tmp_path, tmp_path / "out", env.policy(), None, {"metrics": "metrics.csv"})
     (tmp_path / "metrics.csv").write_text(text)
     (result,) = run_gates(["gds_check"], ctx)
-    assert (result.status, result.metrics["open_gap_crossings"]) == (PASS, 20)
-    old = "design__power_grid_violation__count,0"
+    assert (result.status, result.metrics["magic_boxes"]) == (PASS, 58587)
+    old = "magic__drc_error__count,0"
     assert text.count(old) == 1
     (tmp_path / "metrics.csv").write_text(text.replace(old, old[:-1] + "1"))
-    assert gate("gds_check", ctx) == (FAIL, ["POWER_GRID_VIOLATIONS"])
+    assert gate("gds_check", ctx) == (FAIL, ["DRC_ERRORS"])
 
 
 def test_gds_check_without_a_report(tmp_path: Path) -> None:

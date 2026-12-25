@@ -141,7 +141,7 @@ def plugin(monkeypatch, tmp_path):
     steps.Odb = SimpleNamespace(ApplyDEFTemplate=source)
     steps.OpenROAD = SimpleNamespace(GeneratePDN=source)
     steps.OdbpyStep = steps.OpenROADStep = Base
-    steps.Step = SimpleNamespace(factory=SimpleNamespace(register=lambda: lambda c: c))
+    steps.Step = type("Step", (Base,), {"factory": SimpleNamespace(register=lambda: lambda c: c)})
     steps.StepException = type("StepException", (Exception,), {})
     monkeypatch.setitem(sys.modules, "librelane", ModuleType("librelane"))
     for name, module in (("common", common), ("config", config), ("steps", steps)):
@@ -149,7 +149,7 @@ def plugin(monkeypatch, tmp_path):
     return import_file(PLUGIN / "__init__.py", "librelane_plugin_modus_power")
 
 
-CONFIG = {"MACROS": {}, "MACRO_POWER_OPEN_GAPS": None, "VDD_NETS": None, "GND_NETS": None, "VDD_PIN": "VPWR", "GND_PIN": "VGND"}
+CONFIG = {"MACROS": {}, "VDD_NETS": None, "GND_NETS": None, "VDD_PIN": "VPWR", "GND_PIN": "VGND"}
 
 
 def test_command_line(plugin):
@@ -186,7 +186,6 @@ def test_metric_is_measured(plugin, tmp_path):
         f"{metric}__net:VPWR": 2,
         f"{metric}__net:VGND": 0,
         metric: 2,
-        "design__power_grid_open_gap_crossing__count": 0,
     }
     (tmp_path / "VGND-grid-errors.rpt").unlink()
     with pytest.raises(plugin.StepException):
@@ -270,9 +269,9 @@ def test_config_fragment():
 def test_policy_allows_these_steps_and_nobody_may_change_them(plugin):
     policy = env.policy()
     meta = policy["flow"]["free"]["meta"]["one_of"]
-    steps = [plugin.PowerMacros.id, plugin.CheckPowerGrid.id]
+    steps = [plugin.PowerMacros.id, plugin.CheckPowerGrid.id, plugin.CompareMagicErrors.id]
     assert [list(m["substituting_steps"].items()) for m in meta] == [
-        [("+OpenROAD.GeneratePDN", steps[0]), ("+" + steps[0], steps[1])]
+        [("+OpenROAD.GeneratePDN", steps[0]), ("+" + steps[0], steps[1]), ("+Magic.DRC", steps[2])]
     ]
     for path in PLUGIN.iterdir():
         assert covers(policy["protected"], f"{PLUGIN.name}/{path.name}", folded=True)
