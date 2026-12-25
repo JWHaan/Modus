@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from factory import calibrate, env, gates
-from factory.gates import Context, acceptance, claims, common, mutation, run_gates, sim, spec
+from factory.gates import Context, acceptance, claims, common, flow, mutation, run_gates, sim, spec
 from factory.gates.common import GateError, Report
 from factory.result import ERROR, FAIL, PASS, GateResult
 
@@ -539,6 +539,11 @@ def test_every_module_is_part_of_the_chip(tmp_path: Path) -> None:
 
 VIEWS = env.policy()["chip"]["macros"][MACRO]["views"]
 PLACED = {"memory": {"location": [10.5, 20], "orientation": "N"}}
+FREE = env.policy()["flow"]["free"]
+META = FREE["meta"]["one_of"][0]
+STEPS = META["substituting_steps"]
+GAPS = FREE["MACRO_POWER_OPEN_GAPS"]["one_of"][0]
+POWER = flow._load((env.REPO / "librelane_plugin_modus_power" / "config_fragment.json").read_text())[0]
 
 
 @pytest.mark.parametrize("changes, code", [
@@ -556,6 +561,16 @@ PLACED = {"memory": {"location": [10.5, 20], "orientation": "N"}}
     ({"PL_TARGET_DENSITY_PCT": True}, "FLOW_VALUE"),
     ({"SYNTH_STRATEGY": "NONE"}, "FLOW_VALUE"),
     ({"PDN_MACRO_CONNECTIONS": ["memory VPWR VGND A B; exec x"]}, "FLOW_VALUE"),
+    (POWER, None),
+    ({"meta": {**META, "flow": "SynthesisExploration"}}, "FLOW_VALUE"),
+    ({"meta": {**META, "substituting_steps": {**STEPS, "Checker.TrDRC": None}}}, "FLOW_VALUE"),
+    ({"meta": {**META, "substituting_steps": {"+OpenROAD.GeneratePDN": "Modus.PowerMacros"}}}, "FLOW_VALUE"),
+    ({"meta": {**META, "substituting_steps": {**STEPS, "+OpenROAD.GeneratePDN": "Mine.Step"}}}, "FLOW_VALUE"),
+    ({"PDN_CFG": "dir::pdn_cfg.tcl"}, "FLOW_VALUE"),
+    ({"MACRO_POWER_OPEN_GAPS": [*GAPS, GAPS[0].replace("38.825", "0")]}, "FLOW_VALUE"),
+    ({"MACRO_POWER_OPEN_GAPS": [GAPS[0].replace("38.825", "0")]}, "FLOW_VALUE"),
+    ({"MACRO_POWER_MAX_GAP": 500}, "FLOW_SETTING"),
+    ({"ERROR_ON_PDN_VIOLATIONS": 0}, "FLOW_SETTING"),
     ({"PL_RESIZER_ALLOW_SETUP_VIOS": 1}, "FLOW_SETTING"),
     ({"PL_RESIZER_pdk::*_SLACK_MARGIN": 0}, "FLOW_SETTING"),
 ])  # fmt: skip
@@ -1026,6 +1041,7 @@ def test_sentence_lines() -> None:
     ("route__drc_errors,0", "route__drc_errors,7", FAIL, "DRC_ERRORS"),
     ("antenna__violating__nets,0", "antenna__violating__nets,1", FAIL, "ANTENNA_VIOLATIONS"),
     ("antenna__violating__nets,0\n", "", FAIL, "METRIC_MISSING"),
+    ("design__die__area,31318.4", "design__power_grid_open_gap_crossing__count,x", FAIL, "METRIC_UNUSABLE"),
     ("count__stdcell,95", "count__stdcell,32001", FAIL, "OVER_BUDGET"),
     ("count__stdcell,95", "count__stdcell,0", FAIL, "OVER_BUDGET"),
     ("instance__utilization,0.0302175", "instance__utilization,1.2", FAIL, "UTILISATION"),
@@ -1038,6 +1054,19 @@ def test_gds_check(tmp_path: Path, find: str, replace: str, status: str, code: s
     (tmp_path / "metrics.csv").write_text(text.replace(find, replace))
     ctx = Context(tmp_path, tmp_path / "out", copy.deepcopy(env.policy()), None, {"metrics": "metrics.csv"})
     assert gate("gds_check", ctx) == (status, [code])
+
+
+def test_gds_check_reports_open_gap_crossings(tmp_path: Path) -> None:
+    """They are no fault, but a real one beside them still is."""
+    text = (FIXTURES / "gds" / "metrics.csv").read_text() + "design__power_grid_open_gap_crossing__count,20\n"
+    ctx = Context(tmp_path, tmp_path / "out", env.policy(), None, {"metrics": "metrics.csv"})
+    (tmp_path / "metrics.csv").write_text(text)
+    (result,) = run_gates(["gds_check"], ctx)
+    assert (result.status, result.metrics["open_gap_crossings"]) == (PASS, 20)
+    old = "design__power_grid_violation__count,0"
+    assert text.count(old) == 1
+    (tmp_path / "metrics.csv").write_text(text.replace(old, old[:-1] + "1"))
+    assert gate("gds_check", ctx) == (FAIL, ["POWER_GRID_VIOLATIONS"])
 
 
 def test_gds_check_without_a_report(tmp_path: Path) -> None:

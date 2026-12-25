@@ -112,7 +112,10 @@ packages:
     gates: [hygiene, generated, flow, lint, structure, budget, sim, formal]
     tests: []
     ci_only: [gds, precheck, gl_test, gds_check]
-    done_when: 8x4 GDS passes precheck, with positive setup and hold slack at all corners at 60 MHz.
+    done_when: >-
+      8x4 GDS passes precheck, with positive setup and hold slack at all corners at 60 MHz. The settings that place and
+      power the memories are in librelane_plugin_modus_power/config_fragment.json. The memory is declared in a file of
+      its own in src/, a copy of factory/fixtures/macros/stub/*.v without its comments, and named in info.yaml.
   W9:
     title: Formal proofs
     role: verifier

@@ -26,6 +26,8 @@ ZERO = {
 OPTIONAL_DRC = ("magic__drc_error__count", "klayout__drc_error__count")
 CELLS = "design__instance__count__stdcell"
 UTILISATION = "design__instance__utilization"
+# Places where a stripe crosses a gap of a macro that its GDS shows to be empty (librelane_plugin_modus_power). Only reported.
+CROSSINGS = "design__power_grid_open_gap_crossing__count"
 
 
 @gate
@@ -71,6 +73,8 @@ def run(ctx: Context, report: Report) -> list[Finding]:
 
     cells, utilisation = number(CELLS), number(UTILISATION)
     report.metrics.update(cells=cells, utilisation=utilisation)
+    if CROSSINGS in values:
+        report.metrics["open_gap_crossings"] = number(CROSSINGS)
     if cells is not None and not 0 < cells <= chip["max_cells"]:
         message = f"{cells:g} standard cells, allowed are 1 to {chip['max_cells']}"
         findings.append(Finding("OVER_BUDGET", message, name, expected=chip["max_cells"], actual=cells))

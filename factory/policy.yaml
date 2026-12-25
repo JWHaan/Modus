@@ -47,6 +47,10 @@ protected:
   - "**/.cargo/**"
   - "**/build.rs"
   - "**/rust-toolchain*"
+  - "librelane_plugin_*"             # runs inside the layout tool and measures the power grid
+  - "librelane_plugin_*/**"
+  - "openlane_plugin_*"              # the old name, which LibreLane still loads
+  - "openlane_plugin_*/**"
 
 chip:
   tiles: "8x4"
@@ -98,6 +102,20 @@ flow:
     PDN_VPITCH: {min: 10, max: 200}
     PDN_VOFFSET: {min: 0, max: 200}
     PDN_VSPACING: {min: 0.5, max: 100}
+    # The tile has one layer of power stripes, and the generator cuts them at a macro. Two steps of our own, and no
+    # others, draw them across the macros and measure the finished grid again. See librelane_plugin_modus_power/.
+    meta:
+      one_of:
+        - version: 2
+          flow: Classic
+          substituting_steps:
+            +OpenROAD.GeneratePDN: Modus.PowerMacros
+            +Modus.PowerMacros: Modus.CheckPowerGrid
+    PDN_CFG: {one_of: ["dir::../librelane_plugin_modus_power/pdn_cfg.tcl"]}
+    # Where the macro's GDS, with this checksum, was seen to have no metal between two supply pins.
+    MACRO_POWER_OPEN_GAPS:
+      one_of:
+        - ["RM_IHPSG13_1P_256x16_c2_bm_bist Metal4 38.825 45.465 763ddd53d812e0400c2cb89af192a0000d7b3f27e049de93aef41a2be9b547c6"]
 
 hygiene:
   # A block named after one protocol breaks the project's hard rule on hardware.

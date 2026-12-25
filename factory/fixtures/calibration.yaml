@@ -729,6 +729,14 @@ flow_memory_with_own_timing:
       replace: '"RUN_CTS": 1, "MACROS": {"RM_IHPSG13_1P_256x16_c2_bm_bist": {"gds": [], "lef": [], "lib": {"*": ["dir::fast.lib"]}, "instances": {}}},'
   gates: [flow]
   expect: {gate: flow, code: FLOW_MACRO}
+flow_power_check_left_out:
+  base: flow
+  patch:
+    - file: src/config.json
+      find: '"RUN_CTS": 1,'
+      replace: '"RUN_CTS": 1, "meta": {"version": 2, "flow": "Classic", "substituting_steps": {"+OpenROAD.GeneratePDN": "Modus.PowerMacros"}},'
+  gates: [flow]
+  expect: {gate: flow, code: FLOW_VALUE}
 flow_negative_margin:
   base: flow
   patch: [{file: src/config.json, find: '"PL_RESIZER_HOLD_SLACK_MARGIN": 0.1', replace: '"PL_RESIZER_HOLD_SLACK_MARGIN": -5'}]

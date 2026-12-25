@@ -1,0 +1,44 @@
+{
+  "//": "Settings for src/config.json that place and power the two memories. LibreLane loads the plugin because Tiny Tapeout starts it from the repository root.",
+  "meta": {
+    "version": 2,
+    "flow": "Classic",
+    "substituting_steps": {
+      "+OpenROAD.GeneratePDN": "Modus.PowerMacros",
+      "+Modus.PowerMacros": "Modus.CheckPowerGrid"
+    }
+  },
+
+  "//": "One layer of stripes and no grid for macros. The step above powers them.",
+  "PDN_CFG": "dir::../librelane_plugin_modus_power/pdn_cfg.tcl",
+
+  "//": "One line per supply pin pair: instance, power net, ground net, power pin, ground pin.",
+  "PDN_MACRO_CONNECTIONS": [
+    "u_pmem VPWR VGND VDD! VSS!",
+    "u_pmem VPWR VGND VDDARRAY! VSS!",
+    "u_dmem VPWR VGND VDD! VSS!",
+    "u_dmem VPWR VGND VDDARRAY! VSS!"
+  ],
+
+  "//": "Metal4 of this GDS was looked at on 25 Dec 2026: these gaps between VDD! and VDDARRAY! are empty.",
+  "MACRO_POWER_OPEN_GAPS": [
+    "RM_IHPSG13_1P_256x16_c2_bm_bist Metal4 38.825 45.465 763ddd53d812e0400c2cb89af192a0000d7b3f27e049de93aef41a2be9b547c6"
+  ],
+
+  "//": "Side by side at the bottom edge, signal pins up.",
+  "MACROS": {
+    "RM_IHPSG13_1P_256x16_c2_bm_bist": {
+      "instances": {
+        "u_pmem": {"location": [230.4, 3.78], "orientation": "FS"},
+        "u_dmem": {"location": [486.72, 3.78], "orientation": "FS"}
+      },
+      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
+      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
+      "lib": {
+        "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_typ_1p20V_25C.lib"],
+        "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_fast_1p32V_m55C.lib"],
+        "*_slow_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
+      }
+    }
+  }
+}
