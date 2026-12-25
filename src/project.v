@@ -29,7 +29,7 @@ module tt_um_jwhaan_modus (
     end
   end
 
-  // Ports of the core. Those with a constant belong to the host link, which is not in the chip yet.
+  // A wire connects the ports of its name.
   wire pmem_en;
   wire pmem_we;
   wire [7:0] pmem_addr;
@@ -40,22 +40,22 @@ module tt_um_jwhaan_modus (
   wire [7:0] dmem_addr;
   wire [15:0] dmem_wdata;
   wire [15:0] dmem_rdata;
-  wire [3:0] run = 4'd0;
-  wire [31:0] entry = 32'd0;
-  wire [1:0] host_thread = 2'd0;
-  wire [15:0] host_wdata = 16'd0;
-  wire txq_push = 1'b0;
-  wire rxq_pop = 1'b0;
+  wire [3:0] run;
+  wire [31:0] entry;
+  wire [1:0] host_thread;
+  wire [15:0] host_wdata;
+  wire txq_push;
+  wire rxq_pop;
   wire [15:0] rxq_word;
   wire [12:0] stat;
-  wire [4:0] stat_clear = 5'd0;
+  wire [4:0] stat_clear;
   wire [3:0] halted;
-  wire [7:0] host_addr = 8'd0;
-  wire host_we = 1'b0;
-  wire pmem_req = 1'b0;
+  wire [7:0] host_addr;
+  wire host_we;
+  wire pmem_req;
   wire pmem_done;
   wire [15:0] pmem_word;
-  wire dmem_req = 1'b0;
+  wire dmem_req;
   wire dmem_done;
   wire [15:0] dmem_word;
   wire [1:0] x_thread;
@@ -74,7 +74,7 @@ module tt_um_jwhaan_modus (
   wire [4:0] cfg_data;
   wire cfg_refused;
   wire [3:0] stop;
-  wire host_miso = 1'b1;
+  wire host_miso;
   wire [2:0] host_pins;
   wire tr_valid;
   wire tr_first;
@@ -190,8 +190,32 @@ module tt_um_jwhaan_modus (
       .stop(stop)
   );
 
+  modus_host u_host (
+      .clk(clk),
+      .rst_n(ready),
+      .host_pins(host_pins),
+      .host_miso(host_miso),
+      .run(run),
+      .entry(entry),
+      .host_thread(host_thread),
+      .host_wdata(host_wdata),
+      .txq_push(txq_push),
+      .rxq_pop(rxq_pop),
+      .rxq_word(rxq_word),
+      .stat(stat),
+      .stat_clear(stat_clear),
+      .halted(halted),
+      .host_addr(host_addr),
+      .host_we(host_we),
+      .pmem_req(pmem_req),
+      .pmem_done(pmem_done),
+      .pmem_word(pmem_word),
+      .dmem_req(dmem_req),
+      .dmem_done(dmem_done),
+      .dmem_word(dmem_word)
+  );
+
   wire _unused = &{
-      rxq_word, stat, halted, pmem_done, pmem_word, dmem_done, dmem_word, host_pins,
       tr_valid, tr_first, tr_last, tr_pc, tr_word, tr_faults, tr_d, tr_we, tr_rd, tr_data, tr_ld_we,
       tr_ld_data, ena, 1'b0};
 
