@@ -1,0 +1,53 @@
+// The registers of src/pins.v as ports, for the proofs by induction in owners.sv and twins.sv. Nothing is assumed or checked here.
+// The names after `dut.` are those of src/pins.v; if one is renamed there, it must be renamed here. Field p of a vector is output pin p
+// (8 to 15 are uio); uo[5] has no such registers and reads as 0.
+`default_nettype none
+module pins_peek (
+  input wire clk, rst_n, host_miso, act_valid, snap_valid, cfg_valid,
+  input wire [7:0] ui_in, uio_in, output wire [7:0] uo_out, uio_out, uio_oe, output wire [2:0] host_pins,
+  input wire [1:0] x_thread, act_delay, look_lane, input wire [3:0] act_touch, act_level, act_drive, snap_age, stop,
+  output wire [3:0] snap, output wire [12:0] look, input wire [2:0] cfg_reg, input wire [4:0] cfg_data, output wire cfg_refused,
+  output wire [15:0] owned, pending, level, drive, output wire [31:0] owner, output wire [63:0] lanes,
+  output wire [7:0] left, output wire [63:0] map, output wire [15:0] shot, output wire [223:0] seen,
+  output wire [20:0] ins, output wire [6:0] line_valid, line_wait, output wire [27:0] line
+);
+  modus_pins dut (.*);
+  (* hierconn *) wire \dut.g_pin[0].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[0].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[0].g_free.lanes ; (* hierconn *) wire \dut.g_pin[0].g_free.pending ; (* hierconn *) wire \dut.g_pin[0].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[1].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[1].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[1].g_free.lanes ; (* hierconn *) wire \dut.g_pin[1].g_free.pending ; (* hierconn *) wire \dut.g_pin[1].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[2].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[2].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[2].g_free.lanes ; (* hierconn *) wire \dut.g_pin[2].g_free.pending ; (* hierconn *) wire \dut.g_pin[2].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[3].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[3].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[3].g_free.lanes ; (* hierconn *) wire \dut.g_pin[3].g_free.pending ; (* hierconn *) wire \dut.g_pin[3].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[4].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[4].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[4].g_free.lanes ; (* hierconn *) wire \dut.g_pin[4].g_free.pending ; (* hierconn *) wire \dut.g_pin[4].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[6].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[6].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[6].g_free.lanes ; (* hierconn *) wire \dut.g_pin[6].g_free.pending ; (* hierconn *) wire \dut.g_pin[6].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[7].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[7].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[7].g_free.lanes ; (* hierconn *) wire \dut.g_pin[7].g_free.pending ; (* hierconn *) wire \dut.g_pin[7].g_free.level ;
+  (* hierconn *) wire \dut.g_pin[8].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[8].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[8].g_free.lanes ; (* hierconn *) wire \dut.g_pin[8].g_free.pending ; (* hierconn *) wire \dut.g_pin[8].g_free.level ; (* hierconn *) wire \dut.g_pin[8].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[9].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[9].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[9].g_free.lanes ; (* hierconn *) wire \dut.g_pin[9].g_free.pending ; (* hierconn *) wire \dut.g_pin[9].g_free.level ; (* hierconn *) wire \dut.g_pin[9].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[10].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[10].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[10].g_free.lanes ; (* hierconn *) wire \dut.g_pin[10].g_free.pending ; (* hierconn *) wire \dut.g_pin[10].g_free.level ; (* hierconn *) wire \dut.g_pin[10].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[11].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[11].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[11].g_free.lanes ; (* hierconn *) wire \dut.g_pin[11].g_free.pending ; (* hierconn *) wire \dut.g_pin[11].g_free.level ; (* hierconn *) wire \dut.g_pin[11].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[12].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[12].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[12].g_free.lanes ; (* hierconn *) wire \dut.g_pin[12].g_free.pending ; (* hierconn *) wire \dut.g_pin[12].g_free.level ; (* hierconn *) wire \dut.g_pin[12].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[13].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[13].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[13].g_free.lanes ; (* hierconn *) wire \dut.g_pin[13].g_free.pending ; (* hierconn *) wire \dut.g_pin[13].g_free.level ; (* hierconn *) wire \dut.g_pin[13].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[14].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[14].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[14].g_free.lanes ; (* hierconn *) wire \dut.g_pin[14].g_free.pending ; (* hierconn *) wire \dut.g_pin[14].g_free.level ; (* hierconn *) wire \dut.g_pin[14].g_free.g_uio.drive ;
+  (* hierconn *) wire \dut.g_pin[15].g_free.owned ; (* hierconn *) wire [1:0] \dut.g_pin[15].g_free.owner ; (* hierconn *) wire [3:0] \dut.g_pin[15].g_free.lanes ; (* hierconn *) wire \dut.g_pin[15].g_free.pending ; (* hierconn *) wire \dut.g_pin[15].g_free.level ; (* hierconn *) wire \dut.g_pin[15].g_free.g_uio.drive ;
+  assign owned = {\dut.g_pin[15].g_free.owned , \dut.g_pin[14].g_free.owned , \dut.g_pin[13].g_free.owned , \dut.g_pin[12].g_free.owned , \dut.g_pin[11].g_free.owned , \dut.g_pin[10].g_free.owned , \dut.g_pin[9].g_free.owned , \dut.g_pin[8].g_free.owned , \dut.g_pin[7].g_free.owned , \dut.g_pin[6].g_free.owned , 1'b0, \dut.g_pin[4].g_free.owned , \dut.g_pin[3].g_free.owned , \dut.g_pin[2].g_free.owned , \dut.g_pin[1].g_free.owned , \dut.g_pin[0].g_free.owned };
+  assign owner = {\dut.g_pin[15].g_free.owner , \dut.g_pin[14].g_free.owner , \dut.g_pin[13].g_free.owner , \dut.g_pin[12].g_free.owner , \dut.g_pin[11].g_free.owner , \dut.g_pin[10].g_free.owner , \dut.g_pin[9].g_free.owner , \dut.g_pin[8].g_free.owner , \dut.g_pin[7].g_free.owner , \dut.g_pin[6].g_free.owner , 2'd0, \dut.g_pin[4].g_free.owner , \dut.g_pin[3].g_free.owner , \dut.g_pin[2].g_free.owner , \dut.g_pin[1].g_free.owner , \dut.g_pin[0].g_free.owner };
+  assign lanes = {\dut.g_pin[15].g_free.lanes , \dut.g_pin[14].g_free.lanes , \dut.g_pin[13].g_free.lanes , \dut.g_pin[12].g_free.lanes , \dut.g_pin[11].g_free.lanes , \dut.g_pin[10].g_free.lanes , \dut.g_pin[9].g_free.lanes , \dut.g_pin[8].g_free.lanes , \dut.g_pin[7].g_free.lanes , \dut.g_pin[6].g_free.lanes , 4'd0, \dut.g_pin[4].g_free.lanes , \dut.g_pin[3].g_free.lanes , \dut.g_pin[2].g_free.lanes , \dut.g_pin[1].g_free.lanes , \dut.g_pin[0].g_free.lanes };
+  assign pending = {\dut.g_pin[15].g_free.pending , \dut.g_pin[14].g_free.pending , \dut.g_pin[13].g_free.pending , \dut.g_pin[12].g_free.pending , \dut.g_pin[11].g_free.pending , \dut.g_pin[10].g_free.pending , \dut.g_pin[9].g_free.pending , \dut.g_pin[8].g_free.pending , \dut.g_pin[7].g_free.pending , \dut.g_pin[6].g_free.pending , 1'b0, \dut.g_pin[4].g_free.pending , \dut.g_pin[3].g_free.pending , \dut.g_pin[2].g_free.pending , \dut.g_pin[1].g_free.pending , \dut.g_pin[0].g_free.pending };
+  assign level = {\dut.g_pin[15].g_free.level , \dut.g_pin[14].g_free.level , \dut.g_pin[13].g_free.level , \dut.g_pin[12].g_free.level , \dut.g_pin[11].g_free.level , \dut.g_pin[10].g_free.level , \dut.g_pin[9].g_free.level , \dut.g_pin[8].g_free.level , \dut.g_pin[7].g_free.level , \dut.g_pin[6].g_free.level , 1'b0, \dut.g_pin[4].g_free.level , \dut.g_pin[3].g_free.level , \dut.g_pin[2].g_free.level , \dut.g_pin[1].g_free.level , \dut.g_pin[0].g_free.level };
+  assign drive = {\dut.g_pin[15].g_free.g_uio.drive , \dut.g_pin[14].g_free.g_uio.drive , \dut.g_pin[13].g_free.g_uio.drive , \dut.g_pin[12].g_free.g_uio.drive , \dut.g_pin[11].g_free.g_uio.drive , \dut.g_pin[10].g_free.g_uio.drive , \dut.g_pin[9].g_free.g_uio.drive , \dut.g_pin[8].g_free.g_uio.drive , 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0};
+  (* hierconn *) wire [1:0] \dut.left[0] ; (* hierconn *) wire [1:0] \dut.left[1] ; (* hierconn *) wire [1:0] \dut.left[2] ; (* hierconn *) wire [1:0] \dut.left[3] ;
+  assign left = {\dut.left[3] , \dut.left[2] , \dut.left[1] , \dut.left[0] };
+  (* hierconn *) wire [15:0] \dut.map[0] ; (* hierconn *) wire [15:0] \dut.map[1] ; (* hierconn *) wire [15:0] \dut.map[2] ; (* hierconn *) wire [15:0] \dut.map[3] ;
+  assign map = {\dut.map[3] , \dut.map[2] , \dut.map[1] , \dut.map[0] };
+  (* hierconn *) wire [3:0] \dut.shot[0] ; (* hierconn *) wire [3:0] \dut.shot[1] ; (* hierconn *) wire [3:0] \dut.shot[2] ; (* hierconn *) wire [3:0] \dut.shot[3] ;
+  assign shot = {\dut.shot[3] , \dut.shot[2] , \dut.shot[1] , \dut.shot[0] };
+  (* hierconn *) wire [3:0] \dut.line[1] ; (* hierconn *) wire [3:0] \dut.line[2] ; (* hierconn *) wire [3:0] \dut.line[3] ; (* hierconn *) wire [3:0] \dut.line[4] ; (* hierconn *) wire [3:0] \dut.line[5] ; (* hierconn *) wire [3:0] \dut.line[6] ; (* hierconn *) wire [3:0] \dut.line[7] ;
+  assign line = {\dut.line[7] , \dut.line[6] , \dut.line[5] , \dut.line[4] , \dut.line[3] , \dut.line[2] , \dut.line[1] };
+  (* hierconn *) wire [15:0] \dut.meta ;
+  (* hierconn *) wire [15:0] \dut.past[0] ; (* hierconn *) wire [15:0] \dut.past[1] ; (* hierconn *) wire [15:0] \dut.past[2] ; (* hierconn *) wire [15:0] \dut.past[3] ; (* hierconn *) wire [15:0] \dut.past[4] ; (* hierconn *) wire [15:0] \dut.past[5] ; (* hierconn *) wire [15:0] \dut.past[6] ; (* hierconn *) wire [15:0] \dut.past[7] ; (* hierconn *) wire [15:0] \dut.past[8] ; (* hierconn *) wire [15:0] \dut.past[9] ; (* hierconn *) wire [15:0] \dut.past[10] ; (* hierconn *) wire [15:0] \dut.past[11] ; (* hierconn *) wire [15:0] \dut.past[12] ;
+  assign seen = {\dut.past[12] , \dut.past[11] , \dut.past[10] , \dut.past[9] , \dut.past[8] , \dut.past[7] , \dut.past[6] , \dut.past[5] , \dut.past[4] , \dut.past[3] , \dut.past[2] , \dut.past[1] , \dut.past[0] , \dut.meta };
+  (* hierconn *) wire \dut.in1_valid ; (* hierconn *) wire [5:0] \dut.in1 ; (* hierconn *) wire \dut.in2_valid ; (* hierconn *) wire [5:0] \dut.in2 ; (* hierconn *) wire \dut.in3_valid ; (* hierconn *) wire [5:0] \dut.in3 ;
+  assign ins = {\dut.in3_valid , \dut.in3 , \dut.in2_valid , \dut.in2 , \dut.in1_valid , \dut.in1 };
+  (* hierconn *) wire [7:1] \dut.line_valid ; (* hierconn *) wire [7:1] \dut.line_wait ;
+  assign line_valid = \dut.line_valid ;
+  assign line_wait = \dut.line_wait ;
+endmodule
+`default_nettype wire

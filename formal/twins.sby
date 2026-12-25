@@ -1,0 +1,34 @@
+# Two copies of core and pin layer, see twins.sv. For all time, by induction.
+[tasks]
+apart_t0 proof p5 t0
+apart_t1 proof p5 t1
+apart_t2 proof p5 t2
+apart_t3 proof p5 t3
+reset proof p7
+cover_apart cover p5 t0
+cover_reset cover p7
+
+[options]
+proof: mode prove
+proof: depth 7
+cover: mode cover
+cover: depth 25
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+p5: verilog_defines -DTASK_P5
+p7: verilog_defines -DTASK_P7
+t0: verilog_defines -DME=0
+t1: verilog_defines -DME=1
+t2: verilog_defines -DME=2
+t3: verilog_defines -DME=3
+cover: verilog_defines -DCOVER
+verilog_defines -DFIFO_NAME=modus_fifo
+read_verilog -formal -sv -I src src/core.v src/pins.v formal/fifo_reference.sv formal/peek.sv formal/twins.sv
+prep -flatten -top twins_proof
+
+[files]
+src
+formal

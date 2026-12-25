@@ -1,0 +1,25 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 15
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+verilog_defines -DFIFO_NAME=fifo_model
+cover: verilog_defines -DCOVER
+read_verilog -formal -sv -I src src/fifo.v formal/fifo_reference.sv formal/fifo.sv
+prep -top fifo_proof
+memory_map
+flatten
+opt_clean
+
+[files]
+src
+formal

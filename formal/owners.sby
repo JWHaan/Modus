@@ -1,0 +1,30 @@
+[tasks]
+own_uo0_3 proof pins_0
+own_uo4_7 proof pins_1
+own_uio0_3 proof pins_2
+own_uio4_7 proof pins_3
+cover
+
+[options]
+proof: mode prove
+# 14: a wrong action needs up to 11 cycles from reset to reach a pin, so the properties themselves see it, not only the helper assertions
+proof: depth 14
+cover: mode cover
+cover: depth 45
+
+[engines]
+proof: smtbmc bitwuzla
+cover: smtbmc yices
+
+[script]
+pins_0: verilog_defines -DPINS=0
+pins_1: verilog_defines -DPINS=1
+pins_2: verilog_defines -DPINS=2
+pins_3: verilog_defines -DPINS=3
+cover: verilog_defines -DCOVER
+read_verilog -formal -sv -I src src/pins.v formal/interface.sv formal/peek.sv formal/owners.sv
+prep -flatten -top owners_proof
+
+[files]
+src
+formal

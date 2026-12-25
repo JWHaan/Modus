@@ -1,11 +1,24 @@
-# Proofs of W6. ARCH is spec/architecture.md. P1 to P4 are the properties of its section 10.1.
+# Proofs of W6 and W9. ARCH is spec/architecture.md. P1 to P4 are the properties of its section 10.1.
 #   act_*      P1 in the pin layer, for all time, for one output pin and one thread as its owner. D' is there the cycle ε + 2 + act_delay
 #              of the port table.
 #   hold_*     P2 in the pin layer, for all time, for four output pins. P1 and P2 need all tasks act_* and hold_*; pins.sv says why.
 #   in_*       P4 in the pin layer, for all time, for one input pin: snapshots, `look`, `host_pins`.
 #   time_*, snapshot_*, pins_*   P1 to P4 with σ, ε and D' of the instructions, in core and pin layer together. BOUNDED.
-# So P1, P2 and P4 are proved for all time only from the ports of modus_pins on; P3 is bounded. The rest is W9's.
-# The planted bugs only quote the head of a module; planted.sv says how they work.
+# So these alone prove P1, P2 and P4 for all time only from the ports of modus_pins on, and P3 only to their depth. W9 adds, all for all time:
+#   isa_*      P8, and the halves of P1, P3 and P4 in the core, for every instruction of one thread. Together with act_*, hold_* and in_* (which
+#              assume of the core only what is in interface.sv, and reset proves that) P1 to P4 hold for all time from the instruction to the pin register.
+#   fifo       the contract of modus_fifo, on which isa_*, apart_* and reset build
+#              What interface.sv assumes of the core (ages 2 to 13, one event in a cycle, only while its thread runs, `stop`) is proved in reset
+#              for all four threads, under the assumption about words below.
+# ASSUMED about words, as ARCH "What the core may assume" demands: the word of an instruction does not change while it waits. A thread whose word
+#   does change is undefined (ARCH section 15, point 11), and no proof here claims anything about it. isa_* and apart_* assume it for their own
+#   thread, time_*, snapshot_*, pins_* and reset for all four. The words of the other threads may change in apart_*: that these threads
+#   cannot disturb the one of the task is what point 11 promises ("the other threads keep their guarantee").
+#   act_*, hold_*, in_* and own_* have no words, only the ports of modus_pins; they assume interface.sv, and reset shows that the core
+#   keeps to it only while no thread breaks the rule. So what they say holds for the chip only then.
+#   own_*      P6          apart_*    P5          reset      P7, without the host link (src/host.v), which no proof here covers
+# The planted bugs of W9 change a line inside the design. They quote src/, so a change of that line makes them BUG_STALE and must be followed here.
+# The planted bugs of W6 only quote the head of a module; planted.sv says how they work.
 # act_*: the bugs are shared among the four threads of a pin, so that each pin sees each of them. in_*: each pin sees two of five.
 # A repeated bug would tell nothing new and cost a third of the time.
 proofs:
@@ -843,3 +856,187 @@ proofs:
       - {id: action_late_by_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 1\nmodule modus_pins_inner"}
       - {id: higher_lane_wins, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 3\nmodule modus_pins_inner"}
       - {id: release_drives_one, file: src/pins.v, find: "module modus_pins", replace: "`define PLANTED_PINS 4\nmodule modus_pins_inner"}
+  # ---- W9 ----
+  - id: isa_t0
+    property: "P8 for thread 0, from any state: every word has the effect of isa.md on the thread's state, faults, FIFOs, memory and pin layer ports, and a word without a meaning sets ILL and halts. With it the halves of P1, P3 and P4 in the core: ε is the first slot with d(D', ε) <= 5, δ = D' - ε - 2, LATE exactly if d(D', ε) < 2 or, for WAIT, d(D', σ) < -13, and D = t* after a WAIT. Assumed: the word of an instruction of this thread does not change while it waits (ARCH section 15, point 11): in a later slot s that executes, pmem_rdata in s - 2 was the same word. A thread that is stopped before s is covered with any word in s - 2."
+    sby: core.sby
+    task: isa_t0
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: ends_one_slot_late, file: src/core.v, find: "$signed(ahead) <= 16'sd5", replace: "$signed(ahead) <= 16'sd4"}
+      - {id: late_flag_one_too_lax, file: src/core.v, find: "$signed(ahead) < 16'sd2", replace: "$signed(ahead) < 16'sd1"}
+      - {id: youngest_match_wins, file: src/core.v, find: "counts & (j <= reach) & match[j - 4'd2]", replace: "counts & (j <= reach) & match[j - 4'd2] & ~match_hit"}
+      - {id: ltu_inverted, file: src/core.v, find: "x_ltu ? ~sum[16]", replace: "x_ltu ? sum[16]"}
+      - {id: crc_without_lb, file: src/core.v, find: "x_a[0] ^ lb", replace: "x_a[0]"}
+      - {id: get_selector_5_is_legal, file: src/core.v, find: "+: 3] <= 3'd4", replace: "+: 3] <= 3'd5"}
+      - {id: jal_saves_its_own_address, file: src/core.v, find: "{8'd0, pc_step}", replace: "{8'd0, pc_now}"}
+      - {id: st_writes_the_address_register, file: src/core.v, find: "uses_dmem ? x_b", replace: "uses_dmem ? x_a"}
+      - {id: stop_keeps_registers, file: src/core.v, find: "wire write = stop[t] | ", replace: "wire write = "}
+      - {id: now_one_too_small, file: src/core.v, find: "d_base + d_addend + {15'd0, d_now}", replace: "d_base + d_addend"}
+      # shows only if a waiting thread is stopped in s - 1 after its word changed in s - 2: isa_* assumes nothing about the word then
+      - {id: stop_keeps_a_wait_whose_word_changed, file: src/core.v, find: "stop[t]) begin\n          state[67 * t +: 67]    <= START;\n          deadline[16 * t +: 16] <= 16'd0;\n          again[t]               <= 1'b0;", replace: "stop[t]) begin\n          state[67 * t +: 67]    <= START;\n          deadline[16 * t +: 16] <= 16'd0;\n          again[t]               <= again[t] & d_valid & (d_thread == t) & ~d_timed;"}
+  - id: isa_t1
+    property: "P8 for thread 1, from any state: every word has the effect of isa.md on the thread's state, faults, FIFOs, memory and pin layer ports, and a word without a meaning sets ILL and halts. With it the halves of P1, P3 and P4 in the core: ε is the first slot with d(D', ε) <= 5, δ = D' - ε - 2, LATE exactly if d(D', ε) < 2 or, for WAIT, d(D', σ) < -13, and D = t* after a WAIT. Assumed: the word of an instruction of this thread does not change while it waits (ARCH section 15, point 11): in a later slot s that executes, pmem_rdata in s - 2 was the same word. A thread that is stopped before s is covered with any word in s - 2."
+    sby: core.sby
+    task: isa_t1
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: delay_one_too_long, file: src/core.v, find: "ahead[1:0] - 2'd2", replace: "ahead[1:0] - 2'd1"}
+      - {id: late_wait_is_silent, file: src/core.v, find: "(pin_event & late) | (x_wait & too_old)", replace: "(pin_event & late)"}
+      - {id: match_wins_over_equal_limit, file: src/core.v, find: "limit_age >= match_age", replace: "limit_age > match_age"}
+      - {id: wait_forgets_that_the_deadline_passed, file: src/core.v, find: "counts  = passed | ", replace: "counts  = "}
+      - {id: shr_keeps_the_sign, file: src/core.v, find: "{1'b0, x_b[15:1]}", replace: "{x_b[15], x_b[15:1]}"}
+      - {id: cfg_11_is_legal, file: src/core.v, find: "<= 4'd10;", replace: "<= 4'd11;"}
+      - {id: djnz_looks_at_z, file: src/core.v, find: "x_djnz & ~result_zero", replace: "x_djnz & ~z"}
+      - {id: peek_uses_the_bit_up, file: src/core.v, find: "x_out & ~x_word[ISA_FIELD_LSB_k_OUT]", replace: "1'b0"}
+      - {id: toggle_drives_a_released_lane, file: src/core.v, find: "flip & last_drive[n])", replace: "flip)"}
+      - {id: illegal_word_does_not_halt, file: src/core.v, find: "x_halt | x_ill;", replace: "x_halt;"}
+  - id: isa_t2
+    property: "P8 for thread 2, from any state: every word has the effect of isa.md on the thread's state, faults, FIFOs, memory and pin layer ports, and a word without a meaning sets ILL and halts. With it the halves of P1, P3 and P4 in the core: ε is the first slot with d(D', ε) <= 5, δ = D' - ε - 2, LATE exactly if d(D', ε) < 2 or, for WAIT, d(D', σ) < -13, and D = t* after a WAIT. Assumed: the word of an instruction of this thread does not change while it waits (ARCH section 15, point 11): in a later slot s that executes, pmem_rdata in s - 2 was the same word. A thread that is stopped before s is covered with any word in s - 2."
+    sby: core.sby
+    task: isa_t2
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: step_from_wrong_register, file: src/core.v, find: "{1'b1, d_step}", replace: "{1'b0, d_step}"}
+      - {id: wait_late_one_too_early, file: src/core.v, find: "$signed(ahead) < -16'sd13", replace: "$signed(ahead) < -16'sd12"}
+      - {id: limit_of_a_late_wait, file: src/core.v, find: "(too_old ? -16'sd13 : ahead) + x_b", replace: "ahead + x_b"}
+      - {id: addi_unsigned, file: src/core.v, find: "{8{x_addi & imm[7]}}", replace: "{8{1'b0}}"}
+      - {id: rxf_wrong_fifo, file: src/core.v, find: "holds = rx_full;", replace: "holds = ~tx_empty;"}
+      - {id: msb_first_ignores_the_threshold, file: src/core.v, find: "omsb ? held[3:0] - 4'd1", replace: "omsb ? 4'd15"}
+      - {id: empty_pull_is_silent, file: src/core.v, find: "(take & dry) | (x_pull & tx_empty)", replace: "(take & dry)"}
+      - {id: inverted_data_bit, file: src/core.v, find: "code[1] ^ (data & bit_out)", replace: "code[1] | (data & bit_out)"}
+      - {id: clear_wins_over_a_new_fault, file: src/core.v, find: "(faults[5 * t +: 5] & ~cleared) | (set_faults & {5{mine}})", replace: "(faults[5 * t +: 5] | (set_faults & {5{mine}})) & ~cleared"}
+  - id: isa_t3
+    property: "P8 for thread 3, from any state: every word has the effect of isa.md on the thread's state, faults, FIFOs, memory and pin layer ports, and a word without a meaning sets ILL and halts. With it the halves of P1, P3 and P4 in the core: ε is the first slot with d(D', ε) <= 5, δ = D' - ε - 2, LATE exactly if d(D', ε) < 2 or, for WAIT, d(D', σ) < -13, and D = t* after a WAIT. Assumed: the word of an instruction of this thread does not change while it waits (ARCH section 15, point 11): in a later slot s that executes, pmem_rdata in s - 2 was the same word. A thread that is stopped before s is covered with any word in s - 2."
+    sby: core.sby
+    task: isa_t3
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: later_slots_miss_a_cycle, file: src/core.v, find: "passed ? 4'd5", replace: "passed ? 4'd4"}
+      - {id: late_action_does_not_leave_at_once, file: src/core.v, find: "late ? 2'd0", replace: "late ? 2'd1"}
+      - {id: crc_changes_z, file: src/core.v, find: "~x_mov & ~x_swap & ~x_crc", replace: "~x_mov & ~x_swap"}
+      - {id: more_ignores_tx, file: src/core.v, find: "holds = more | ~tx_empty", replace: "holds = more"}
+      - {id: lsb_first_wrong_place, file: src/core.v, find: "{15'd0, bit_in} << icnt", replace: "{15'd0, bit_in} << ithr"}
+      - {id: stopped_load_still_writes, file: src/core.v, find: "l2_valid & run[l_thread]", replace: "l2_valid"}
+      - {id: in_flag_in_every_slot, file: src/core.v, find: "pin_event & first & x_word", replace: "pin_event & x_word"}
+      - {id: cfg_osr_keeps_old_bits, file: src/core.v, find: "(x_pull | cfg_osr)", replace: "(x_pull)"}
+      - {id: host_takes_a_fetch_cycle, file: src/core.v, find: "pmem_addr  = fetch ?", replace: "pmem_addr  = (fetch & ~pmem_req) ?"}
+  - id: fifo
+    property: "Contract of modus_fifo: order, count, a push to a full and a pop of an empty FIFO do nothing, clear and reset empty it. The part of P8 behind the FIFO ports; apart_* and reset rest on it."
+    sby: fifo.sby
+    task: prove
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: full_push_with_pop_is_taken, file: src/fifo.v, find: "push & ~count[2]", replace: "push & (~count[2] | pop)"}
+      - {id: pop_of_an_empty_fifo, file: src/fifo.v, find: "pop & (count != 3'd0)", replace: "pop"}
+      - {id: push_overwrites_the_last_word, file: src/fifo.v, find: "first + count[1:0];", replace: "first + count[1:0] - {1'b0, pop_ok};"}
+      - {id: clear_loses_to_push, file: src/fifo.v, find: "if (clear)", replace: "if (clear & ~push)"}
+      - {id: count_not_reset, file: src/fifo.v, find: "    if (!rst_n) begin\n      first <= 2'd0;\n      count <= 3'd0;", replace: "    if (!rst_n) begin\n      first <= 2'd0;\n      count <= 3'd1;"}
+  - id: own_uo0_3
+    property: "P6 at uo[0] to uo[3]: no pin has two owners, it changes only when an action of its owner is due and then has the level and enable of that action, and it is at rest without one. uo[5] is in own_uo4_7."
+    sby: owners.sby
+    task: own_uo0_3
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: claim_takes_the_pin_of_another, file: src/pins.v, find: "foreign[p] = owned && owner != x_thread", replace: "foreign[p] = 1'b0"}
+      - {id: action_of_any_thread_reaches, file: src/pins.v, find: "mine = owned && owner == x_thread", replace: "mine = owned"}
+      - {id: foreign_action_overwrites_the_level, file: src/pins.v, find: "if (accept) level <=", replace: "if (act_valid && hit != 4'd0) level <="}
+  - id: own_uo4_7
+    property: "P6 at uo[4] to uo[7]: no pin has two owners, it changes only when an action of its owner is due and then has the level and enable of that action, and it is at rest without one. uo[5] belongs to the host link: it never has an owner, every claim of it is refused, and it shows host_miso."
+    sby: owners.sby
+    task: own_uo4_7
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: claim_takes_the_pin_of_another, file: src/pins.v, find: "foreign[p] = owned && owner != x_thread", replace: "foreign[p] = 1'b0"}
+      - {id: action_of_any_thread_reaches, file: src/pins.v, find: "mine = owned && owner == x_thread", replace: "mine = owned"}
+      - {id: host_pin_can_be_claimed, file: src/pins.v, find: "foreign[p] = 1'b1", replace: "foreign[p] = 1'b0"}
+      - {id: foreign_action_overwrites_the_level, file: src/pins.v, find: "if (accept) level <=", replace: "if (act_valid && hit != 4'd0) level <="}
+  - id: own_uio0_3
+    property: "P6 at uio[0] to uio[3]: no pin has two owners, it changes only when an action of its owner is due and then has the level and enable of that action, and it is at rest without one. uo[5] is in own_uo4_7."
+    sby: owners.sby
+    task: own_uio0_3
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: claim_takes_the_pin_of_another, file: src/pins.v, find: "foreign[p] = owned && owner != x_thread", replace: "foreign[p] = 1'b0"}
+      - {id: action_of_any_thread_reaches, file: src/pins.v, find: "mine = owned && owner == x_thread", replace: "mine = owned"}
+      - {id: foreign_action_overwrites_level_and_drive, file: src/pins.v, find: "if (accept) begin", replace: "if (act_valid && hit != 4'd0) begin"}
+  - id: own_uio4_7
+    property: "P6 at uio[4] to uio[7]: no pin has two owners, it changes only when an action of its owner is due and then has the level and enable of that action, and it is at rest without one. uo[5] is in own_uo4_7."
+    sby: owners.sby
+    task: own_uio4_7
+    cover_task: cover
+    claim: unbounded
+    bugs:
+      - {id: claim_takes_the_pin_of_another, file: src/pins.v, find: "foreign[p] = owned && owner != x_thread", replace: "foreign[p] = 1'b0"}
+      - {id: action_of_any_thread_reaches, file: src/pins.v, find: "mine = owned && owner == x_thread", replace: "mine = owned"}
+      - {id: foreign_action_overwrites_level_and_drive, file: src/pins.v, find: "if (accept) begin", replace: "if (act_valid && hit != 4'd0) begin"}
+  - id: apart_t0
+    property: "P5 for thread 0: two copies with equal inputs, program and host actions for it, and different ones for the others, give it the same pins, D, ε, faults and results, if it executes no LD, reads no pin that differs (a WAIT on it, or an instruction that uses its bit of S) and claims no pin that another thread claims. Assumed: the word of an instruction of this thread does not change while it waits; if it does, the thread is undefined (ARCH section 15, point 11) and nothing is claimed. The words of the other threads may change at any time. Any input pin may differ, also one that is mapped or in a snapshot but not read. What the host reads in the fetch cycles of the thread while it is stopped or halted may differ too."
+    sby: twins.sby
+    task: apart_t0
+    cover_task: cover_apart
+    claim: unbounded
+    bugs:
+      - {id: halted_thread_runs_words_of_the_host, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {run[f_thread], m_valid, d_valid}"}
+      - {id: ui0_edge_spoils_the_snapshot, file: src/pins.v, find: "assign snap = shot[x_thread]", replace: "assign snap = shot[x_thread] & ~{4{meta[0] ^ past[0][0]}}"}
+      - {id: load_into_another_thread, file: src/core.v, find: "now[1:0] ^ 2'd2", replace: "now[1:0] ^ 2'd3"}
+      - {id: any_stop_frees_the_pin, file: src/pins.v, find: "rest = owned && stop[owner]", replace: "rest = owned && stop != 4'd0"}
+  - id: apart_t1
+    property: "P5 for thread 1: two copies with equal inputs, program and host actions for it, and different ones for the others, give it the same pins, D, ε, faults and results, if it executes no LD, reads no pin that differs (a WAIT on it, or an instruction that uses its bit of S) and claims no pin that another thread claims. Assumed: the word of an instruction of this thread does not change while it waits; if it does, the thread is undefined (ARCH section 15, point 11) and nothing is claimed. The words of the other threads may change at any time. Any input pin may differ, also one that is mapped or in a snapshot but not read. What the host reads in the fetch cycles of the thread while it is stopped or halted may differ too."
+    sby: twins.sby
+    task: apart_t1
+    cover_task: cover_apart
+    claim: unbounded
+    bugs:
+      - {id: limit_older_than_the_window, file: src/core.v, find: "(limit_age >= 4'd2) & (limit_age <= reach)", replace: "(limit_age >= 4'd2)"}
+      - {id: idle_fetch_word_enters_the_pipeline, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {1'b1, m_valid, d_valid}"}
+      - {id: wait_also_listens_to_ui0, file: src/pins.v, find: "look[k] = past[k][look_pin]", replace: "look[k] = past[k][look_pin] & past[k][0]"}
+      - {id: actions_share_one_countdown, file: src/pins.v, find: "act_valid && x_thread == t", replace: "act_valid"}
+      - {id: host_clears_faults_of_all, file: src/core.v, find: "{5{host_thread == t}}", replace: "{5{1'b1}}"}
+  - id: apart_t2
+    property: "P5 for thread 2: two copies with equal inputs, program and host actions for it, and different ones for the others, give it the same pins, D, ε, faults and results, if it executes no LD, reads no pin that differs (a WAIT on it, or an instruction that uses its bit of S) and claims no pin that another thread claims. Assumed: the word of an instruction of this thread does not change while it waits; if it does, the thread is undefined (ARCH section 15, point 11) and nothing is claimed. The words of the other threads may change at any time. Any input pin may differ, also one that is mapped or in a snapshot but not read. What the host reads in the fetch cycles of the thread while it is stopped or halted may differ too."
+    sby: twins.sby
+    task: apart_t2
+    cover_task: cover_apart
+    claim: unbounded
+    bugs:
+      - {id: halted_thread_runs_words_of_the_host, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {run[f_thread], m_valid, d_valid}"}
+      - {id: snapshot_with_the_lanes_of_another, file: src/pins.v, find: "map_act = map[back3]", replace: "map_act = map[back2]"}
+      - {id: host_takes_a_fetch_cycle, file: src/core.v, find: "pmem_addr  = fetch ?", replace: "pmem_addr  = (fetch & ~pmem_req) ?"}
+      - {id: action_of_any_thread_reaches, file: src/pins.v, find: "mine = owned && owner == x_thread", replace: "mine = owned"}
+  - id: apart_t3
+    property: "P5 for thread 3: two copies with equal inputs, program and host actions for it, and different ones for the others, give it the same pins, D, ε, faults and results, if it executes no LD, reads no pin that differs (a WAIT on it, or an instruction that uses its bit of S) and claims no pin that another thread claims. Assumed: the word of an instruction of this thread does not change while it waits; if it does, the thread is undefined (ARCH section 15, point 11) and nothing is claimed. The words of the other threads may change at any time. Any input pin may differ, also one that is mapped or in a snapshot but not read. What the host reads in the fetch cycles of the thread while it is stopped or halted may differ too."
+    sby: twins.sby
+    task: apart_t3
+    cover_task: cover_apart
+    claim: unbounded
+    bugs:
+      - {id: idle_fetch_word_enters_the_pipeline, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {1'b1, m_valid, d_valid}"}
+      - {id: ui0_holds_an_action_back, file: src/pins.v, find: "now = pending && leaves[owner]", replace: "now = pending && leaves[owner] && ui_in[0]"}
+      - {id: any_stop_drops_a_snapshot, file: src/pins.v, find: "line_valid[k-1] && !stop[thread]", replace: "line_valid[k-1] && stop == 4'd0"}
+      - {id: start_wakes_every_thread, file: src/core.v, find: "run[f_thread] & ~halted[f_thread]", replace: "(run != 4'd0) & ~halted[f_thread]"}
+  - id: reset
+    property: "P7 for core and pin layer: two copies with different garbage are equal in all control state and all outputs that have a meaning, for ever after one clock edge in reset. Also: the core keeps the promises of interface.sv to the pin layer (snapshot ages 2 to 13, one event in a cycle, only while its thread runs). Assumed for all four threads: the word of an instruction does not change while it waits; nothing is claimed about a run in which one does (ARCH section 15, point 11). The host link (src/host.v) is not covered."
+    sby: twins.sby
+    task: reset
+    cover_task: cover_reset
+    claim: unbounded
+    bugs:
+      - {id: thread_acts_before_its_first_fetch, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {1'b1, m_valid, d_valid}"}
+      - {id: time_not_reset, file: src/core.v, find: "now        <= 16'd0", replace: "now        <= now"}
+      - {id: pipeline_not_reset, file: src/core.v, find: "{m_valid, d_valid, x_valid} <= 3'd0", replace: "{m_valid, d_valid, x_valid} <= {m_valid, d_valid, x_valid}"}
+      - {id: pc_not_reset, file: src/core.v, find: "pc[8 * t +: 8] <= 8'd0", replace: "pc[8 * t +: 8] <= pc[8 * t +: 8]"}
+      - {id: snapshot_not_reset, file: src/pins.v, find: "if (!rst_n) shot[t] <= 4'd0", replace: "if (!rst_n) shot[t] <= shot[t]"}
+      - {id: input_lanes_not_reset, file: src/pins.v, find: "if (!rst_n) map[t][4*n+:4] <= 4'd0", replace: "if (!rst_n) map[t][4*n+:4] <= map[t][4*n+:4]"}
+      - {id: empty_rx_shows_old_word, file: src/core.v, find: "(rx_words == 3'd0) ? 16'd0 : ", replace: ""}
+      - {id: host_sees_an_old_data_word, file: src/core.v, find: "    dmem_word <= dmem_rdata;", replace: "    if (run != 4'd0) dmem_word <= dmem_rdata;"}
+      - {id: host_sees_an_old_program_word, file: src/core.v, find: "    pmem_word <= pmem_rdata;", replace: "    if (run != 4'd0) pmem_word <= pmem_rdata;"}
+      - {id: wait_looks_at_an_old_lane, file: src/core.v, find: "  assign look_lane  = ", replace: "  reg [1:0] old_lane; always @(posedge clk) if (halted == 4'hf) old_lane <= 2'd0;\n  assign look_lane  = old_lane ^ "}

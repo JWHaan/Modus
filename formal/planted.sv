@@ -1,9 +1,11 @@
-// The planted bugs of manifest.yaml. src/pins.v did not exist when they were written. src/core.v did (W5), but the writer of these proofs
-// works from the specification and may not see src/, so no line of either can be quoted. A bug therefore renames the module of the design
+// The planted bugs of W6 in manifest.yaml: those whose text to replace is only the head of a module. src/pins.v did not exist when they were
+// written, and the writer of those proofs could not see src/core.v, so they quote no other line. Such a bug renames the module of the design
 // to ..._inner and defines PLANTED_PINS or PLANTED_CORE; then this file supplies a module with the old name, which contains the design
 // and spoils signals on their way in or out. Without the macros this file is empty, and the design is judged as it is.
-// Limit: no bug changes a line inside modus_core. 1 to 6 and 8 spoil its outputs. 7 and 9 spoil its inputs, so that its own WAIT and
-// deadline logic goes on to a wrong ε, δ or t*. A fault inside that logic is up to the assertions, which do not depend on these bugs.
+// Limit of these bugs: they change no line inside modus_core. 1 to 6 and 8 spoil its outputs. 7 and 9 spoil its inputs, so that its own WAIT
+// and deadline logic goes on to a wrong ε, δ or t*.
+// The planted bugs of W9 (below "W9" in manifest.yaml) do not use this file. They quote and change lines inside src/core.v, src/pins.v and
+// src/fifo.v, so they also show that a fault inside that logic is found.
 `default_nettype none
 `ifdef PLANTED_PINS
 module modus_pins (

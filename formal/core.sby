@@ -1,0 +1,31 @@
+# modus_core alone against the reference in core.sv, one task per thread. For all time, by induction.
+[tasks]
+isa_t0 proof t0
+isa_t1 proof t1
+isa_t2 proof t2
+isa_t3 proof t3
+cover t0
+
+[options]
+proof: mode prove
+proof: depth 7
+cover: mode cover
+cover: depth 40
+
+[engines]
+proof: smtbmc bitwuzla
+cover: smtbmc bitwuzla
+
+[script]
+proof: verilog_defines -DCHECK
+cover: verilog_defines -DCOVER
+t0: verilog_defines -DME=0 -DME0
+t1: verilog_defines -DME=1 -DME1
+t2: verilog_defines -DME=2 -DME2
+t3: verilog_defines -DME=3 -DME3
+read_verilog -formal -sv -I src src/core.v src/fifo.v formal/planted.sv formal/core.sv
+prep -flatten -top core_proof
+
+[files]
+src
+formal
