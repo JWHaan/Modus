@@ -1,0 +1,35 @@
+# 100 kHz: low 300, high 300, data offset 50 (V12), set by the host. Bug: the rate is fixed.
+# The words of the host are those of spec/isa.md section 8.4: [8:0] nine bits on SDA, bit 8 first; [9] a repeated START follows; [10] a STOP follows; [11] the target must acknowledge.
+name: w12_i2c_100k
+package: W12
+testbench: test.programs.w12_host
+program: programs/i2c.hex
+max_cycles: 54600
+covers: [i2c.start_stop, i2c.ack]
+plusargs:
+  tap: 1
+  host: "patch 40 250; patch 90 300; patch 30 150; patch 60 300; load; start; at 27000; tx 0 0x941 0xA2F 0x943 0x5FF; at 52000; read 0x1C 4; read 0x10 1"
+peers:
+  - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x50, registers: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9D]}}
+checks:
+  - id: bus
+    protocol: i2c
+    pins: {scl: "uio[2]", sda: "uio[3]"}
+    # START 12 cycles after the program sees the first word.
+    config: {clock_hz: 60000000, speed: standard, exact: {low_cycles: 300, high_cycles: 300, data_offset_cycles: 50, idle_cycles: [27394]}}
+    expect:
+      transactions:
+        - {address: 0x50, rw: write, data: [0x17], acks: [true, true], end: restart}
+        - {address: 0x50, rw: read, data: [0x9D], acks: [true, false], end: stop}
+  - id: host_reads  # section 8.4: the nine bits seen on SDA go back to the host. A frame: 8 command bits, then 8 dummy bits and 16 bits for each word (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x01, 0x40, 0xFF, 0x00, 0x2E, 0xFF, 0x01, 0x42, 0xFF, 0x01, 0x3B]}  # address, register, address, byte
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up). Bug: a program that maps a wrong pin
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

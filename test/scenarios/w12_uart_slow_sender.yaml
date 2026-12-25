@@ -1,0 +1,23 @@
+# A sender that is 2 % slow (V12), without gaps. Bugs: the receiver takes its time from the first frame and not from each start edge; the echo is not timed from the start edge.
+# The echo of a byte begins 12 bit times after its start edge, or directly after the stop bit of the byte before: test/programs/README.md.
+name: w12_uart_slow_sender
+package: W12
+testbench: test.programs.w12_host
+program: programs/uart.hex
+max_cycles: 56699
+covers: [uart.rx]
+plusargs:
+  host: "load; start"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0xB4, 0x49, 0xF0, 0x8E], delay_cycles: 27004, baud_offset_percent: -2}}
+checks:
+  - id: echo
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # 27004 + 1 + 6252. A frame of the sender takes 10 x 521 / 0.98 = 5316 cycles, one of the echo 5210: 106 cycles between them.
+    config: {cycles_per_bit: 521, idle_cycles: [33257, 106, 106, 106]}
+    expect: {bytes: [0xB4, 0x49, 0xF0, 0x8E]}
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up). Bug: a program that maps a wrong pin
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

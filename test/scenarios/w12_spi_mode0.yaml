@@ -1,0 +1,33 @@
+# SPI mode 0, half a clock period is 15 cycles, full duplex: three words from the host in one frame (architecture.md section 10.2, V12), their echo, then the same with one word.
+# The times of the frames are those of test/programs/README.md: CS falls 1000 cycles after the program can see the first word, and again 200 cycles after it rose.
+# Bugs: the wrong clock edge or idle level, words swapped or shifted by a bit, a frame longer than one 16-bit register that is not sent again whole, a gap between words,
+# a program that works once or never stops sending.
+name: w12_spi_mode0
+package: W12
+testbench: test.programs.w12_host
+program: programs/spi.hex
+max_cycles: 58538
+covers: [spi.mode0, spi.full_duplex]
+plusargs:
+  host: "load; entry 0 0; write 1 1; at 51000; tx 0 0xA5 0x3C 0xD2; at 54948; tx 0 0x71"
+peers:
+  - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0x96, 0x0B, 0x67, 0x5F, 0xE1, 0x88, 0xC2, 0x18]}}
+checks:
+  - id: bus
+    protocol: spi
+    pins: {cs: "uio[0]", mosi: "uio[1]", miso: "uio[2]", sck: "uio[3]"}
+    settle_cycles: 50900  # the pins are released until the program is loaded and runs, and from then on driven for ever
+    # The first word has its last rising edge 376 cycles after the frame of the host begins in 51000, and the program sees it 4 cycles later, in 51380 (architecture.md section 7);
+    # the oracle counts from the end of reset, 2 cycles earlier: 51380 + 1000 + 2. A frame of n words takes (16 n + 1) half periods, so the echo ends in 54050;
+    # the third frame falls in 55328 + 1000. The target answers up to 2 cycles after an edge of SCK.
+    config: {mode: 0, half_period_cycles: 15, min_setup_cycles: 13, min_hold_cycles: 15, idle_cycles: [52382, 200, 2278, 200], lead_cycles: 15, lag_cycles: 15, first_data_cycles: 0}
+    expect:
+      frames:
+        - {mosi: [0xA5, 0x3C, 0xD2], miso: [0x96, 0x0B, 0x67]}
+        - {mosi: [0x96, 0x0B, 0x67], miso: [0x5F, 0xE1, 0x88]}  # what was received
+        - {mosi: [0x71], miso: [0xC2]}
+        - {mosi: [0xC2], miso: [0x18]}
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up). Bug: a program that maps a wrong pin
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

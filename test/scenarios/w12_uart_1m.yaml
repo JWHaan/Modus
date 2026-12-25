@@ -1,0 +1,23 @@
+# 1 Mbaud, 60 cycles per bit (architecture.md section 10.2, V12), set by the host. Ten bytes: more than the 4 words of a FIFO. Bugs: the rate is fixed, or changed in only one direction; the echo stops after a few bytes.
+# The echo of a byte begins 12 bit times after its start edge, or directly after the stop bit of the byte before: test/programs/README.md.
+name: w12_uart_1m
+package: W12
+testbench: test.programs.w12_host
+program: programs/uart.hex
+max_cycles: 34602
+covers: [uart.tx, uart.rx, uart.baud_other]
+plusargs:
+  host: "rate 521 60; load; start"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 60, bytes: [0x35, 0xCA, 0x01, 0x80, 0x7F, 0xFE, 0x55, 0xAA, 0x1C, 0xE3], delay_cycles: 27002}}
+checks:
+  - id: echo
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # 27002 + 1 + 12 x 60.
+    config: {cycles_per_bit: 60, idle_cycles: [27723, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x35, 0xCA, 0x01, 0x80, 0x7F, 0xFE, 0x55, 0xAA, 0x1C, 0xE3]}
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up). Bug: a program that maps a wrong pin
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

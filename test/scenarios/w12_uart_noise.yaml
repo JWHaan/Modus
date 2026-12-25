@@ -1,0 +1,22 @@
+# Wrong input at 1 Mbaud. spec/isa.md section 8.1: a pulse that is over before the middle of the start bit is dropped, and so is a byte whose stop bit is 0. The frame after
+# the pulse begins more than one bit time after it, the one after the framing error after a high level: both must be received.
+# Bugs: no second look at the start bit (the pulse becomes the byte FF); the stop bit is not looked at (99 is sent); the receiver hangs after either.
+name: w12_uart_noise
+package: W12
+testbench: test.programs.w12_host
+program: programs/uart.hex
+max_cycles: 31720
+plusargs:
+  # a pulse of 25 cycles, a good frame, a frame with stop bit 0, a good frame
+  host: "rate 521 60; load; start; line 27100 0; line 27125 1; frame 27300 60 0x2D 1; frame 29300 60 0x99 0; frame 30020 60 0xD2 1"
+checks:
+  - id: echo
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # Cycle n of the host is n + 2 cycles after the end of reset (architecture.md section 3). 27300 + 2 + 12 x 60; then from the end of that echo to 30020 + 2 + 720.
+    config: {cycles_per_bit: 60, idle_cycles: [28022, 2120]}
+    expect: {bytes: [0x2D, 0xD2]}
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up). Bug: a program that maps a wrong pin
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}
