@@ -90,7 +90,10 @@ the contents of the two memories, which a reset does not clear.
 - The final layout is not built. No timing number of a trial layout is a result of the final chip.
 - No run with delays was made on the netlist of a finished layout.
 - IR drop was done only for the typical corner, and the trial used one RC corner.
-- The assembler's method is argued on paper in [spec/isa.md](../../spec/isa.md), section 7. It has no machine-checked proof.
+- The assembler's method, section 7 of [spec/isa.md](../../spec/isa.md), has a machine-checked proof in
+  [formal/method](../../formal/method/README.md), with its assumptions listed there. Outside it are the search in the assembler,
+  whose results are checked for our programs and for random ones only, and the induction over the length of a run, which is argued
+  in words.
 - The guarantee ends at the pin register. Delay in pads and on the board comes on top.
 
 ## The layout
