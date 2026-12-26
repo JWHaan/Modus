@@ -19,6 +19,7 @@ module interface_rules (
   always @(posedge clk) x_thread <= rst_n ? x_thread + 2'd1 : 2'd0;
 
   // `run` is 0 in reset and in cycle 0, and each bit keeps a value for at least 8 cycles.
+  // For src/host.v, which drives `run`, both are proved in host_any (host.sv, s_reset and s_run_hold0 to 3), whatever the host does with its pins.
   reg       zero;               // this is cycle 0
   reg [3:0] before;             // `run` in the cycle before
   always @(posedge clk) begin zero <= !rst_n; before <= rst_n ? run : 4'd0; end

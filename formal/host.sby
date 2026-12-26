@@ -1,0 +1,41 @@
+# src/host.v against the reference in host_reference.sv, see host.sv. `prove` and `any` for all time, by induction.
+[tasks]
+prove proof legal
+any proof fast
+cover_write cover script
+cover_read cover script
+cover_any cover fast
+frames script legal
+
+[options]
+proof: mode prove
+proof: depth 40
+cover: mode cover
+cover_write: depth 545
+cover_read: depth 530
+cover_any: depth 100
+frames: mode bmc
+frames: depth 1500
+
+[engines]
+proof: smtbmc bitwuzla
+cover: smtbmc bitwuzla
+frames: btor btormc
+
+[script]
+# The induction of `prove` needs 35 cycles. After a start from any state the checks are assumed for 36 and asserted in the 4 cycles behind them.
+proof: verilog_defines -DPROOF -DEARLY=36
+legal: verilog_defines -DC_ONE -DC_ADDR -DC_WDATA -DC_PLEN -DC_DLEN
+fast: verilog_defines -DANY_TIMING
+any: verilog_defines -DC_PLEN
+script: verilog_defines -DSCRIPT
+frames: verilog_defines -DFREE_LEN
+cover: verilog_defines -DCOVER
+cover_read: verilog_defines -DREAD_FIRST
+cover_any: verilog_defines -DFAST
+read_verilog -formal -sv -I src src/host.v formal/host_reference.sv formal/host.sv
+prep -flatten -top host_proof
+
+[files]
+src
+formal

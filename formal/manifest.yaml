@@ -1,4 +1,4 @@
-# Proofs of W6 and W9. ARCH is spec/architecture.md. P1 to P4 are the properties of its section 10.1.
+# Proofs of W6, W7 and W9. ARCH is spec/architecture.md. P1 to P4 are the properties of its section 10.1.
 #   act_*      P1 in the pin layer, for all time, for one output pin and one thread as its owner. D' is there the cycle ε + 2 + act_delay
 #              of the port table.
 #   hold_*     P2 in the pin layer, for all time, for four output pins. P1 and P2 need all tasks act_* and hold_*; pins.sv says why.
@@ -16,8 +16,12 @@
 #   cannot disturb the one of the task is what point 11 promises ("the other threads keep their guarantee").
 #   act_*, hold_*, in_* and own_* have no words, only the ports of modus_pins; they assume interface.sv, and reset shows that the core
 #   keeps to it only while no thread breaks the rule. So what they say holds for the chip only then.
-#   own_*      P6          apart_*    P5          reset      P7, without the host link (src/host.v), which no proof here covers
-# The planted bugs of W9 change a line inside the design. They quote src/, so a change of that line makes them BUG_STALE and must be followed here.
+#   own_*      P6          apart_*    P5          reset      P7, without the host link (src/host.v), which has proofs of its own:
+#   host_write, host_read   src/host.v alone against a reference of ARCH section 7, for every legal host. One proof; its bugs and covers are shared out,
+#              and bugs that host_any catches are not repeated.
+#   host_any   what holds of src/host.v whatever the host does with its pins, among it the rule for `run` that interface.sv assumes.
+#              Not covered by any proof: link and core together, the wiring in src/project.v, and the synchroniser other than through in_ui4 to in_ui6.
+# The planted bugs of W9 and of host_* change a line inside the design. They quote src/, so a change of that line makes them BUG_STALE and must be followed here.
 # The planted bugs of W6 only quote the head of a module; planted.sv says how they work.
 # act_*: the bugs are shared among the four threads of a pin, so that each pin sees each of them. in_*: each pin sees two of five.
 # A repeated bug would tell nothing new and cost a third of the time.
@@ -1041,3 +1045,60 @@ proofs:
       - {id: host_sees_an_old_data_word, file: src/core.v, find: "    dmem_word <= dmem_rdata;", replace: "    if (run != 4'd0) dmem_word <= dmem_rdata;"}
       - {id: host_sees_an_old_program_word, file: src/core.v, find: "    pmem_word <= pmem_rdata;", replace: "    if (run != 4'd0) pmem_word <= pmem_rdata;"}
       - {id: wait_looks_at_an_old_lane, file: src/core.v, find: "  assign look_lane  = ", replace: "  reg [1:0] old_lane; always @(posedge clk) if (halted == 4'hf) old_lane <= 2'd0;\n  assign look_lane  = old_lane ^ "}
+  - id: host_write
+    property: "ARCH section 7 for src/host.v, seen from the written words: the link equals the reference in host_reference.sv, which is written from ARCH, in every cycle and for every legal host. A written word acts in the cycle of the table; a cut frame or a part of a word changes nothing; HERR has exactly its causes; pointers, RUN and ENTRY change only as the table says. Also what the core may assume of the link: at most one action at a time, address, direction and word fixed while a request waits, at most 4 cycles for a program access and 32 for a data access. Assumed: the timing of the host, and of the core that pmem_done, dmem_done, halted and the TX count keep to their port rules (host.sv). Core and link together, the wiring in src/project.v and the synchroniser are not covered."
+    sby: host.sby
+    task: prove
+    cover_task: cover_write
+    claim: unbounded
+    bugs:
+      - {id: word_after_15_bits, file: src/host.v, find: "reading ? 5'd23 : 5'd15", replace: "reading ? 5'd23 : 5'd14"}
+      - {id: cut_frame_keeps_count, file: src/host.v, find: "has_command <= 1'b0;\n        count       <= 5'd0;", replace: "has_command <= 1'b0;"}
+      - {id: cut_frame_keeps_command, file: src/host.v, find: "has_command <= 1'b0;\n        count       <= 5'd0;", replace: "count       <= 5'd0;"}
+      - {id: entry_of_the_neighbour, file: src/host.v, find: "entry[{host_thread, 3'd0} +: 8] <= word[7:0];", replace: "entry[{host_thread ^ 2'd1, 3'd0} +: 8] <= word[7:0];"}
+      - {id: id_write_not_unknown, file: src/host.v, find: "(reading ? at_id | at_rx : at_tx);", replace: "at_id | (reading ? at_rx : at_tx);"}
+      - {id: tx_full_one_early, file: src/host.v, find: "txq_push & stat[9]", replace: "txq_push & (stat[9] | (stat[8:7] == 2'd3))"}
+      - {id: mosi_sampled_at_fall, file: src/host.v, find: "if (rise) shift", replace: "if (fall) shift"}
+      - {id: wdata_shifted, file: src/host.v, find: "assign host_wdata  = word;", replace: "assign host_wdata  = {word[14:0], 1'b0};"}
+      - {id: word_moves_during_request, file: src/host.v, find: "else if (loading[1]) word <= address[1] ? dmem_word : pmem_word;", replace: "else if (loading[1]) word <= address[1] ? dmem_word : pmem_word;\n      else if (pmem_req | dmem_req) word <= word + 16'd1;"}
+      - {id: tx_pushed_by_a_read, file: src/host.v, find: "assign txq_push    = write & at_tx;", replace: "assign txq_push    = strobe & at_tx;"}
+      - {id: wrong_thread, file: src/host.v, find: "assign host_thread = address[1:0];", replace: "assign host_thread = address[1:0] ^ {1'b0, address[3]};"}
+      - {id: stat_read_clears, file: src/host.v, find: "{5{write & at_stat}}", replace: "{5{strobe & at_stat}}"}
+  - id: host_read
+    property: "The same proof as host_write, with other bugs, and covers of frames that read: the word and the cycle of each bit of HMISO, one pop of an RX FIFO for each word read, refused accesses. HMISO in the words of a write frame is not checked: ARCH section 15, point 8 leaves it open."
+    sby: host.sby
+    task: prove
+    cover_task: cover_read
+    claim: unbounded
+    bugs:
+      - {id: rx_popped_twice, file: src/host.v, find: "assign rxq_pop     = fetch & at_rx;", replace: "assign rxq_pop     = (fetch | (strobe & reading)) & at_rx;"}
+      - {id: dummy_bit_not_1, file: src/host.v, find: "(count < 5'd8) |", replace: "(count < 5'd7) |"}
+      - {id: bits_lsb_first, file: src/host.v, find: "word[{count[3], ~count[2:0]}]", replace: "word[{count[3], count[2:0]}]"}
+      - {id: refused_although_halted, file: src/host.v, find: "(&run) & ~(|halted)", replace: "(&run)"}
+      - {id: rx_empty_also_one, file: src/host.v, find: "(stat[12:10] == 3'd0)", replace: "(stat[12:11] == 2'd0)"}
+      - {id: run_reads_as_herr, file: src/host.v, find: "value = {12'd0, run};", replace: "value = {12'd0, herr};"}
+      - {id: memories_swapped, file: src/host.v, find: "address[1] ? dmem_word : pmem_word", replace: "address[1] ? pmem_word : dmem_word"}
+      - {id: miso_reset_0, file: src/host.v, find: "if (!rst_n)    host_miso <= 1'b1;", replace: "if (!rst_n)    host_miso <= 1'b0;"}
+      - {id: memory_word_taken_early, file: src/host.v, find: "else if (loading[1]) word", replace: "else if (loading[0]) word"}
+      - {id: pointers_swapped, file: src/host.v, find: "address[1] ? dptr : pptr", replace: "address[1] ? pptr : dptr"}
+      - {id: ddata_also_asks_pmem, file: src/host.v, find: "(strobe & at_pdata) |", replace: "(strobe & (at_pdata | at_ddata)) |"}
+      - {id: pptr_moves_during_request, file: src/host.v, find: "else if (pmem_done)   pptr", replace: "else if (pmem_req)    pptr"}
+      - {id: dmem_never_refused, file: src/host.v, find: "(waited == 5'd31)", replace: "1'b0"}
+  - id: host_any
+    property: "What holds of src/host.v without any timing of HSCK and HCS_N: RUN and ENTRY change only by a word that the link took as written, and a RUN bit keeps a value for at least 8 cycles, which interface.sv, core.sv and core_pins.sv assume; pointers and HERR follow their causes; push, pop and clear are single pulses and never two at once; a program access takes at most 4 cycles; HMISO is 1 while deselected; reset values. The reference is not compared here. The covers v_two, v_moves, v_word and v_long show that the other rules for the core do need the timing. Assumed of the core as in host_write."
+    sby: host.sby
+    task: any
+    cover_task: cover_any
+    claim: unbounded
+    bugs:
+      - {id: run_drops_at_once, file: src/host.v, find: "if (write & at_run)   run <= word[3:0];", replace: "if (write & at_run)   run <= word[3:0]; else if (run == 4'hf) run <= 4'd0;"}
+      - {id: run_only_sets, file: src/host.v, find: "run <= word[3:0];", replace: "run <= run | word[3:0];"}
+      - {id: write_strobe_stays, file: src/host.v, find: "strobe     <= word_ready;", replace: "strobe     <= word_ready | (strobe & ~reading);"}
+      - {id: tx_write_also_pops, file: src/host.v, find: "assign rxq_pop     = fetch & at_rx;", replace: "assign rxq_pop     = (fetch & at_rx) | (write & at_tx);"}
+      - {id: herr_write_also_pops, file: src/host.v, find: "assign rxq_pop     = fetch & at_rx;", replace: "assign rxq_pop     = (fetch & at_rx) | (write & at_herr);"}
+      - {id: miso_kept_when_deselected, file: src/host.v, find: "else if (idle) host_miso <= 1'b1;", replace: "else if (1'b0) host_miso <= 1'b1;"}
+      - {id: refused_access_moves_pptr, file: src/host.v, find: "else if (pmem_done)   pptr", replace: "else if (pmem_done | pmem_refused)   pptr"}
+      - {id: dmem_refused_one_early, file: src/host.v, find: "(waited == 5'd31)", replace: "(waited == 5'd30)"}
+      - {id: pptr_reset_1, file: src/host.v, find: "pptr     <= 8'd0;", replace: "pptr     <= 8'd1;"}
+      - {id: pmem_request_stays, file: src/host.v, find: "(pmem_req & ~pmem_done & ~pmem_refused)", replace: "(pmem_req & ~pmem_refused)"}
+      - {id: dptr_step_2, file: src/host.v, find: "dptr <= dptr + 8'd1;", replace: "dptr <= dptr + 8'd2;"}

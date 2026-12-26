@@ -44,8 +44,8 @@ that could be late on any path gets no output file, only the line and the number
 
 ### Proofs
 
-The manifest lists 106 proof tasks. For each there is a check that the interesting case can be reached, and each
-planted bug must make its proof fail; there are 263 of these in [formal/manifest.yaml](../../formal/manifest.yaml).
+The manifest lists 109 proof tasks. For each there is a check that the interesting case can be reached, and each
+planted bug must make its proof fail; there are 299 of these in [formal/manifest.yaml](../../formal/manifest.yaml).
 
 | Property | Result |
 |---|---|
@@ -55,10 +55,16 @@ planted bug must make its proof fail; there are 263 of these in [formal/manifest
 | Each word does what the specification says | Proved for all time, from any state, in [core.sby](../../formal/core.sby) |
 | Other threads do not change a thread's pins or time | Proved for all time in [twins.sby](../../formal/twins.sby), for a thread that does not load from the shared data memory, reads no pin that the others influence and claims no pin that another thread claims |
 | Nothing from before a reset can be seen after it, in core and pin layer | Proved for all time in [twins.sby](../../formal/twins.sby) |
+| The host link on its own does what the specification says, for each host that keeps to its timing | Proved for all time in [host.sby](../../formal/host.sby), against a reference model and with the rules for the core's side assumed |
+| A `RUN` bit keeps its value for at least 8 cycles, whatever happens on the host's pins | Proved for all time in [host.sby](../../formal/host.sby) |
 | The same timing rules again, with core and pin layer together | Checked only up to 22 or 26 cycles, in [core_pins.sby](../../formal/core_pins.sby) |
 
 The proofs assume that the word of an instruction does not change while the instruction waits. The host link is not part of the reset proof, and neither are
 the contents of the two memories, which a reset does not clear.
+
+The proof of the host link covers `src/host.v` alone. No proof covers host link and core together, or the wiring between the blocks in
+`src/project.v`; simulation does that. The two synchroniser registers in front of the link are assumed there and
+checked only in the proofs of the pin layer. The level of `HMISO` while a word is written is not specified and not checked.
 
 ### Memory at power-on
 
