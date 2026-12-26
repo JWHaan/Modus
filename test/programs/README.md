@@ -40,8 +40,19 @@ specification; Han signs them with the tests. The other points name their source
 - **(W12)** If the words of the next transfer are already in `TX`, START comes 78 to 300 cycles after STOP: at least the 1.3 us of fast mode, and the rest is the program's choice.
 - If SCL stays low for 30,000 cycles after the program released it, the thread halts and leaves SCL released (isa.md section 8.4, `LIMIT`).
 
+## `uart.asm` and `spi.asm` at the same time
+
+- As they are, the two cannot run together: `uart.asm` uses the threads 0 and 1 and M[0..17], `spi.asm` thread 0 and M[1..4], and all threads share M. `w12_beside.py` moves `spi.asm` to thread 2, the words behind `uart.asm` and M[18..21] (it also reads M[22], without using it),
+  without a change to its instructions or their spare cycles. Together they have 246 of 256 words.
+- On the RTL and its netlist: `w12_uart_and_spi`, `w12_uart_while_spi_hangs`, `w12_spi_while_uart_gets_garbage`. In the model, for more rates, modes and kinds of stall: `test_concurrent_uart_spi.py`.
+- The certificates say how many cycles each instruction has to spare, not when an edge comes. The expected cycles are those of the sections above, with tolerance 0.
+- To write the files of the scenarios again after a change of `spi.asm`: `python test/programs/w12_beside.py MODUS_ASM`, with the path of the built assembler.
+- The scenarios are tied to the two programs as they are on `main`: `uart.asm` with 85 words and the entries 0 and 45. If its length or an entry changes, change `@85` and the numbers behind `write 0x14`, `0x15` and `0x16` too.
+- On the RTL, MOSI is judged only while CS is low. Between frames only the tests in the model look at it.
+
 ## What these tests do not cover
 
 - `uart.asm`, a full queue at other rates than 521 cycles per bit, and in the RTL: `test_full_queue` runs in the model only.
 - `uart.asm`, echoes that are less than 2 bit times apart: `test_short_pauses` runs them in the model at 8 rates, not at every rate, and not in the RTL. There, only
   `w12_uart_slow_sender.yaml` has such pauses, at 521 cycles per bit.
+- Two programs at once: these are runs with chosen inputs. That a thread cannot disturb another is what P5 in `formal/twins.sv` is for. It leaves out threads that load from the data memory, as both programs do here.

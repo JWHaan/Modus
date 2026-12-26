@@ -1,0 +1,37 @@
+# As w12_uart_and_spi, but thread 2 hangs in its first frame, after the first edge of SCK in mode 3: a WAIT for a level on MISO that never comes. CS, SCK and MOSI must then stay at 0 for good.
+# Not one edge of the UART may move. The host then writes four more words, which stay in TX, as STAT2 shows.
+name: w12_uart_while_spi_hangs
+package: W12
+testbench: test.tb.loader
+program: programs/uart.hex
+max_cycles: 116238
+plusargs:
+  tap: 1
+  host: "load programs/uart.hex @0; load test/scenarios/w12_spi_stuck.hex @85; write 0x14 0; write 0x15 45; write 0x16 187; write 1 7; at 66586; tx 2 0x23 0x5A; at 86586; tx 2 0x11 0x22 0x33 0x44; at 114634; read 0x10 1; read 0x11 1; read 0x12 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13], delay_cycles: 66601}}
+checks:
+  - id: echo
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # The peer pulls the line low 66601 + 1 cycles after the end of reset; the echo begins 12 x 521 cycles later. No gap after that.
+    config: {cycles_per_bit: 521, idle_cycles: [72854, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13]}
+  - id: host_reads  # HMISO moves 4 cycles after the falling edge (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x02, 0x40]}  # STAT2: runs, no fault, four words in TX
+  - id: hangs  # in SPI mode 3 with the first word 0x23: CS, then MOSI (bit 7, already 0) and the first falling edge of SCK in cycle 67983. After that all three stay at 0.
+    protocol: quiet
+    settle_cycles: 67983
+    pins: {all: ["uio[0]", "uio[1]", "uio[3]"]}
+    config: {level: 0}
+  - id: others  # architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[4]", "uio[5]", "uio[6]", "uio[7]", "uio[2]"]}
+    config: {level: 1}

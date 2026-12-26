@@ -1,0 +1,62 @@
+# UART at 115,200 baud in threads 0 and 1 and SPI mode 0 in thread 2, at the same time, in the same chip. Every edge of both has one legal cycle.
+# spi.asm is placed beside uart.asm by test/programs/w12_beside.py; as they are, both use M[1..4]. The host fills TX of thread 2 while the UART receives and sends.
+# Bugs: a thread that waits holds up another; state, pins, FIFOs or a pending action of one thread that another can change.
+name: w12_uart_and_spi
+package: W12
+testbench: test.tb.loader
+program: programs/uart.hex
+max_cycles: 116238
+plusargs:
+  tap: 1
+  host: "load programs/uart.hex @0; load test/scenarios/w12_spi_beside_uart.hex @85; write 0x14 0; write 0x15 45; write 0x16 85; write 1 7; at 66866; tx 2 0x2E 0x3E 0x1B; at 69938; at 71202; tx 2 0x77; at 73314; at 73962; tx 2 0xFD 0x96 0xA2 0xA3; at 77514; at 78666; tx 2 0x1D 0xCF; at 81258; at 81658; tx 2 0x75 0x67 0x20 0x64; at 85210; at 86026; tx 2 0x36 0xE4 0x58; at 89098; at 90598; tx 2 0x4F; at 92710; at 93706; tx 2 0x3B 0x38 0x50 0x17; at 97258; at 97698; tx 2 0x96 0x1E; at 100290; at 101142; tx 2 0xDF 0x97 0x44; at 104214; at 114634; read 0x10 1; read 0x11 1; read 0x12 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13], delay_cycles: 66601}}
+  - {kind: spi_target, pins: {cs: "uio[0]", sck: "uio[3]", miso: "uio[2]"}, config: {mode: 0, miso: [0xDE, 0x0A, 0x8F, 0x28, 0xEF, 0xFF, 0xD2, 0x9E, 0xB0, 0x01, 0x8F, 0x68, 0xD0, 0x0F, 0x32, 0x26, 0xFA, 0x78, 0x6F, 0xF0, 0x2F, 0xD5, 0xE5, 0x4D, 0xBA, 0x10, 0x0D, 0xB0, 0x13, 0xD4, 0x52, 0x8F, 0x01, 0xCF, 0x35, 0xAC, 0x85, 0xC6, 0x2D, 0x35, 0xF3, 0xFB, 0xD9, 0x95, 0xD5, 0x87, 0x4F, 0x79, 0x31, 0x8D, 0x0C, 0x08, 0x68, 0xBD]}}
+checks:
+  - id: echo
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    # The peer pulls the line low 66601 + 1 cycles after the end of reset; the echo begins 12 x 521 cycles later. No gap after that.
+    config: {cycles_per_bit: 521, idle_cycles: [72854, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13]}
+  - id: bus
+    protocol: spi
+    pins: {cs: "uio[0]", mosi: "uio[1]", miso: "uio[2]", sck: "uio[3]"}
+    settle_cycles: 65872  # the pins are released until the programs run, and from then on driven for ever
+    # CS falls 1000 cycles after the program can see the first word, which is 4 cycles after the last rising edge of that word, and again 200 cycles after it rose.
+    config: {mode: 0, half_period_cycles: 15, min_setup_cycles: 13, min_hold_cycles: 15, idle_cycles: [68248, 200, 2666, 200, 2050, 200, 2554, 200, 1802, 200, 2218, 200, 2902, 200, 2398, 200, 1842, 200, 2254, 200], lead_cycles: 15, lag_cycles: 15, first_data_cycles: 0}
+    expect:
+      frames:
+        - {mosi: [0x2E, 0x3E, 0x1B], miso: [0xDE, 0x0A, 0x8F]}
+        - {mosi: [0xDE, 0x0A, 0x8F], miso: [0x28, 0xEF, 0xFF]}
+        - {mosi: [0x77], miso: [0xD2]}
+        - {mosi: [0xD2], miso: [0x9E]}
+        - {mosi: [0xFD, 0x96, 0xA2, 0xA3], miso: [0xB0, 0x01, 0x8F, 0x68]}
+        - {mosi: [0xB0, 0x01, 0x8F, 0x68], miso: [0xD0, 0x0F, 0x32, 0x26]}
+        - {mosi: [0x1D, 0xCF], miso: [0xFA, 0x78]}
+        - {mosi: [0xFA, 0x78], miso: [0x6F, 0xF0]}
+        - {mosi: [0x75, 0x67, 0x20, 0x64], miso: [0x2F, 0xD5, 0xE5, 0x4D]}
+        - {mosi: [0x2F, 0xD5, 0xE5, 0x4D], miso: [0xBA, 0x10, 0x0D, 0xB0]}
+        - {mosi: [0x36, 0xE4, 0x58], miso: [0x13, 0xD4, 0x52]}
+        - {mosi: [0x13, 0xD4, 0x52], miso: [0x8F, 0x01, 0xCF]}
+        - {mosi: [0x4F], miso: [0x35]}
+        - {mosi: [0x35], miso: [0xAC]}
+        - {mosi: [0x3B, 0x38, 0x50, 0x17], miso: [0x85, 0xC6, 0x2D, 0x35]}
+        - {mosi: [0x85, 0xC6, 0x2D, 0x35], miso: [0xF3, 0xFB, 0xD9, 0x95]}
+        - {mosi: [0x96, 0x1E], miso: [0xD5, 0x87]}
+        - {mosi: [0xD5, 0x87], miso: [0x4F, 0x79]}
+        - {mosi: [0xDF, 0x97, 0x44], miso: [0x31, 0x8D, 0x0C]}
+        - {mosi: [0x31, 0x8D, 0x0C], miso: [0x08, 0x68, 0xBD]}
+  - id: host_reads  # HMISO moves 4 cycles after the falling edge (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+  - id: others  # architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

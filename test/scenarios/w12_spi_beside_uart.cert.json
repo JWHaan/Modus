@@ -1,0 +1,102 @@
+{
+  "format": 1,
+  "source_sha256": "bb9001c2d5a1651bc2165e43330a74e62c1a842a9dcd0e00bca7590df292bf71",
+  "hex_sha256": "768017162762e52c9579ab7b05d8681408a60924cb73c250eafa2c299e036680",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 161,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": ["uio0", "uio1", "uio3"],
+      "events": [
+        {"line": 25, "address": 87, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 31, "address": 93, "instruction": "OUT", "start_lag_max": -54, "spare_cycles": 52},
+        {"line": 32, "address": 94, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 34, "address": 96, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 36, "address": 98, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 38, "address": 100, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 40, "address": 102, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 42, "address": 104, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 44, "address": 106, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 46, "address": 108, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 48, "address": 110, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 50, "address": 112, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 52, "address": 114, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 182, "address": 237, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4}
+      ],
+      "patches": [
+        {"register": "A", "address": 228, "value": 15, "low": 8, "high": 32000, "least": 8}
+      ]
+    },
+    {
+      "thread": 2, "entry": 119,
+      "pins": ["uio0", "uio1", "uio3"],
+      "events": [
+        {"line": 61, "address": 121, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 67, "address": 127, "instruction": "SET", "start_lag_max": -54, "spare_cycles": 52},
+        {"line": 68, "address": 128, "instruction": "OUT", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 69, "address": 129, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 71, "address": 131, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 73, "address": 133, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 75, "address": 135, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 77, "address": 137, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 79, "address": 139, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 81, "address": 141, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 83, "address": 143, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 85, "address": 145, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 87, "address": 147, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 182, "address": 237, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4}
+      ],
+      "patches": [
+        {"register": "A", "address": 228, "value": 15, "low": 8, "high": 32000, "least": 8}
+      ]
+    },
+    {
+      "thread": 2, "entry": 153,
+      "pins": ["uio0", "uio1", "uio3"],
+      "events": [
+        {"line": 97, "address": 155, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 103, "address": 161, "instruction": "OUT", "start_lag_max": -54, "spare_cycles": 52},
+        {"line": 104, "address": 162, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 106, "address": 164, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 108, "address": 166, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 110, "address": 168, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 112, "address": 170, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 114, "address": 172, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 116, "address": 174, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 118, "address": 176, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 120, "address": 178, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 122, "address": 180, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 124, "address": 182, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 182, "address": 237, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4}
+      ],
+      "patches": [
+        {"register": "A", "address": 228, "value": 15, "low": 8, "high": 32000, "least": 8}
+      ]
+    },
+    {
+      "thread": 2, "entry": 187,
+      "pins": ["uio0", "uio1", "uio3"],
+      "events": [
+        {"line": 133, "address": 189, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 139, "address": 195, "instruction": "SET", "start_lag_max": -54, "spare_cycles": 52},
+        {"line": 140, "address": 196, "instruction": "OUT", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 141, "address": 197, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4},
+        {"line": 143, "address": 199, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 145, "address": 201, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 147, "address": 203, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 149, "address": 205, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 151, "address": 207, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 153, "address": 209, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 155, "address": 211, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 157, "address": 213, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 159, "address": 215, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 182, "address": 237, "instruction": "SET", "start_lag_max": -6, "spare_cycles": 4}
+      ],
+      "patches": [
+        {"register": "A", "address": 228, "value": 15, "low": 8, "high": 32000, "least": 8}
+      ]
+    }
+  ]
+}
