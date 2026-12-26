@@ -280,7 +280,15 @@ module core_proof (
   wire [15:0] s_osr, s_isr; wire [4:0] s_left; wire [3:0] s_icnt, s_drive, s_level, s_othr, s_ithr; wire s_lb, s_z, s_to, s_passed, s_omsb, s_oauto, s_imsb, s_iauto;
   wire [1:0] s_inlane;
   assign {s_osr, s_left, s_isr, s_icnt, s_lb, s_z, s_to, s_passed, s_drive, s_level, s_othr, s_omsb, s_oauto, s_ithr, s_imsb, s_iauto, s_inlane} = \core.state [67*ME +: 67];
-  wire same_time  = \core.now == cyc && \core.run_before [ME] == before && held >= 4'd1 && held <= 4'd8;
+  // The registers that hold the low bits of T, each with its own offset, always agree with it.
+  (* hierconn *) wire [1:0] \core.x_state ;  (* hierconn *) wire [1:0] \core.x_core ;  (* hierconn *) wire [1:0] \core.x_port ;
+  (* hierconn *) wire [1:0] \core.d_thread ;  (* hierconn *) wire [1:0] \core.a_high ;  (* hierconn *) wire [1:0] \core.a_low ;
+  (* hierconn *) wire [1:0] \core.b_high ;  (* hierconn *) wire [1:0] \core.b_low ;  (* hierconn *) wire [1:0] \core.l_thread ;
+  (* hierconn *) wire [1:0] \core.f_thread ;
+  wire copies     = \core.x_state == cyc[1:0] + 2'd0 && \core.x_core == cyc[1:0] + 2'd0 && \core.x_port == cyc[1:0] + 2'd0 && \core.d_thread == cyc[1:0] + 2'd1 &&
+    \core.a_high == cyc[1:0] + 2'd1 && \core.a_low == cyc[1:0] + 2'd1 && \core.b_high == cyc[1:0] + 2'd1 && \core.b_low == cyc[1:0] + 2'd1 &&
+    \core.l_thread == cyc[1:0] + 2'd2 && \core.f_thread == cyc[1:0] + 2'd3;
+  wire same_time  = copies && \core.now == cyc && \core.run_before [ME] == before && held >= 4'd1 && held <= 4'd8;
   wire same_regs  = \core.regs [128*ME +: 128] == R;
   wire same_d     = \core.deadline [16*ME +: 16] == (waiting ? start : D) && \core.again [ME] == waiting;
   wire same_pc    = is_halted || \core.pc [8*ME +: 8] == PC;

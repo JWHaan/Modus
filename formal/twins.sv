@@ -82,9 +82,17 @@ module chip (
   // thread), D' was at least c - 1 in its last slot c. So a WAIT never looks back beyond age 13.
   // s_fits[t] says this of thread t.
   (* hierconn *) wire [15:0] \core.x_due ; (* hierconn *) wire \core.x_wait ;
+  // The registers that hold the low bits of T, each with its own offset, always agree with it.
+  (* hierconn *) wire [1:0] \core.x_state ;  (* hierconn *) wire [1:0] \core.x_core ;  (* hierconn *) wire [1:0] \core.x_port ;
+  (* hierconn *) wire [1:0] \core.d_thread ;  (* hierconn *) wire [1:0] \core.a_high ;  (* hierconn *) wire [1:0] \core.a_low ;
+  (* hierconn *) wire [1:0] \core.b_high ;  (* hierconn *) wire [1:0] \core.b_low ;  (* hierconn *) wire [1:0] \core.l_thread ;
+  (* hierconn *) wire [1:0] \core.f_thread ;
+  wire copies = \core.x_state == s_now[1:0] + 2'd0 && \core.x_core == s_now[1:0] + 2'd0 && \core.x_port == s_now[1:0] + 2'd0 && \core.d_thread == s_now[1:0] + 2'd1 &&
+    \core.a_high == s_now[1:0] + 2'd1 && \core.a_low == s_now[1:0] + 2'd1 && \core.b_high == s_now[1:0] + 2'd1 && \core.b_low == s_now[1:0] + 2'd1 &&
+    \core.l_thread == s_now[1:0] + 2'd2 && \core.f_thread == s_now[1:0] + 2'd3;
   reg [1:0] since; reg [15:0] ahead; integer t;
   always @* begin
-    s_fits = 4'hf;
+    s_fits = {4{copies}};
     for (t = 0; t < 4; t = t + 1) begin
       since = s_now[1:0] - t[1:0];                             // cycles since the last slot of thread t; 0 stands for 4: it has a slot now
       ahead = s_deadline[16*t +: 16] - s_now;

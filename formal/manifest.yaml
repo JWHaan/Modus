@@ -987,7 +987,8 @@ proofs:
     bugs:
       - {id: halted_thread_runs_words_of_the_host, file: src/core.v, find: "<= {fetch, m_valid, d_valid}", replace: "<= {run[f_thread], m_valid, d_valid}"}
       - {id: ui0_edge_spoils_the_snapshot, file: src/pins.v, find: "assign snap = shot[x_thread]", replace: "assign snap = shot[x_thread] & ~{4{meta[0] ^ past[0][0]}}"}
-      - {id: load_into_another_thread, file: src/core.v, find: "now[1:0] ^ 2'd2", replace: "now[1:0] ^ 2'd3"}
+      - {id: load_into_another_thread, file: src/core.v, find: "load & (l_thread == t)", replace: "load & ((l_thread ^ 2'd1) == t)"}
+      - {id: a_copy_of_the_thread_is_wrong, file: src/core.v, find: "x_core   + 2'd2;", replace: "x_core   + 2'd1;"}
       - {id: any_stop_frees_the_pin, file: src/pins.v, find: "rest = owned && stop[owner]", replace: "rest = owned && stop != 4'd0"}
   - id: apart_t1
     property: "P5 for thread 1: two copies with equal inputs, program and host actions for it, and different ones for the others, give it the same pins, D, ε, faults and results, if it executes no LD, reads no pin that differs (a WAIT on it, or an instruction that uses its bit of S) and claims no pin that another thread claims. Assumed: the word of an instruction of this thread does not change while it waits; if it does, the thread is undefined (ARCH section 15, point 11) and nothing is claimed. The words of the other threads may change at any time. Any input pin may differ, also one that is mapped or in a snapshot but not read. What the host reads in the fetch cycles of the thread while it is stopped or halted may differ too."

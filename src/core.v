@@ -78,12 +78,38 @@ module modus_core (
 
   reg  [15:0] now;                       // T
   reg  [3:0]  run_before;
-  wire [1:0]  f_thread = now[1:0] - 2'd1;  // has its fetch cycle now
-  wire [1:0]  d_thread = now[1:0] + 2'd1;  // is decoded now
-  wire [1:0]  l_thread = now[1:0] ^ 2'd2;  // executed 2 cycles ago: its load ends now
 
-  assign x_thread = now[1:0];
+  // The low bits of T choose a thread in hundreds of places. One register for all of them would need a slow tree of buffers,
+  // so each group of places has its own. Each is set from another one, and no two bits have the same input, or synthesis would
+  // make them one again. All are right after four cycles, whatever they held before.
+  reg [1:0] x_state, x_core, x_port;        // executes now, T: for `state`, for the rest of the core, for the pin layer
+  reg [1:0] d_thread;                       // is decoded now, T + 1
+  reg [1:0] a_high, a_low, b_high, b_low;   // the same, for the halves of the two registers that are read
+  reg [1:0] l_thread;                       // executed 2 cycles ago, its load ends now: T + 2
+  reg [1:0] f_thread;                       // has its fetch cycle now, T + 3
+
+  assign x_thread = x_port;
   assign stop     = run_before & ~run;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      {x_state, x_core, x_port}                <= 6'd0;
+      {d_thread, a_high, a_low, b_high, b_low} <= {5{2'd1}};
+      l_thread                                 <= 2'd2;
+      f_thread                                 <= 2'd3;
+    end else begin
+      d_thread <= now[1:0] + 2'd2;
+      x_port   <= d_thread;
+      f_thread <= d_thread + 2'd3;
+      x_state  <= x_port   + 2'd1;
+      a_high   <= x_port   + 2'd2;
+      x_core   <= f_thread + 2'd2;
+      b_high   <= f_thread + 2'd3;
+      l_thread <= x_core   + 2'd3;
+      a_low    <= x_core   + 2'd2;
+      b_low    <= b_high   + 2'd1;
+    end
+  end
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -121,7 +147,7 @@ module modus_core (
   wire        omsb, oauto, imsb, iauto;
   wire [1:0]  inlane;
   assign {osr, left, isr, icnt, lb, z, timeout, passed, last_drive, last_level,
-          othr, omsb, oauto, ithr, imsb, iauto, inlane} = state[x_thread * 67 +: 67];
+          othr, omsb, oauto, ithr, imsb, iauto, inlane} = state[x_state * 67 +: 67];
 
   // --- fetch ------------------------------------------------------------------------------------
 
@@ -210,8 +236,8 @@ module modus_core (
                                                   : w[ISA_FIELD_LSB_d_MOV +: 3];
   wire       d_write = d_ldi | d_ldih | d_addi | d_andi | (d_pair & ~d_cmp & ~d_ltu) | d_get | d_djnz | d_jal;
 
-  wire [15:0] d_a = regs[{d_thread, d_reg_a, 4'd0} +: 16];
-  wire [15:0] d_b = regs[{d_thread, d_reg_b, 4'd0} +: 16];
+  wire [15:0] d_a = {regs[{a_high, d_reg_a, 4'd8} +: 8], regs[{a_low, d_reg_a, 4'd0} +: 8]};
+  wire [15:0] d_b = {regs[{b_high, d_reg_b, 4'd8} +: 8], regs[{b_low, d_reg_b, 4'd0} +: 8]};
 
   // D + step, D + n, or for NOW the T of the next cycle + n. Without a step it is D.
   wire [15:0] d_base   = d_now ? now : deadline[{d_thread, 4'd0} +: 16];
@@ -242,8 +268,8 @@ module modus_core (
 
   // --- execute: when does the instruction end? --------------------------------------------------
 
-  wire        exec  = x_valid & run[x_thread];
-  wire        first = ~again[x_thread];
+  wire        exec  = x_valid & run[x_core];
+  wire        first = ~again[x_core];
   wire        pin_event = x_set | x_out;
   wire [15:0] ahead = x_due - now;                  // d(D', c)
   wire        near  = $signed(ahead) <= 16'sd5;
@@ -296,9 +322,9 @@ module modus_core (
 
   wire [63:0] tx_word, rx_word;
   wire [11:0] tx_count, rx_count;
-  wire [15:0] tx_head  = tx_word[{x_thread, 4'd0} +: 16];
-  wire        tx_empty = tx_count[x_thread * 3 +: 3] == 3'd0;
-  wire        rx_full  = rx_count[x_thread * 3 + 2];
+  wire [15:0] tx_head  = tx_word[{x_core, 4'd0} +: 16];
+  wire        tx_empty = tx_count[x_core * 3 +: 3] == 3'd0;
+  wire        rx_full  = rx_count[x_core * 3 + 2];
 
   // Take a bit
   wire        take   = x_bit | (x_out & last);
@@ -328,7 +354,7 @@ module modus_core (
   wire [15:0] y      = x_pair ? x_b : {{8{x_addi & imm[7]}}, imm};
   wire [15:0] addend = x_djnz ? 16'hffff : (x_ld | x_st) ? {11'd0, x_word[ISA_FIELD_LSB_o_LD +: 5]} : y ^ {16{minus}};
   wire [16:0] sum    = {1'b0, x_a} + {1'b0, addend} + {16'd0, minus};
-  wire [7:0]  pc_now  = pc[{x_thread, 3'd0} +: 8];
+  wire [7:0]  pc_now  = pc[{x_core, 3'd0} +: 8];
   wire [7:0]  pc_step = pc_now + 8'd1;
 
   reg  [15:0] result;
@@ -351,7 +377,7 @@ module modus_core (
           3'd1:       result = osr;
           3'd2:       result = isr;
           3'd3:       result = {12'd0, snap};
-          default:    result = {14'd0, x_thread};
+          default:    result = {14'd0, x_core};
         endcase
       end
       default:        result = sum[15:0];
@@ -479,7 +505,7 @@ module modus_core (
   genvar t, r;
   generate
     for (t = 0; t < 4; t = t + 1) begin : g_thread
-      wire        mine    = exec & (x_thread == t);
+      wire        mine    = exec & (x_core == t);
       wire        loads   = load & (l_thread == t);
       wire [4:0]  cleared = stat_clear & {5{host_thread == t}};
 
@@ -526,11 +552,11 @@ module modus_core (
       modus_fifo u_tx (
           .clk(clk), .rst_n(rst_n), .clear(stop[t]),
           .push(txq_push & (host_thread == t)), .wdata(host_wdata),
-          .pop(tx_pop & (x_thread == t)), .rdata(tx_word[16 * t +: 16]), .count(tx_count[3 * t +: 3]));
+          .pop(tx_pop & (x_core == t)), .rdata(tx_word[16 * t +: 16]), .count(tx_count[3 * t +: 3]));
 
       modus_fifo u_rx (
           .clk(clk), .rst_n(rst_n), .clear(stop[t]),
-          .push(rx_push & (x_thread == t)), .wdata(x_push ? isr : isr_new),
+          .push(rx_push & (x_core == t)), .wdata(x_push ? isr : isr_new),
           .pop(rxq_pop & (host_thread == t)), .rdata(rx_word[16 * t +: 16]), .count(rx_count[3 * t +: 3]));
     end
   endgenerate
