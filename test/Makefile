@@ -44,7 +44,7 @@ endif
 
 # Behaviour of the SRAM macro. A module that no source file declares is looked up here under its own
 # name, so this changes nothing for a design without the macro. The model is ours, has no delays and has
-# the signal pins only. Not tried yet: a netlist from the real build that holds the macro. If that names
+# the signal pins only. The netlist of trial layout 5 ran with it. If a netlist names
 # power pins, or its timing needs the vendor's model, put the PDK's file into VERILOG_SOURCES instead.
 MACRO_MODELS ?= $(CURDIR)/../factory/fixtures/macros/model
 COMPILE_ARGS += -y $(MACRO_MODELS)

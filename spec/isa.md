@@ -1,6 +1,7 @@
 # Modus instruction set
 
-Made by W1 from the design that Han accepted on 23 December 2026 (draft 4). Gate G1 is decided after it. `spec/` decides; where it differs from `docs/ISA.md` or `docs/SPEC.md`, stop and ask.
+Made by W1 from the design that Han accepted on 23 December 2026 (draft 4). Gate G1 was accepted on 23 December 2026.
+`spec/` decides; where it differs from `docs/ISA.md` or `docs/SPEC.md`, stop and ask.
 [architecture.md](architecture.md) describes the chip around the instruction set. [isa.yaml](isa.yaml) is the source of all encodings; the table in section 3 repeats them for readers.
 
 "Must" states a requirement. Every number is decimal unless it starts with `0x`. `x[7:0]` are the bits 7 to 0 of `x`.

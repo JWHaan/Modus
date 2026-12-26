@@ -25,7 +25,7 @@ Both write the waveform `tb.fst`. Open it with `gtkwave tb.fst tb.gtkw` or `surf
 
 ## If the chip uses the SRAM macro
 
-The simulation then needs a model of it. The Makefile takes ours from `factory/fixtures/macros/model/`. Two
-things have not been tried, because no such build exists yet: a real netlist with the macro in it, which may
-name power pins that our model lacks, and a gate-level run with the PDK's own model. The Makefile has a note
-at the place to change.
+The simulation then needs a model of it. The Makefile takes ours from `factory/fixtures/macros/model/`. Trial
+layout 5 (26 December 2026, on a trial branch) had a real netlist with the macros in it. It names no power
+pins, and Tiny Tapeout's `gl_test` job passed with our model of the macro. Still not tried: a run with the
+PDK's own model of the macro. The Makefile has a note at the place to change.

@@ -1,6 +1,7 @@
 # Modus architecture specification
 
-Status: draft 4, accepted by Han on 23 December 2026 as the basis for W1. Gate G1 is still open. Nothing here is built yet. [ISA.md](ISA.md) defines the instructions and the timing proof.
+Status: draft 4, accepted by Han on 23 December 2026 as the basis for W1. Gate G1 was accepted on 23 December 2026.
+`spec/` was made from this draft and decides; this file stays as a record. [ISA.md](ISA.md) defines the instructions and the timing proof.
 
 "Must" states a requirement. Where this file and the RTL or the model differ, this file decides. Where this file and ISA.md differ, stop and ask.
 These two files are the source of `spec/`. Once W1 has landed, `spec/` decides, and a difference between it and these files is a reason to stop and ask.
@@ -25,8 +26,8 @@ change**, and the instruction waits for that cycle by itself. This splits the qu
 
 Together they give a guarantee for any program, including programs for protocols that nobody knew when the chip was made. No block of
 the chip knows a protocol. Prior art exists for parts of this: timed ports in XMOS chips, deadline instructions in the PRET research
-processors, programmable pin engines in the RP2040. The claim is the combination with an automatic proof for whole programs. A
-literature search must confirm it before anyone publishes it.
+processors, programmable pin engines in the RP2040. The claim was to be the combination with an automatic proof for whole
+programs. The literature search showed that the combination is not new; [prior-art.md](writeup/prior-art.md) says what may be claimed.
 
 ## 2. Structure
 
@@ -227,8 +228,8 @@ another Tiny Tapeout design is selected, so the host loads it each time.
 
 ### 9.1 Cells
 
-Unit: cells of the `budget` gate (two-input gates, multiplexers, flip-flops). This is an estimate from counted registers and multiplexers, **not a synthesis result**: no RTL
-exists. The limit for each block is what its work package must stay under.
+Unit: cells of the `budget` gate (two-input gates, multiplexers, flip-flops). This was an estimate from counted registers and multiplexers, **not a synthesis result**: it was
+made before there was RTL. The limit for each block is what its work package must stay under.
 
 | Block | Flip-flops | Other cells | Estimate | Limit |
 |---|---|---|---|---|
@@ -415,7 +416,7 @@ W1 must add the ports of the other modules to `spec/architecture.md` in the same
 | Trace records have a start and an end cycle | `SET`, `OUT` and `WAIT` can last longer than a slot |
 | The USB loop is given here only as a slot count | W1 writes it out in `spec/`, as `factory/packages.yaml` demands. A receiver has not been tried |
 
-Han accepted points 1 to 4 on 23 December 2026. Gate G1 itself follows after W1.
+Han accepted points 1 to 4 on 23 December 2026. Gate G1 was accepted on the same day, after W1.
 
 1. These changes instead of the output queue.
 2. 10 Mbit Ethernet is out.

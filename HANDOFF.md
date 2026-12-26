@@ -3,6 +3,7 @@
 **For:** a software factory (a set of coding agents working in parallel) building this project end to end.
 **Owner:** Han (GitHub `JWHaan`). **Written:** 22 Dec 2026.
 **Hard deadline:** 18 Jan 2027, 11:59 pm Anywhere on Earth, which is **19 Jan 2027, 7:59 pm Singapore time**.
+**History:** this is the brief of 22 December, and "State today" below means that day. For the present state see [README.md](README.md).
 **State today:** research is done. No repository, RTL, assembler or tests exist yet. The chip has no name yet, so this file uses `protoemu`.
 
 How to read this file: sections 1 to 3 are the goal and fixed facts. Section 4 is a **proposed** design that must pass gate G1 before it is frozen. Sections 5 to 9 are how the factory builds and checks it. Section 10 lists what only Han can decide.

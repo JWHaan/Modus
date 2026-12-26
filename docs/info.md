@@ -62,7 +62,14 @@ falling edge, and 8 between frames.
 
 A later program is loaded in the same way, without a reset, while up to three other threads keep running. If all
 four run and none has halted, access to the program memory is refused. The memories lose their contents when
-another Tiny Tapeout design is selected.
+another Tiny Tapeout design is selected. Load them again after a reset too: what a reset does to a memory access
+in progress has not been checked.
+
+**While threads run.** Do not write a different word to the address at which a thread waits in `SET`, `OUT` or `WAIT`;
+what that thread then does is undefined. Access to the data memory waits for a cycle without `LD` or `ST`. If
+there is none for 32 cycles, it is refused, and `DPTR` does not move, so the later words of the frame land at
+lower addresses. This takes all four threads doing nothing but `LD` and `ST` for that time. Read `HERR` after a
+transfer; if bit 0 is set, repeat it.
 
 **A first check.** Read `ID`; it gives `0x4d01`. Then load the words `0x3014`, `0xb008`, `0x0040`, `0x7d00` at address 0 and write 1 to
 `RUN`. Thread 0 claims `uo[4]`, drives it from 1 to 0 and halts: `STAT` of thread 0 (`0x10`) reads `0x0060`. Write 0 to `RUN`, and `uo[4]`

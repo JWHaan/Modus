@@ -5,7 +5,8 @@ and the software factory that builds it. `HANDOFF.md` is the brief. `factory/CON
 the factory's interfaces. `factory/README.md` explains how to run it. `HANDOFF.md` was written before the
 factory: where the two differ, for example in names, files, order of work or limits, `CONTRACTS.md` and
 `factory/packages.yaml` win. `docs/SPEC.md` and `docs/ISA.md` are the design that Han accepted on 2026-12-23 as the basis for
-W1; gate G1 is still open. They win over `HANDOFF.md` too, and `spec/` is made from them.
+W1; gate G1 was accepted on 2026-12-23. They win over `HANDOFF.md` too. `spec/` was made from them
+and decides; they stay as a record.
 
 ## Rules for every agent
 

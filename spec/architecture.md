@@ -1,6 +1,7 @@
 # Modus architecture specification
 
-Made by W1 from the design that Han accepted on 23 December 2026 (draft 4). Gate G1 is decided after it. Nothing here is built yet. [isa.md](isa.md) defines the instructions and the timing proof, [isa.yaml](isa.yaml) the encodings, [budgets.yaml](budgets.yaml) the slots per bit.
+Made by W1 from the design that Han accepted on 23 December 2026 (draft 4). Gate G1 was accepted on 23 December 2026. The RTL, model, assembler, proofs and three programs exist.
+[isa.md](isa.md) defines the instructions and the timing proof, [isa.yaml](isa.yaml) the encodings, [budgets.yaml](budgets.yaml) the slots per bit.
 
 "Must" states a requirement. `spec/` decides: where the RTL or the model differ from it, they are wrong. Where this file and isa.md differ, or `spec/` and `docs/SPEC.md` or `docs/ISA.md`, stop and ask.
 
@@ -24,8 +25,8 @@ change**, and the instruction waits for that cycle by itself. This splits the qu
 
 Together they give a guarantee for any program, including programs for protocols that nobody knew when the chip was made. No block of
 the chip knows a protocol. Prior art exists for parts of this: timed ports in XMOS chips, deadline instructions in the PRET research
-processors, programmable pin engines in the RP2040. The claim is the combination with an automatic proof for whole programs. A
-literature search must confirm it before anyone publishes it.
+processors, programmable pin engines in the RP2040. The claim was to be the combination with an automatic proof for whole
+programs. The literature search showed that the combination is not new; [prior-art.md](../docs/writeup/prior-art.md) says what may be claimed.
 
 ## 2. Structure
 
@@ -229,8 +230,8 @@ another Tiny Tapeout design is selected, so the host loads it each time.
 
 ### 9.1 Cells
 
-Unit: cells of the `budget` gate (two-input gates, multiplexers, flip-flops). This is an estimate from counted registers and multiplexers, **not a synthesis result**: no RTL
-exists. The limit for each block is what its work package must stay under.
+Unit: cells of the `budget` gate (two-input gates, multiplexers, flip-flops). This was an estimate from counted registers and multiplexers, **not a synthesis result**: it was
+made before there was RTL. The limit for each block is what its work package must stay under.
 
 | Block | Flip-flops | Other cells | Estimate | Limit |
 |---|---|---|---|---|
@@ -391,7 +392,7 @@ Section "Module interfaces" has it, with all other ports.
 | Trace records have a start and an end cycle | `SET`, `OUT` and `WAIT` can last longer than a slot |
 | The USB loop only sends (isa.md section 8.5) | A receiver has not been tried |
 
-Han accepted points 1 to 4 on 23 December 2026. Gate G1 itself follows after W1.
+Han accepted points 1 to 4 on 23 December 2026. Gate G1 was accepted on the same day, after W1.
 
 1. These changes instead of the output queue.
 2. 10 Mbit Ethernet is out.
