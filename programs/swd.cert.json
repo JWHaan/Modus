@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "source_sha256": "90cee94febe4dc345aa0a0dd46c8ff1ff610c3e86dcdb26fc00ab0f1957de0aa",
+  "hex_sha256": "a9e55dbd698fa0cfe34697443877580856e6b4de6eb6a5f1cc51d83d559fce81",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 143,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": ["uio5", "uio6"],
+      "events": [
+        {"line": 34, "address": 87, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 57, "address": 111, "instruction": "OUT", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 58, "address": 112, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 65, "address": 118, "instruction": "OUT", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 66, "address": 119, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 85, "address": 137, "instruction": "OUT", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 86, "address": 138, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 88, "address": 140, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 90, "address": 142, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 93, "address": 145, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 94, "address": 146, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 96, "address": 148, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 97, "address": 149, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 99, "address": 151, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 101, "address": 153, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 103, "address": 155, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 106, "address": 158, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 110, "address": 161, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 112, "address": 163, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 115, "address": 166, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 117, "address": 168, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 120, "address": 171, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 122, "address": 173, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 134, "address": 184, "instruction": "OUT", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 136, "address": 186, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 139, "address": 189, "instruction": "OUT", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 141, "address": 191, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 144, "address": 194, "instruction": "OUT", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 145, "address": 195, "instruction": "SET", "start_lag_max": -13, "spare_cycles": 11},
+        {"line": 149, "address": 198, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 155, "address": 204, "instruction": "SET", "start_lag_max": -5, "spare_cycles": 3},
+        {"line": 157, "address": 206, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 160, "address": 209, "instruction": "SET", "start_lag_max": -9, "spare_cycles": 7},
+        {"line": 166, "address": 214, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2}
+      ],
+      "patches": [
+        {"register": "A", "address": 93, "value": 30, "low": 15, "high": 30, "least": 12}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "source_sha256": "b861d29bd38a0620090b659e35f7f14780c9d3623e9749b63a8e06ba17e069a6",
+  "hex_sha256": "78cb4e0832b1d4dda410cd240d6210b839c278fa42b5c40a55f83a632e48cdc3",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 126,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": ["uo6"],
+      "events": [
+        {"line": 40, "address": 95, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 41, "address": 96, "instruction": "SET", "start_lag_max": -498, "spare_cycles": 496},
+        {"line": 42, "address": 97, "instruction": "OUT", "start_lag_max": -494, "spare_cycles": 492},
+        {"line": 43, "address": 98, "instruction": "OUT", "start_lag_max": -498, "spare_cycles": 496},
+        {"line": 45, "address": 100, "instruction": "SET", "start_lag_max": -494, "spare_cycles": 492},
+        {"line": 49, "address": 104, "instruction": "SET", "start_lag_max": -286, "spare_cycles": 284},
+        {"line": 50, "address": 105, "instruction": "SET", "start_lag_max": -494, "spare_cycles": 492},
+        {"line": 63, "address": 118, "instruction": "WAIT", "start_lag_max": 9, "spare_cycles": 4},
+        {"line": 116, "address": 172, "instruction": "WAIT", "start_lag_max": 9, "spare_cycles": 4},
+        {"line": 128, "address": 184, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 137, "address": 193, "instruction": "SET", "start_lag_max": -447, "spare_cycles": 445},
+        {"line": 146, "address": 202, "instruction": "WAIT", "start_lag_max": -11, "spare_cycles": 24},
+        {"line": 148, "address": 204, "instruction": "WAIT", "start_lag_max": -11, "spare_cycles": 24}
+      ],
+      "patches": [
+        {"register": "A", "address": 90, "value": 25000, "low": 500, "high": 25000, "least": 55},
+        {"register": "C", "address": 101, "value": 15000, "low": 300, "high": 15000, "least": 16},
+        {"register": "r4", "address": 132, "value": 13000, "low": 260, "high": 13000, "least": null},
+        {"register": "r4", "address": 168, "value": 40000, "low": 800, "high": 40000, "least": null},
+        {"register": "r4", "address": 198, "value": 64000, "low": 1280, "high": 64000, "least": null},
+        {"register": "r3", "address": 207, "value": 35000, "low": 700, "high": 35000, "least": null}
+      ]
+    }
+  ]
+}
