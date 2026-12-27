@@ -1,0 +1,34 @@
+# 1-Wire at its real speed: reset, presence, Read ROM. The ROM code is that of the sheet, with its CRC.
+# Bugs: bits or bytes in the wrong order, a slot or a pulse with the wrong length, a line that is driven high, a CRC with the wrong polynomial.
+name: w13_onewire_rom
+package: W13
+testbench: test.surprise.w13_host
+program: programs/onewire.hex
+max_cycles: 424316
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x200 0x033 0x110; at 213252; read 0x1E 2; at 214448; tx 2 0x110 0x110 0x110 0x400; at 419700; read 0x1E 4; at 421664; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: onewire_device, pins: {dq: "uio[4]"}, config: {rom: [0x28, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC6], reset_cycles: 28800, presence_delay_cycles: 1800, presence_low_cycles: 7200, sample_cycles: 1800, hold_cycles: 1800}}
+checks:
+  - id: line
+    protocol: onewire
+    pins: {dq: "uio[4]"}
+    config: {clock_hz: 60000000, exact: {reset_low_cycles: 30000, write_one_low_cycles: 360, write_zero_low_cycles: 3600, read_low_cycles: 360, slot_cycles: 4200}}
+    expect:
+      transactions:
+        - {presence: true, ops: [{write: [0x33]}, {read: [0x28, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC6]}]}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x1C, 0x28]}  # presence, ROM bytes 0 and 1
+        - {miso: [0xFF, 0xFF, 0x01, 0xB8, 0xFF, 0x00, 0x00, 0xFF, 0xC6, 0x00, 0xFF, 0x00, 0x00]}  # ROM bytes 2 to 7, then the CRC register
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

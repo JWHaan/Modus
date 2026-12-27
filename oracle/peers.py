@@ -17,7 +17,9 @@ from fractions import Fraction
 import cocotb
 from cocotb.triggers import FallingEdge, ReadWrite, RisingEdge
 
+from oracle import devices
 from oracle.check import ConfigError, choice, fields, integer, words
+from oracle.devices import peer
 
 _PIN = re.compile(r"^(uio|ui_in|uo_out)\[([0-7])\]$")
 
@@ -278,4 +280,8 @@ KINDS: dict[str, tuple[Callable[[_Pins, dict, dict], Coroutine], tuple[str, ...]
     "i2c_target": (_i2c_target, (), ("scl", "sda")),
     "spi_target": (_spi_target, ("cs", "sck"), ("miso",)),
     "uart_sender": (_uart_sender, (), ("data",)),
+    "onewire_device": (peer(devices.OneWireDevice), (), ("dq",)),
+    "swd_target": (peer(devices.SwdTarget), ("swclk",), ("swdio",)),
+    "dali_gear": (peer(devices.DaliGear), ("tx",), ("rx",)),
+    "nec_remote": (peer(devices.NecRemote), (), ("ir",)),
 }

@@ -1,0 +1,40 @@
+# A frame for thread 2, while uart.asm echoes 8 bytes in the threads 0 and 1. No edge of the echo may move. Bugs: a program that uses pins, memory or threads of the other; a thread that holds up another.
+name: w13_nec_beside_uart
+package: W13
+testbench: test.surprise.w13_host
+program: programs/nec.hex
+max_cycles: 173059
+plusargs:
+  tap: 1
+  host: "speed 50; load programs/uart.hex @0; load; entry 2 0; write 0x14 0; write 0x15 45; write 1 7; at 165675; read 0x1E 3; at 167255; read 0x10 1; read 0x11 1; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13], delay_cycles: 72000}}
+  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 675, signals: [{at: 74000, bytes: [0x59, 0xA6, 0x16, 0xE9]}]}}
+checks:
+  - id: remote  # shows that the signal of this scenario is legal; it judges the peer, not the design
+    protocol: nec
+    pins: {ir: "ui_in[2]"}
+    config: {clock_hz: 60000000, speedup: 50, side: peer}
+    expect:
+      signals:
+        - [0x59, 0xA6, 0x16, 0xE9]
+  - id: echo  # uart.asm in the threads 0 and 1, by test/programs/README.md: the echo begins 12 x 521 cycles after the start edge, which is in cycle delay + 1. Not one edge may move
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521, idle_cycles: [78253, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13]}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0xA6, 0x59, 0xFF, 0xE9, 0x16]}  # 1, then the bytes 59 A6 16 E9
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

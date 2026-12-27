@@ -5,7 +5,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from oracle import i2c, quiet, spi, uart
+from oracle import dali, i2c, nec, onewire, quiet, spi, swd, uart
 from oracle.check import Checker, ConfigError, Violation, fields, integer, items, not_driven, pin_health
 from oracle.trace import PinTrace, TraceError
 
@@ -28,6 +28,10 @@ PROTOCOLS = {
     "uart": _Protocol(uart.check, ("data",), outputs=("data",)),
     "spi": _Protocol(spi.check, ("cs", "sck"), spi.DATA_PINS, outputs=("cs", "sck"), selected_outputs=("mosi",)),
     "i2c": _Protocol(i2c.check, ("scl", "sda")),
+    "onewire": _Protocol(onewire.check, ("dq",)),
+    "swd": _Protocol(swd.check, ("swclk", "swdio"), outputs=("swclk",)),
+    "dali": _Protocol(dali.check, ("tx", "rx"), outputs=("tx",)),
+    "nec": _Protocol(nec.check, ("ir",)),
     "quiet": _Protocol(quiet.check, ("all",)),
 }
 

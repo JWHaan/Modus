@@ -1,0 +1,37 @@
+# One bit of the ROM code is wrong, the CRC byte is that of the right code. The register then holds 0x1F and not 0 (sheet, CRC).
+# The same exchange twice. Bugs: the CRC is not computed, the program always reports 0, or the register is not cleared by a reset pulse. All times are divided by 4.
+name: w13_onewire_wrong_crc
+package: W13
+testbench: test.surprise.w13_host
+program: programs/onewire.hex
+max_cycles: 254180
+plusargs:
+  tap: 1
+  host: "speed 4; load; entry 2 0; write 1 4; at 50000; tx 2 0x200 0x033 0x110; at 93552; read 0x1E 2; at 94748; tx 2 0x110 0x110 0x110 0x400; at 148800; read 0x1E 4; at 150764; tx 2 0x200 0x033 0x110; at 194316; read 0x1E 2; at 195512; tx 2 0x110 0x110 0x110 0x400; at 249564; read 0x1E 4; at 251528; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: onewire_device, pins: {dq: "uio[4]"}, config: {rom: [0x28, 0x1C, 0xB8, 0x05, 0x00, 0x00, 0x00, 0xC6], reset_cycles: 7200, presence_delay_cycles: 450, presence_low_cycles: 1800, sample_cycles: 450, hold_cycles: 450}}
+checks:
+  - id: line
+    protocol: onewire
+    pins: {dq: "uio[4]"}
+    config: {clock_hz: 60000000, speedup: 4, exact: {reset_low_cycles: 7500, write_one_low_cycles: 90, write_zero_low_cycles: 900, read_low_cycles: 90, slot_cycles: 1050}}
+    expect:
+      transactions:
+        - {presence: true, ops: [{write: [0x33]}, {read: [0x28, 0x1C, 0xB8, 0x05, 0x00, 0x00, 0x00, 0xC6]}]}
+        - {presence: true, ops: [{write: [0x33]}, {read: [0x28, 0x1C, 0xB8, 0x05, 0x00, 0x00, 0x00, 0xC6]}]}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x1C, 0x28]}  # presence, ROM bytes 0 and 1
+        - {miso: [0xFF, 0xFF, 0x05, 0xB8, 0xFF, 0x00, 0x00, 0xFF, 0xC6, 0x00, 0xFF, 0x00, 0x1F]}  # ROM bytes 2 to 7, then the CRC register
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x1C, 0x28]}  # presence, ROM bytes 0 and 1
+        - {miso: [0xFF, 0xFF, 0x05, 0xB8, 0xFF, 0x00, 0x00, 0xFF, 0xC6, 0x00, 0xFF, 0x00, 0x1F]}  # ROM bytes 2 to 7, then the CRC register
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

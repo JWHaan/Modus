@@ -213,6 +213,10 @@ A test bench only drives pins and lets the oracle judge. It must end by `max_cyc
 one that never answers. Packages below `test/` are imported by name: `test/tb/loader.py` is
 `test.tb.loader`.
 
+A scenario in `test/scenarios/` needs its program, or `./modus goals` stops with `PROGRAM_MISSING`. Those of W13 whose programs
+are not to be written yet therefore wait in `test/surprise/scenarios/`. The tests of W13 refuse a program whose scenarios still wait.
+`test/surprise/README.md` has the steps, and names the three scenarios that are too long for any gate.
+
 ## Oracle
 
 ```python
@@ -250,6 +254,15 @@ Checkers are written from the public protocol specifications. Timing is exact by
 | `spi` | `mode` 0 to 3, `bits`, `msb_first`, `half_period_cycles`, `min_setup_cycles`, `min_hold_cycles`, `tolerance_cycles`, `idle_cycles`, `lead_cycles`, `lag_cycles`, `first_data_cycles` | `frames: [{mosi: [...], miso: [...]}]` |
 | `i2c` | `clock_hz`, `speed` standard/fast/fast_plus, `open_drain` true, minimums and the data valid time derived from the specification, clock stretching allowed | `transactions: [{address, rw, data, acks, end: stop/restart}]` |
 | `quiet` | none | pins never change after reset |
+| `onewire` | `clock_hz`, `speedup`, `judge_device`, `exact: {reset_low_cycles, write_one_low_cycles, write_zero_low_cycles, read_low_cycles, slot_cycles, tolerance_cycles}` | `transactions: [{presence, ops: [{write: [...]}, {read: [...]}, {poll: {max_slots, min_busy, ready}}]}]` |
+| `swd` | `clock_hz`, `half_period_cycles`, `tolerance_cycles` | `sequence:` list of `{ones: n}`, `{zeros: n}`, `{select: 0xE79E}`, `{read: {address, ap, data, ack: ok/wait/fault/none, wrong_parity, wrong_request_parity}}`, `{write: {address, ap, data, ack}}` |
+| `dali` | `clock_hz`, `speedup`, `te_cycles`, `tolerance_cycles`, `judge_device` | `frames: [{forward: 0x0390, answer: 0x04}]`; `answer` may also be `none` or `damaged` |
+| `nec` | `clock_hz`, `side` design/peer, `speedup`, `on_level`, `carrier`, `tolerance_cycles`, `exact: {period_cycles, on_cycles, leader_periods, burst_periods, leader_cycles, repeat_cycles, zero_cycles, one_cycles, frame_cycles}` | `signals:` list of `[4 bytes]` or `repeat` |
+
+The last four are for W13. Their rules and times are the sheets in `test/surprise/sheets/`, which name their public sources and mark each choice of our own.
+`speedup: N` divides every limit of the sheet by N; 1 is the real protocol. It belongs to `speed N` in the script of `test.surprise.w13_host`,
+which loads each `LDW ... in` divided by N. `judge_device: false` ignores what the scenario itself disturbs: on 1-Wire the times of the
+device, on DALI low pulses on the bus of up to 100 us. The design is judged as before.
 
 Any check may add `settle_cycles: N`: the pins may start at the wrong idle level, and must then go to
 the idle level in one single change within N cycles of reset. Without it they must be idle at reset.

@@ -5,7 +5,8 @@ and requires that every output is 0 or 1 after reset. It knows nothing about wha
 does not change when the chip does. The top module and the source files come from `info.yaml`.
 
 What the chip does is judged by the factory's `sim` gate, with the scenarios in `test/scenarios/` and the
-test benches in `test/tb/`. See [the contracts](../factory/CONTRACTS.md).
+test benches in `test/tb/`. See [the contracts](../factory/CONTRACTS.md). Scenarios of W13 for programs
+that are not to be written yet wait in `test/surprise/scenarios/`: see [there](surprise/README.md).
 
 ## How to run
 

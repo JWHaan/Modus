@@ -1,0 +1,32 @@
+# A repeat code with all times as they are: the unit is 33,750 cycles, more than one step of 32,767. The other scenarios divide the times by 50. Bug: a wait that is right only when it is divided.
+name: w13_nec_real_time
+package: W13
+testbench: test.surprise.w13_host
+program: programs/nec.hex
+max_cycles: 1246614
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 1241150; read 0x1E 1; at 1241962; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 33750, signals: [{at: 52000, repeat: true}]}}
+checks:
+  - id: remote  # shows that the signal of this scenario is legal; it judges the peer, not the design
+    protocol: nec
+    pins: {ir: "ui_in[2]"}
+    config: {clock_hz: 60000000, speedup: 1, side: peer}
+    expect:
+      signals:
+        - repeat
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # repeat code
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

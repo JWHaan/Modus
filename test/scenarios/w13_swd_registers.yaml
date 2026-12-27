@@ -1,0 +1,50 @@
+# Ask for power through CTRL/STAT (one bit pattern with even, one with odd parity), read it back, a posted read of an access port and its result in RDBUFF. 2 MHz.
+# Bugs: wrong parity of the data of a write (the target would answer FAULT later), halves exchanged, no turnaround before the data of a write.
+name: w13_swd_registers
+package: W13
+testbench: test.surprise.w13_host
+program: programs/swd.hex
+max_cycles: 93668
+plusargs:
+  tap: 1
+  host: "speed 2; load; entry 2 0; write 1 4; at 50000; tx 2 0x038 0x108 0x3A5 0x108; at 57192; read 0x1E 3; at 58772; tx 2 0x4A9 0x000 0x5000; at 63804; read 0x1E 1; at 64616; tx 2 0x4B1 0x0F1 0x100; at 69648; read 0x1E 1; at 70460; tx 2 0x38D 0x108; at 75732; read 0x1E 3; at 77312; tx 2 0x39F 0x108; at 82584; read 0x1E 3; at 84164; tx 2 0x3BD 0x108; at 89436; read 0x1E 3; at 91016; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: swd_target, pins: {swclk: "uio[5]", swdio: "uio[6]"}, config: {dpidr: 0x2BA01477, ap: [0x24770011], delay_cycles: 15}}
+checks:
+  - id: wires
+    protocol: swd
+    pins: {swclk: "uio[5]", swdio: "uio[6]"}
+    settle_cycles: 50000  # the program drives SWCLK = 1 before the first word comes
+    config: {clock_hz: 60000000, half_period_cycles: 15}
+    expect:
+      sequence:
+        - {ones: 56}
+        - {zeros: 8}
+        - {read: {address: 0x0, data: 0x2BA01477}}
+        - {zeros: 8}
+        - {write: {address: 0x4, data: 0x50000000}}
+        - {write: {address: 0x8, data: 0x010000F1}}
+        - {read: {address: 0x4, data: 0xF0000000}}
+        - {zeros: 8}
+        - {read: {ap: true, address: 0xC, data: 0x00000000}}
+        - {zeros: 8}
+        - {read: {address: 0xC, data: 0x24770011}}
+        - {zeros: 8}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x14, 0x77, 0xFF, 0x2B, 0xA0]}  # DPIDR: OK, low half, high half
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # write CTRL/STAT: OK
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # write SELECT: OK
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x00, 0x00, 0xFF, 0xF0, 0x00]}  # CTRL/STAT: both power domains answer
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # first read of the access port: OK, the result comes later
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x00, 0x11, 0xFF, 0x24, 0x77]}  # RDBUFF
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[7]"]}
+    config: {level: 1}

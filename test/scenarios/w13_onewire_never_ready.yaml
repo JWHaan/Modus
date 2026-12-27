@@ -1,0 +1,35 @@
+# The sensor stays busy. After the 5 status slots that the host allows the program reports 0 and goes on: the next reset works.
+# Bugs: the program asks for ever, or once too often. All times are divided by 4.
+name: w13_onewire_never_ready
+package: W13
+testbench: test.surprise.w13_host
+program: programs/onewire.hex
+max_cycles: 113414
+plusargs:
+  tap: 1
+  host: "speed 4; load; entry 2 0; write 1 4; at 50000; tx 2 0x200 0x0CC 0x044 0x305; at 90402; read 0x1E 2; at 91598; tx 2 0x200; at 109950; read 0x1E 1; at 110762; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: onewire_device, pins: {dq: "uio[4]"}, config: {rom: [0x28, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC6], busy_slots: 500, reset_cycles: 7200, presence_delay_cycles: 450, presence_low_cycles: 1800, sample_cycles: 450, hold_cycles: 450}}
+checks:
+  - id: line
+    protocol: onewire
+    pins: {dq: "uio[4]"}
+    config: {clock_hz: 60000000, speedup: 4, exact: {reset_low_cycles: 7500, write_one_low_cycles: 90, write_zero_low_cycles: 900, read_low_cycles: 90, slot_cycles: 1050}}
+    expect:
+      transactions:
+        - {presence: true, ops: [{write: [0xCC, 0x44]}, {poll: {max_slots: 5, ready: false}}]}
+        - {presence: true}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x00, 0x00]}  # presence; not ready
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # presence
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

@@ -15,8 +15,11 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `trace.py` | VCD reader and cycle-indexed pin levels |
 | `check.py` | Shared by the checkers: configuration parsing, undefined and undriven levels, glitches, contention |
 | `uart.py`, `spi.py`, `i2c.py`, `quiet.py` | One checker each |
+| `onewire.py`, `swd.py`, `dali.py`, `nec.py` | The same for the surprise protocols (W13), written from the sheets in `test/surprise/sheets/` |
+| `limits.py` | Limits of a sheet in clock cycles, for these four |
 | `judge.py`, `__main__.py` | Scenario to findings; command line |
 | `peers.py` | cocotb bus partners that stimulate the design. They never judge |
+| `devices.py` | The peers of the surprise protocols. They need no simulator, so tests can also run them in plain Python |
 | `wavegen.py` | Reference waveforms, clean or with a named defect. Shares no code with the checkers |
 
 ## Rules
@@ -90,6 +93,10 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
   level of MOSI between CS falling and `first_data_cycles`; the delay of an I2C target, apart from tVD;DAT and
   setup; how long a target stretches; what a target does with a line that the controller holds low; analog
   rise and fall times. A UART boundary that falls exactly between two cycles may round either way.
+- The surprise protocols: `factory/CONTRACTS.md` has the keys, the sheets have the rules, their sources and the choices of our own.
+  **Not checked**: when the design looks at a line (devices at the limits show it, through the words that the host reads); 1-Wire: a 1 that rises
+  only just before 15 us counts as a 1; SWD: when the target changes SWDIO, apart from the cycle of the rising edge; DALI: the bus must follow TX
+  with the same delay for both edges, and with `judge_device: false` low pulses of up to 100 us are dropped inside an answer too.
 - An expectation that is empty, or a key that is unknown, cannot be judged (exit code 2).
 
 ## Finding codes
@@ -129,6 +136,24 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `I2C_MISSING_BYTE`, `I2C_EXTRA_BYTE` | Transfer too short or too long |
 | `I2C_MISSING_STOP`, `I2C_TRUNCATED` | Trace ends after the last byte without STOP, or inside a transfer |
 | `I2C_MISSING_TRANSFER`, `I2C_EXTRA_TRANSFER` | Too few or too many transfers |
+| `ONEWIRE_BUS_NOT_IDLE`, `ONEWIRE_DRIVES_HIGH`, `ONEWIRE_DEVICE_LOW` | The line is low when reset ends; the design drives a 1; another side pulls the line when it may not |
+| `ONEWIRE_TRSTL`, `ONEWIRE_TRSTH`, `ONEWIRE_TSLOT`, `ONEWIRE_TREC`, `ONEWIRE_LOW_TIME`, `ONEWIRE_READ_WINDOW` | A time of the host is outside the sheet |
+| `ONEWIRE_PRESENCE`, `ONEWIRE_NO_PRESENCE`, `ONEWIRE_UNEXPECTED_PRESENCE`, `ONEWIRE_DEVICE_HOLD` | A time of the device is outside the sheet; a presence pulse is missing, or there is one and none is expected |
+| `ONEWIRE_EXACT_RESET`, `ONEWIRE_EXACT_LOW`, `ONEWIRE_EXACT_SLOT` | With `exact`: a time of the host is off |
+| `ONEWIRE_DATA`, `ONEWIRE_NOT_READY` | A wrong bit; still busy in the last status slot |
+| `ONEWIRE_MISSING_RESET`, `ONEWIRE_EARLY_RESET`, `ONEWIRE_MISSING_SLOT`, `ONEWIRE_EXTRA_SLOT`, `ONEWIRE_EXTRA`, `ONEWIRE_TRUNCATED` | Too little, too much, a reset in the place of a slot, or the trace ends inside something |
+| `SWD_IDLE_LEVEL`, `SWD_CLOCK` | A line is not 1 before the first clock; a half of the clock is off or longer than 500 us |
+| `SWD_DATA_EDGE`, `SWD_SETUP`, `SWD_DRIVER`, `SWD_BOTH_DRIVE` | SWDIO changes at the wrong edge, or the wrong side drives it |
+| `SWD_DATA`, `SWD_ACK`, `SWD_PARITY` | A wrong bit |
+| `SWD_MISSING_CLOCK`, `SWD_EXTRA_CLOCK`, `SWD_TRUNCATED` | Too few clocks, too many, or the trace ends inside one |
+| `DALI_IDLE_LEVEL`, `DALI_BUS`, `DALI_COLLISION` | A line is low when reset ends; the bus is low when it may not be, or does not follow TX |
+| `DALI_BIT_TIMING`, `DALI_EXACT`, `DALI_CODE`, `DALI_DATA`, `DALI_LENGTH`, `DALI_STOP` | An edge is off, a bit has none in its middle, a bit is wrong, too few or too many bits, no stop condition |
+| `DALI_GAP`, `DALI_ANSWER_TIME` | The time before a forward frame or before the answer |
+| `DALI_NO_ANSWER`, `DALI_NOT_DAMAGED` | The scenario expects an answer, or a damaged one, and the bus shows something else |
+| `DALI_MISSING_FRAME`, `DALI_EXTRA_FRAME`, `DALI_TRUNCATED` | Too few forward frames, too many, or the trace ends too early |
+| `NEC_IDLE_LEVEL`, `NEC_CARRIER`, `NEC_DUTY` | Light when reset ends; a wrong period of the carrier, or a wrong part of it with light |
+| `NEC_BURST`, `NEC_SPACE`, `NEC_PERIOD`, `NEC_EXACT` | A length outside the sheet, or not the exact one |
+| `NEC_DATA`, `NEC_SHORT_FRAME`, `NEC_MISSING`, `NEC_EXTRA`, `NEC_TRUNCATED` | A wrong bit, a frame that stops, too few signals, too many, or the trace ends too early |
 
 ## Peers
 
@@ -137,6 +162,12 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `i2c_target` | `scl`, `sda` | `address`; `registers` (initial bytes), `stretch_cycles`, `nack_byte` |
 | `spi_target` | `cs`, `sck`, `miso` | `mode`, `miso` (words); `bits`, `msb_first` |
 | `uart_sender` | `data` | `cycles_per_bit`, `bytes`; frame format as in the checker, `baud_offset_percent`, `delay_cycles` |
+| `onewire_device` | `dq` | `rom`; `scratchpad`, `converted`, `busy_slots`, `present`, `reset_cycles`, `presence_delay_cycles`, `presence_low_cycles`, `sample_cycles`, `hold_cycles`, `one_high_cycles`, `glitches` |
+| `swd_target` | `swclk`, `swdio` | `dpidr`; `answers`, `wrong_parity`, `delay_cycles`, `ap`, `jtag`, `spikes` |
+| `dali_gear` | `tx`, `rx` | `te_cycles`, `delay_cycles`; `address`, `answers`, `half_cycles`, `raw`, `pulses`, `wire_delay_cycles`. It also makes the bus |
+| `nec_remote` | `ir` | `unit_cycles`, `signals`; `longer_cycles`, `pulses` |
+
+`devices.py` explains the keys of the last four.
 
 Call `await oracle.peers.start(dut, peers)` before reset ends. A peer answers one cycle after the level it saw.
 A bit of `ui_in` that no peer owns keeps its level, or becomes 0 if it is still undefined. The call

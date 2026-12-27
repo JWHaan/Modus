@@ -1,0 +1,45 @@
+# The temperature exchange in thread 2 while uart.asm echoes 8 bytes in the threads 0 and 1. Every edge of the UART and every length on the 1-Wire line has one legal value.
+# Bugs: a program that uses pins, memory or threads of the other; a thread that holds up another. All 1-Wire times are divided by 4.
+name: w13_onewire_beside_uart
+package: W13
+testbench: test.surprise.w13_host
+program: programs/onewire.hex
+max_cycles: 239530
+plusargs:
+  tap: 1
+  host: "speed 4; load programs/uart.hex @0; load; entry 2 0; write 0x14 0; write 0x15 45; write 1 7; at 70000; tx 2 0x200 0x0CC 0x044 0x314; at 112502; read 0x1E 2; at 113698; tx 2 0x200 0x0CC 0x0BE 0x110; at 165650; read 0x1E 2; at 166846; tx 2 0x110 0x110 0x110; at 220898; read 0x1E 3; at 222478; tx 2 0x108 0x400; at 234530; read 0x1E 2; at 235726; read 0x10 1; read 0x11 1; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13], delay_cycles: 95000}}
+  - {kind: onewire_device, pins: {dq: "uio[4]"}, config: {rom: [0x28, 0x1C, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xC6], converted: [0x91, 0x01, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10, 0x70], busy_slots: 6, reset_cycles: 7200, presence_delay_cycles: 450, presence_low_cycles: 1800, sample_cycles: 450, hold_cycles: 450}}
+checks:
+  - id: line
+    protocol: onewire
+    pins: {dq: "uio[4]"}
+    config: {clock_hz: 60000000, speedup: 4, exact: {reset_low_cycles: 7500, write_one_low_cycles: 90, write_zero_low_cycles: 900, read_low_cycles: 90, slot_cycles: 1050}}
+    expect:
+      transactions:
+        - {presence: true, ops: [{write: [0xCC, 0x44]}, {poll: {max_slots: 7, min_busy: 6}}]}
+        - {presence: true, ops: [{write: [0xCC, 0xBE]}, {read: [0x91, 0x01, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10, 0x70]}]}
+  - id: echo  # uart.asm in the threads 0 and 1, by test/programs/README.md: the echo begins 12 x 521 cycles after the start edge, which is in cycle delay + 1. Not one edge may move
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521, idle_cycles: [101253, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13]}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x00, 0x01]}  # presence; the sensor is ready
+        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x01, 0x91]}  # presence; the temperature, 0x0191 = +25.0625 degrees
+        - {miso: [0xFF, 0xFF, 0x46, 0x4B, 0xFF, 0xFF, 0x7F, 0xFF, 0x10, 0x0C]}  # scratchpad bytes 2 to 7
+        - {miso: [0xFF, 0xFF, 0x00, 0x70, 0xFF, 0x00, 0x00]}  # the CRC byte; the CRC register is 0
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}
