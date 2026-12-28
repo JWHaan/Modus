@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "source_sha256": "624849e832eea78df8a2846f22a006045974dbaa79dd25415335beb73dcf0b80",
+  "hex_sha256": "a96e8f7884ff65ab60f4502b2cf7301fb202e476151e3d9db62cf719adf144f0",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 95,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": ["uio4"],
+      "events": [
+        {"line": 49, "address": 109, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 54, "address": 115, "instruction": "OUT", "start_lag_max": -64, "spare_cycles": 62},
+        {"line": 56, "address": 118, "instruction": "SET", "start_lag_max": -95, "spare_cycles": 93},
+        {"line": 66, "address": 129, "instruction": "SET", "start_lag_max": -663, "spare_cycles": 661},
+        {"line": 69, "address": 133, "instruction": "SET", "start_lag_max": -136, "spare_cycles": 134},
+        {"line": 76, "address": 140, "instruction": "SET", "start_lag_max": -136, "spare_cycles": 134},
+        {"line": 87, "address": 151, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2},
+        {"line": 88, "address": 152, "instruction": "SET", "start_lag_max": -7498, "spare_cycles": 7496},
+        {"line": 90, "address": 155, "instruction": "SET", "start_lag_max": -1040, "spare_cycles": 1038},
+        {"line": 92, "address": 158, "instruction": "SET", "start_lag_max": -6140, "spare_cycles": 6138},
+        {"line": 101, "address": 166, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2}
+      ],
+      "patches": [
+        {"register": "A", "address": 113, "value": 360, "low": 90, "high": 360, "least": 28},
+        {"register": "A", "address": 116, "value": 420, "low": 105, "high": 420, "least": 12},
+        {"register": "A", "address": 119, "value": 2820, "low": 705, "high": 2820, "least": 44},
+        {"register": "A", "address": 130, "value": 600, "low": 150, "high": 600, "least": 16},
+        {"register": "A", "address": 148, "value": 30000, "low": 7500, "high": 30000, "least": 4},
+        {"register": "A", "address": 153, "value": 4200, "low": 1050, "high": 4200, "least": 12},
+        {"register": "A", "address": 156, "value": 24600, "low": 6150, "high": 24600, "least": 12}
+      ]
+    }
+  ]
+}
