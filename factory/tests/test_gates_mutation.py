@@ -264,13 +264,13 @@ def test_the_scenarios_that_kill_most_go_first(serial: Context, monkeypatch: pyt
 def test_the_weekly_run_has_a_ci_job_for_itself() -> None:
     """With the calibration and all tests in the same 60 minutes, it might not fit."""
     job = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]["gates"]
-    for command, part in {"mutate": "mutation", "calibrate": "gates", "pytest": "gates", "gate --design --without formal": "gates", "gate --design --only formal": "proofs"}.items():
+    for command, part in {"mutate": "mutation", "calibrate": "factory", "pytest": "factory", "gate --design --without formal": "gates", "gate --design --only formal": "proofs"}.items():
         (step,) = [s for s in job["steps"] if command in s.get("run", "")]
         assert step["if"].split(" && ")[0] == f"matrix.part == '{part}'"
     proofs, others = map(int, re.fullmatch(r"\$\{\{ matrix\.part == 'proofs' && (\d+) \|\| (\d+) \}\}", job["timeout-minutes"]).groups())
     assert proofs > others and others * 60 >= 1.5 * env.policy()["mutation"]["timeout_s"]
     parts = job["strategy"]["matrix"]["part"]
-    assert parts.count('"gates", "proofs"') == 2 and parts.count('"mutation"') == 1  # the proofs run at every push, too
+    assert parts.count('"factory", "gates", "proofs"') == 2 and parts.count('"mutation"') == 1  # the first three run at every push
 
 
 def test_ci_leaves_out_the_proofs_only_for_a_chip_that_passed_them(tmp_path: Path) -> None:

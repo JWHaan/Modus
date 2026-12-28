@@ -14,15 +14,16 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # main is judged at every push
 
 jobs:
-  # The proofs and the weekly mutation run have jobs of their own: together with the other checks they would not fit in the time.
+  # Four jobs side by side: the tests and the calibration of the factory, the gates on the chip, its proofs, and the weekly mutation run.
+  # Together they would not fit in the time: on 26 December the first two took 59 of their 60 minutes in one job.
   gates:
     name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'push' && '["gates", "proofs"]' || '["gates", "proofs", "mutation"]') }}
+        part: ${{ fromJSON(github.event_name == 'push' && '["factory", "gates", "proofs"]' || '["factory", "gates", "proofs", "mutation"]') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 60 }}
+    timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 90 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,7 +51,7 @@ jobs:
         run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
       - run: ./modus doctor --ci
       - name: Factory and oracle tests
-        if: matrix.part == 'gates'
+        if: matrix.part == 'factory'
         run: .venv/bin/python -I factory/launch.py pytest -c factory/pytest.ini -q factory/tests oracle/tests
       # The calibration is slow and judges only the factory. It is left out if exactly this factory has
       # passed it before. A run that failed or was cancelled leaves no mark, so the next one repeats it.
@@ -65,10 +66,10 @@ jobs:
           key: calibrated-${{ runner.os }}-${{ steps.factory.outputs.hash }}
           lookup-only: true
       - name: The gates must catch every planted bug
-        if: matrix.part == 'gates' && (steps.passed.outputs.cache-hit != 'true' || github.event_name == 'schedule')
+        if: matrix.part == 'factory' && (steps.passed.outputs.cache-hit != 'true' || github.event_name == 'schedule')
         run: ./modus calibrate && mkdir -p .factory && touch .factory/calibrated
       - name: Mark it as passed
-        if: matrix.part == 'gates' && steps.passed.outputs.cache-hit != 'true'
+        if: matrix.part == 'factory' && steps.passed.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .factory/calibrated
