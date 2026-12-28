@@ -3,7 +3,7 @@ import copy
 
 import pytest
 
-from test.surprise.test_programs import SCENARIOS, TEST, faults, scenarios, unjudged
+from test.surprise.test_programs import PROGRAMS, SCENARIOS, TEST, faults, scenarios, unjudged
 
 SOURCE = ".org 85\n.thread 2\nloop: WAIT EV ; LD would be a comment\n"
 GOOD = {"base": 85, "words": 60, "threads": [{"thread": 2, "entry": 85, "pins": ["uo6"], "events": [{"line": 3}],
@@ -23,6 +23,36 @@ def test_a_planted_mistake(change):
     bad = copy.deepcopy(GOOD)
     change(bad)
     assert faults("dali", SOURCE, bad["words"], bad)
+
+
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_only_a_program_with_divided_times_needs_an_ldw_in(name):
+    pins, speedup = PROGRAMS[name]
+    assert (speedup == 1) == (name in ("mdio", "mil1553", "can_send", "can_receive"))
+    plain = copy.deepcopy(GOOD)
+    plain["threads"][0].update(pins=sorted(pins), patches=[GOOD["threads"][0]["patches"][1]])  # only an LDW without `in`
+    found = faults(name, SOURCE, 60, plain)
+    assert found == ([] if speedup == 1 else ["no LDW ... in, so the scenarios cannot divide the times"])
+
+
+@pytest.mark.parametrize("name", PROGRAMS)
+def test_the_scratch_pin_is_optional_for_three_programs(name):
+    pins, speedup = PROGRAMS[name]
+
+    def found(claimed):
+        cert = copy.deepcopy(GOOD)
+        cert["threads"][0]["pins"] = sorted(claimed)
+        if speedup > 1:
+            cert["threads"][0]["patches"][0].update(value=25000, low=500, high=25000)
+        else:
+            cert["threads"][0]["patches"].pop(0)
+        return [f for f in faults(name, SOURCE, 60, cert) if f.startswith("output pins")]
+
+    assert not found(pins)
+    assert bool(found(pins | {"uio7"})) == (name not in ("mil1553", "can_send", "can_receive"))
+    assert found(pins | {"uio3"}) and found(pins | {"uio7", "uio3"})
+    if pins:
+        assert found(pins - {min(pins)} | {"uio7"})
 
 
 def test_size_and_data_memory():

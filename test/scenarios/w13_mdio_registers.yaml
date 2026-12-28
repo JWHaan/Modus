@@ -1,0 +1,52 @@
+# Normal use at 2.5 MHz: the host sets PHY address 5 and gives the answers, the controller writes and reads. Frames follow each other with exactly 32 ones.
+# Bugs: wrong bit order, a wrong turnaround, a preamble count that misses the clocks right after a frame.
+name: w13_mdio_registers
+package: W16
+testbench: test.surprise.w13_host
+program: programs/mdio.hex
+max_cycles: 68360
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x005 0x786D 0x2000; at 55372; read 0x1E 3; at 56760; tx 2 0x5C13; at 63988; read 0x1E 4; at 65960; read 0x12 1; read 0x02 1"
+peers:
+  - kind: mdio_controller
+    pins: {mdc: "ui_in[2]", mdio: "uio[6]"}
+    config:
+      {dut_phy: 5, delay_cycles: 52000,
+       sequence: [
+         {write: {phy: 5, reg: 0, data: 0x1200}},
+         {read: {phy: 5, reg: 1, data: 0x786D}},
+         {idle: 167},
+         {read: {phy: 5, reg: 2, data: 0x2000}},
+         {read: {phy: 5, reg: 3, data: 0x5C13}},
+         {write: {phy: 5, reg: 4, data: 0x01E1}},
+         {idle: 4},
+       ]}
+checks:
+  - id: wires
+    protocol: mdio
+    pins: {mdc: "ui_in[2]", mdio: "uio[6]"}
+    config: {clock_hz: 60000000, phy_address: 5}
+    expect:
+      sequence:
+        - {write: {phy: 5, reg: 0, data: 0x1200}}
+        - {read: {phy: 5, reg: 1, data: 0x786D}}
+        - {idle: 167}
+        - {read: {phy: 5, reg: 2, data: 0x2000}}
+        - {read: {phy: 5, reg: 3, data: 0x5C13}}
+        - {write: {phy: 5, reg: 4, data: 0x01E1}}
+        - {idle: 4}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x04, 0xA0, 0xFF, 0x12, 0x00, 0xFF, 0x08, 0xA1]}  # write of register 0, then read of register 1
+        - {miso: [0xFF, 0xFF, 0x08, 0xA2, 0xFF, 0x08, 0xA3, 0xFF, 0x04, 0xA4, 0xFF, 0x01, 0xE1]}  # reads of 2 and 3, write of 4
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[7]"]}
+    config: {level: 1}

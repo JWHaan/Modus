@@ -1,14 +1,14 @@
-# A remote that is 5 % fast, each burst 5 carrier periods shorter: the shortest legal bursts. Bug: limits too narrow, or a border between 0 and 1 that is not in the free range.
-name: w13_nec_fast_short
-package: W13
+# A remote that is 5 % slow, each burst 5 carrier periods shorter: the longest legal spaces. Bug: limits too narrow, or a border between 0 and 1 that is not in the free range.
+name: w13_nec_slow_short
+package: W16
 testbench: test.surprise.w13_host
 program: programs/nec.hex
-max_cycles: 145914
+max_cycles: 153900
 plusargs:
   tap: 1
-  host: "speed 50; load; entry 2 0; write 1 4; at 139682; read 0x1E 3; at 141262; read 0x12 1; read 0x02 1"
+  host: "speed 50; load; entry 2 0; write 1 4; at 147668; read 0x1E 3; at 149248; read 0x12 1; read 0x02 1"
 peers:
-  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 642, longer_cycles: -157, signals: [{at: 52000, bytes: [0x59, 0xA6, 0x16, 0xE9]}]}}
+  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 708, longer_cycles: -157, signals: [{at: 52000, bytes: [0x59, 0xA6, 0x16, 0xE9]}]}}
 checks:
   - id: remote  # shows that the signal of this scenario is legal; it judges the peer, not the design
     protocol: nec

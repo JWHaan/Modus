@@ -1,0 +1,38 @@
+# Another node sends a frame with a wrong CRC, so nobody acknowledges it; its CRC ends in four recessive bits. The host writes its
+# frame while that one runs. Bugs: 11 recessive bits taken for the end of the frame and the intermission (sheet, sending rule 1).
+name: w13_can_send_after_unacked
+package: W18
+testbench: test.surprise.w13_host
+program: programs/can_send.hex
+max_cycles: 78084
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50500; tx 2 0x2A50 0x1803 0x00FF 0x5600; at 74500; read 0x1E 1; at 76028; read 0x12 1; read 0x02 1"
+peers:
+  - kind: can_node
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config:
+      frames:
+        - {at: 50000, id: 0x153, data: [], crc_xor: 1}
+checks:
+  - id: bus
+    protocol: can
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config: {clock_hz: 60000000, bit_cycles: 120}
+    expect:
+      frames:
+        - {receive: {id: 0x153, data: []}, outcome: crc_error}
+        - {send: {id: 0x2A5, data: [0x00, 0xFF, 0x56]}, outcome: ack}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # sent and acknowledged
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}

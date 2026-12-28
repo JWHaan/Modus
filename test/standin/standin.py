@@ -10,10 +10,11 @@ from collections import deque
 from collections.abc import Generator, Iterator
 from pathlib import Path
 
-from oracle import devices
+from oracle import can_device, devices, mdio_device, mil1553_device
 from oracle.trace import PinTrace
 
-DEVICES = {"onewire_device": "OneWireDevice", "swd_target": "SwdTarget", "dali_gear": "DaliGear", "nec_remote": "NecRemote"}
+DEVICES = {"onewire_device": devices.OneWireDevice, "swd_target": devices.SwdTarget, "dali_gear": devices.DaliGear, "nec_remote": devices.NecRemote,
+           "mdio_controller": mdio_device.MdioController, "mil1553_controller": mil1553_device.Mil1553Controller, "can_node": can_device.CanNode}
 THREAD = 2
 
 
@@ -137,7 +138,8 @@ def _read(chip: Chip, register: int) -> int:
     if 0x10 <= register < 0x14:
         mine = register == 0x10 + THREAD
         counts = len(chip.tx) << 7 | len(chip.rx) << 10 | chip.over << 3 if mine else 0
-        return 0x40 | counts
+        runs = chip.running if mine else chip.echo is not None and register < 0x12
+        return 0x40 * runs | counts
     raise ValueError(f"the stand-in has no register {register:#x}")
 
 
@@ -434,7 +436,446 @@ def _nec_send(chip: Chip) -> Generator:
         chip.push(op)
 
 
-PROGRAMS = {"onewire": _onewire, "swd": _swd, "dali": _dali, "nec": _nec, "nec_send": _nec_send}
+def _mdio(chip: Chip) -> Generator:
+    """MDC ui[2], MDIO uio[6]. What it drives changes 15 cycles after a rising edge of MDC (mdio.md: 11 or 15; 18 at most)."""
+    bug, dio = chip.bug, "uio6"
+    out = 19 if bug == "drives_too_late" else 15
+
+    def clock() -> Generator:
+        """Wait for a rising edge of MDC; the level of MDIO that goes with it."""
+        if bug == "looks_at_the_falling_edge":
+            yield lambda: chip.ui[2] == 1
+            yield lambda: chip.ui[2] == 0
+        else:
+            yield lambda: chip.ui[2] == 0
+            yield lambda: chip.ui[2] == 1
+        if bug == "looks_too_late":
+            yield chip.now + 4
+        return chip.pad[6]
+
+    def take(count: int) -> Generator:
+        value = 0
+        for _ in range(count):
+            value = value << 1 | (yield from clock())
+        return value
+
+    def order(value: int) -> int:
+        return int(f"{value:016b}"[::-1], 2) if bug == "lsb_first" else value
+
+    yield _word(chip)
+    own = chip.tx.popleft() & 31
+    ones = 0
+    while True:
+        if (yield from clock()):
+            ones += 1
+            continue
+        short, ones = ones < (31 if bug == "takes_31_ones" else 32), 0
+        if short or not ((yield from clock()) or bug == "ignores_the_start"):
+            continue
+        op = yield from take(2)
+        if op not in (1, 2) and bug != "ignores_the_opcode":
+            continue
+        read = op >= 2
+        header = yield from take(10)
+        mask = {"compares_four_bits": 15, "answers_any_address": 0}.get(bug, 31)
+        ours = header >> 5 & mask == own & mask
+        result = (0x800 if read else 0x400) | header
+        if not ours:
+            if bug == "reports_other_phys":
+                chip.push(result)
+            elif bug == "takes_a_value_for_others" and read and chip.tx:
+                chip.tx.popleft()
+            continue
+        if not read:
+            yield from take(2)
+            data = yield from take(16)
+            chip.push(result)
+            chip.push(order(data))
+        else:
+            value = order(chip.tx.popleft()) if chip.tx else 0 if bug == "answers_without_a_value" else None
+            if value is None:
+                yield from take(18)
+            else:
+                levels: list[int | None] = [0, *(value >> k & 1 for k in range(15, -1, -1)), None]
+                if bug == "no_turnaround_zero":
+                    levels = [*levels[1:], None]
+                elif bug == "releases_late":
+                    levels = [*levels[:-1], levels[-2], None]
+                if bug == "drives_the_first_turnaround_bit":
+                    chip.pin(chip.now + out, dio, 0)
+                for level in levels:  # the first one follows the first turnaround bit, in which nobody drives
+                    begin = chip.now
+                    if bug == "gives_up_when_the_clock_stops":
+                        yield lambda: chip.ui[2] == 0
+                        yield lambda: chip.ui[2] == 1 or chip.now >= begin + 3000
+                        if not chip.ui[2]:
+                            chip.pin(chip.now + 12, dio, None)
+                            break
+                    else:
+                        yield from clock()
+                    chip.pin(chip.now + out, dio, None if bug == "releases_for_a_one" and level else level)
+            chip.push(result)
+        if bug == "loses_a_clock_after_its_frame":
+            yield from clock()
+
+
+SCRATCH = "uio7"
+
+
+def _constant(chip: Chip, value: int, count: int) -> Generator:
+    """`count` bits for the host, first the highest. The chip sends only what it sampled from pins: it puts each bit on
+    uio[7] and reads it back."""
+    out = 0
+    for k in range(count - 1, -1, -1):
+        bit = value >> k & 1
+        chip.pin(chip.now + 4, SCRATCH, bit)
+        yield chip.now + 12
+        if chip.bug == "takes_constants_from_the_host_link":  # HCS_N rests at 1, HSCK at 0
+            seen = chip.ui[4 if bit else 5]
+        else:
+            seen = chip.pad[7]
+        out = out << 1 | seen
+    return out
+
+
+def _mil1553(chip: Chip) -> Generator:
+    """A remote terminal: RXP ui[2], RXN ui[7], TXP uo[6], TXN uo[7]. It looks a quarter and three quarters into each bit."""
+    bug = chip.bug
+    early, late = {"looks_too_early": (3, 33), "looks_too_late": (27, 57)}.get(bug, (15, 45))
+    measures = bug != "does_not_measure_the_sync"
+    for name in ("uo6", "uo7", SCRATCH):
+        chip.pin(chip.now + 20, name, 0)
+
+    def deaf(what: str) -> Generator:
+        """A mistake: busy for a while after a message that gets no answer."""
+        if bug == f"deaf_after_{what}":
+            yield lambda: not chip.ui[2] and not chip.ui[7]
+            yield chip.now + 200
+
+    def command() -> Generator:
+        """The mid-sync crossing of the next command sync after a quiet bus."""
+        while bug == "takes_a_data_sync_for_a_command":  # any 1.5 us on one line, at any time
+            yield lambda: chip.ui[2] or chip.ui[7]
+            line, start = 2 if chip.ui[2] else 7, chip.now
+            yield lambda: not chip.ui[line]
+            if chip.now >= start + 80:
+                return chip.now
+        while True:
+            if bug != "needs_no_quiet_bus":
+                yield lambda: not chip.ui[2] and not chip.ui[7]
+            yield lambda: chip.ui[2] == 0
+            yield lambda: chip.ui[2] == 1
+            start = chip.now
+            if measures:  # two looks: a spike is over at the first, and only the second sees that a first half is broken
+                looks = (75,) if bug == "one_look_at_75" else (45, 70)
+                yield start + looks[0]
+                if chip.ui[2] and len(looks) > 1:
+                    yield start + looks[1]
+                if not chip.ui[2]:
+                    continue
+            yield lambda: not chip.ui[2] or chip.now >= start + 130
+            if chip.ui[2] or (measures and chip.now < start + 80):
+                continue
+            return chip.now
+
+    def word(mid: int) -> Generator:
+        """The 16 bits after the sync whose middle was at `mid`, or None if the word is not valid."""
+        bits, good = [], True
+        for k in range(17):
+            yield mid + 90 + 60 * k + early
+            first = chip.ui[2]
+            if bug != "one_look_for_each_bit":
+                yield mid + 90 + 60 * k + late
+                good &= chip.ui[2] != first
+            bits.append(first)
+        good &= sum(bits) % 2 == 1 or bug == "ignores_the_parity"
+        return int("".join(map(str, bits[:16]))[::-1 if bug == "lsb_first" else 1], 2) if good else None
+
+    def data_word(before: int, expected: int) -> Generator:
+        """The next word of the message: its mid-sync crossing and its value, None if there is none or it is not valid."""
+        if bug == "allows_a_gap_between_words":  # waits for the next data sync and does not measure when it came
+            yield before + 1150  # the word before is over
+            yield lambda: chip.ui[7] == 1 or chip.now >= before + 1450
+            if not chip.ui[7]:
+                return before, None
+            yield lambda: chip.ui[2] == 1
+            return chip.now, (yield from word(chip.now))
+        yield before + 1150
+        if not chip.ui[7]:
+            if bug != "waits_for_ever_for_a_word":
+                return before, None
+            yield lambda: chip.ui[7] == 1
+        yield lambda: chip.ui[2] == 1 or chip.now >= before + 1230
+        mid = chip.now
+        if (not chip.ui[2] or (measures and abs(mid - before - 1200) > 15)) and bug != "waits_for_ever_for_a_word":
+            return before, None
+        if bug == "one_time_base_for_a_message":
+            mid = expected
+        return mid, (yield from word(mid))
+
+    def answer(mid: int, status: int, count: int) -> Generator:
+        response = {"answers_too_early": 200, "answers_too_late": 760}.get(bug, 360)
+        begin, level = mid + 1080 + response - 90, "."
+        for k in range(count + 1):
+            value = status
+            if k:
+                yield _word(chip)
+                value = chip.tx.popleft()
+            parity = (value.bit_count() + (bug != "sends_even_parity")) % 2
+            bits = [value >> (j if bug == "lsb_first" else 15 - j) & 1 for j in range(16)]
+            halves = ("PPPNNN" if not k or bug == "command_sync_for_data" else "NNNPPP") + "".join("PN" if b else "NP" for b in [*bits, parity])
+            for h, new in enumerate(halves):
+                if new != level:
+                    chip.pin(begin + 30 * h, "uo6", int(new == "P"))
+                    chip.pin(begin + 30 * h, "uo7", int(new == "N"))
+                    level = new
+            begin += 1200
+            if k < count:
+                yield begin - 40
+        chip.pin(begin, "uo6", 0)
+        chip.pin(begin, "uo7", 0)
+        yield begin
+
+    yield _word(chip)
+    own, noted = chip.tx.popleft(), 0
+    if bug == "knows_only_terminal_5":
+        own = 5 << 11
+    while True:
+        mid = yield from command()
+        order = yield from word(mid)
+        if order is None:
+            continue
+        address, count = order >> 11, order & 31 or 32
+        mask = 15 if bug == "compares_four_bits" else 31
+        broadcast = address == 31 and bug != "knows_no_broadcast"
+        if address & mask != own >> 11 & mask and not broadcast:
+            yield from deaf("another_terminal")
+            continue
+        if order & 0x400:
+            if not broadcast:
+                chip.push(order)
+                chip.push((yield from _constant(chip, noted >> 10 & 1, 2)))
+                yield from answer(mid, own | noted, count)
+            continue
+        chip.push(order)
+        error, first = False, mid
+        for k in range(count):
+            mid, value = yield from data_word(mid, first + 1200 * (k + 1))
+            if value is None:
+                error = True
+                break
+            chip.push(value)
+        if not error and bug != "answers_before_the_message_ends":
+            yield mid + 1150  # 40 cycles after the end of the word
+            error = bool(chip.ui[2] or chip.ui[7])
+        status = own | noted | error << 10 | broadcast << 4
+        if bug == "keeps_the_error_bit":
+            noted |= error << 10
+        code = bool(status & 0x400) | broadcast << 1
+        answers = (not error or bug == "answers_a_bad_message") and (not broadcast or bug == "answers_a_broadcast")
+        chip.push((yield from _constant(chip, code, 2)))  # 24 cycles, before the answer is due
+        if answers:
+            yield from answer(mid, status, 0)
+        else:
+            if broadcast:
+                yield from deaf("a_broadcast")
+            if error:
+                yield from deaf("a_void_message")
+
+
+def _bits(value: int, count: int) -> list[int]:
+    return [value >> k & 1 for k in range(count - 1, -1, -1)]
+
+
+def _crc15(bits: list[int]) -> int:
+    register = 0
+    for bit in bits:
+        step = bit ^ register >> 14
+        register = register << 1 & 0x7FFF
+        if step:
+            register ^= 0x4599
+    return register
+
+
+def _idle(chip: Chip, cycles: int) -> Generator:
+    """Wait until RX (ui[7]) has been recessive for `cycles`."""
+    while True:
+        yield lambda: chip.ui[7] == 1
+        begin = chip.now
+        yield lambda: chip.ui[7] == 0 or chip.now >= begin + cycles
+        if chip.ui[7]:
+            return
+
+
+def _can_send(chip: Chip) -> Generator:
+    """TX uo[6], RX ui[7]. 120 cycles a bit; it looks at RX in cycle 90 of each."""
+    bug, tx = chip.bug, "uo6"
+    look = {"looks_too_early": 45, "looks_too_late": 112}.get(bug, 90)
+    chip.pin(chip.now + 20, SCRATCH, 0)
+    wait = {"starts_too_soon": 360, "takes_11_recessive_bits_for_the_end_of_a_frame": 1320}.get(bug, 17 * 120)
+    while True:
+        yield _word(chip)
+        first = chip.tx.popleft()
+        yield _word(chip)
+        second = chip.tx.popleft()
+        count = (second >> 8 & 0x7F) // 8
+        data_end, taken = 19 + 8 * count, 0
+        plain = _bits(first, 16) + _bits(second & 7, 3)
+        for attempt in range(2):
+            yield from _idle(chip, wait)
+            sof = chip.now + 12
+            i, k, run, last, lost = 0, 0, 0, None, False
+            moved = 0  # a mistake: where the next edge of TX goes after a resynchronisation
+
+            def send(level: int) -> Generator:
+                nonlocal k, sof, moved
+                chip.pin(moved or sof + 120 * k, tx, level)
+                moved = 0
+                yield sof + 120 * k + look
+                seen = chip.ui[7]
+                k += 1
+                if bug == "resynchronises_while_sending" and level:
+                    yield lambda: chip.ui[7] == 0 or chip.now >= sof + 120 * k - 2
+                    if not chip.ui[7]:  # a falling edge is taken for the begin of a bit
+                        sof, moved = chip.now - 120 * k, chip.now + 12
+                return seen
+
+            while i < data_end + 15 or (run == 5 and bug != "no_stuff_bit_after_the_crc"):
+                if run == 5:
+                    bit, run = 1 - last, 0
+                else:
+                    if i == len(plain) and i < data_end:
+                        word = chip.tx.popleft() if chip.tx else 0  # empty only if words of a lost frame were taken for a header
+                        taken += 1
+                        if data_end - i >= 16:
+                            plain += _bits(word, 16)
+                        else:
+                            plain += _bits(word if bug == "odd_byte_from_the_low_half" else word >> 8, 8)
+                        if bug == "lsb_first":
+                            plain[i:] = [b for j in range(i, len(plain), 8) for b in plain[j:j + 8][::-1]]
+                    if i == data_end and len(plain) == data_end:
+                        covered = [b for j, b in enumerate(plain) if bug != "crc_without_the_data" or j < 19]
+                        plain = plain + _bits(_crc15(covered), 15)
+                    bit = plain[i]
+                    i += 1
+                stuffed = run == 0 and last is not None
+                run = run + 1 if bit == last else 1
+                last = bit
+                if stuffed and bug == "a_stuff_bit_does_not_count":
+                    run = 0
+                seen = yield from send(bit)
+                if i <= 13 and bit and not seen and bug != "goes_on_after_lost_arbitration":
+                    lost = True
+                    if bug == "stops_one_bit_late":
+                        yield from send(0)
+                        chip.pin(sof + 120 * k, tx, 1)
+                    break
+            if lost:
+                while taken < (count + 1) // 2 and bug != "leaves_the_words_in_tx":
+                    yield _word(chip)
+                    chip.tx.popleft()
+                    taken += 1
+                chip.push((yield from _constant(chip, 3, 2)))
+                break
+            yield from send(1)  # CRC delimiter
+            seen = yield from send(0 if bug == "drives_the_ack_slot" else 1)
+            if bug == "drives_the_ack_slot":
+                chip.pin(sof + 120 * k, tx, 1)
+            acked = not seen or bug == "takes_every_frame_as_acknowledged"
+            if not acked and not attempt and bug == "sends_again_without_an_ack":
+                continue
+            end = sof + 120 * k
+            chip.push((yield from _constant(chip, 1 if acked else 2, 2)))
+            yield end
+            break
+
+
+def _can_receive(chip: Chip) -> Generator:
+    """TX uo[6], RX ui[7]. Hard synchronisation at SOF, then at each falling edge after a recessive look; it looks in cycle 90."""
+    bug, tx = chip.bug, "uo6"
+    look = {"looks_too_early": 25, "looks_too_late": 114}.get(bug, 90)
+    begin, level = 0, 1
+
+    def next_bit() -> Generator:
+        nonlocal begin, level
+        expected = begin + 120
+        if level and bug != "no_resynchronisation":
+            yield lambda: chip.ui[7] == 0 or chip.now >= expected + 8
+            begin = chip.now if not chip.ui[7] else expected
+        else:
+            begin = expected
+        yield begin + look
+        level = chip.ui[7]
+        return level
+
+    chip.pin(chip.now + 20, SCRATCH, 0)
+    idle = 1317 if bug == "waits_1317_for_an_idle_bus" else 1200
+    yield from _idle(chip, idle)  # 10 bit times: more than the 8 inside a good frame, less than the 11 before the next one
+    while True:
+        yield lambda: chip.ui[7] == 0
+        begin = sof = chip.now
+        yield begin + look
+        level = chip.ui[7]
+        if level and bug != "takes_a_pulse":
+            continue
+        plain, run, last, size, dlc, wire = [0], 1, 0, None, 0, 0
+        held: list[int] = []
+
+        def report(word: int) -> None:
+            (held.append if bug == "reports_a_word_after_the_next_bit" else chip.push)(word)
+
+        while True:
+            bit = yield from next_bit()
+            wire += 1
+            if run == 5:
+                if bit == last and bug != "ignores_a_stuff_error":
+                    plain = None
+                    break
+                run, last = 1, bit
+                for word in held:
+                    chip.push(word)
+                held.clear()
+                if len(plain) == size:
+                    break
+                continue
+            run = run + 1 if bit == last else 1
+            last = bit
+            plain.append(bit)
+            for word in held:
+                chip.push(word)
+            held.clear()
+            n, data = len(plain), 8 * dlc
+            if n == 12:
+                report(int("".join(map(str, plain[1:12]))[::-1 if bug == "lsb_first" else 1], 2))
+            if n == 19:
+                dlc = min(int("".join(map(str, plain[15:19])), 2), 8)
+                size = 34 + 8 * dlc
+                report(dlc)
+            elif 19 < n <= 19 + data and ((n - 19) % 16 == 0 or n == 19 + data):
+                part = plain[n - ((n - 19) % 16 or 16):n]
+                value = int("".join(map(str, part))[::-1 if bug == "lsb_first" else 1], 2)
+                report(value << 8 if bug == "odd_byte_in_the_high_half" and len(part) == 8 else value)
+            if n == size and (run < 5 or bug == "no_stuff_bit_after_the_crc"):
+                break
+        if plain is None:
+            chip.push((yield from _constant(chip, 3, 2)))
+            if bug != "listens_at_once_after_a_stuff_error":
+                yield from _idle(chip, idle)
+            continue
+        good = _crc15(plain[:-15]) == int("".join(map(str, plain[-15:])), 2)
+        yield from next_bit()  # CRC delimiter
+        slot = max(chip.now + 12, sof + 120 * (wire + 2)) if bug == "counts_the_ack_from_the_start" else begin + 126
+        if (good or bug == "acks_a_wrong_crc") and bug != "never_acknowledges":
+            chip.pin(slot, tx, 0)
+            chip.pin(slot + (240 if bug == "holds_the_ack_too_long" else 120), tx, 1)
+        yield begin + 214
+        chip.push((yield from _constant(chip, 1 if good else 2, 2)))
+        yield begin + 370
+        yield from _idle(chip, 1440 if bug == "not_ready_for_the_next_frame" else 720)
+
+
+PROGRAMS = {"onewire": _onewire, "swd": _swd, "dali": _dali, "nec": _nec, "nec_send": _nec_send, "mdio": _mdio, "mil1553": _mil1553,
+            "can_send": _can_send, "can_receive": _can_receive}
 
 
 def simulate(scenario: dict, host, bug: str | None = None, alive: bool = True) -> PinTrace:
@@ -450,7 +891,7 @@ def simulate(scenario: dict, host, bug: str | None = None, alive: bool = True) -
         if p["kind"] == "uart_sender":
             peers.append((_Uart(p["config"]), p["pins"]))
         else:
-            peers.append((getattr(devices, DEVICES[p["kind"]])(p["config"]), p["pins"]))
+            peers.append((DEVICES[p["kind"]](p["config"]), p["pins"]))
     drive: dict[str, int | None] = {pins[role]: level for d, pins in peers for role, level in d.rest().items()}
     uo, out, oe = [1] * 8, [0] * 8, [0] * 8
     levels = host.levels

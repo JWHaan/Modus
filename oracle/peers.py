@@ -17,7 +17,7 @@ from fractions import Fraction
 import cocotb
 from cocotb.triggers import FallingEdge, ReadWrite, RisingEdge
 
-from oracle import devices
+from oracle import can_device, devices, mdio_device, mil1553_device
 from oracle.check import ConfigError, choice, fields, integer, words
 from oracle.devices import peer
 
@@ -284,4 +284,7 @@ KINDS: dict[str, tuple[Callable[[_Pins, dict, dict], Coroutine], tuple[str, ...]
     "swd_target": (peer(devices.SwdTarget), ("swclk",), ("swdio",)),
     "dali_gear": (peer(devices.DaliGear), ("tx",), ("rx",)),
     "nec_remote": (peer(devices.NecRemote), (), ("ir",)),
+    "can_node": (peer(can_device.CanNode), ("tx",), ("rx",)),
+    "mdio_controller": (peer(mdio_device.MdioController), (), ("mdc", "mdio")),
+    "mil1553_controller": (peer(mil1553_device.Mil1553Controller), ("txp", "txn"), ("rxp", "rxn")),
 }

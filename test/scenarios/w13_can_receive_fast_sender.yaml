@@ -1,0 +1,49 @@
+# A sender whose bit is 0.5 % short (119.4 cycles) and whose edges to recessive come 30 cycles late. Long frames with many stuff bits.
+# Bugs: no resynchronisation (after 50 bits the sample is in the next bit), a sample before the slow edge has arrived.
+name: w13_can_receive_fast_sender
+package: W18
+testbench: test.surprise.w13_host
+program: programs/can_receive.hex
+max_cycles: 108129
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 57235; read 0x1E 3; at 63922; read 0x1E 3; at 65952; read 0x1E 1; at 76364; read 0x1E 3; at 83169; read 0x1E 3; at 85319; read 0x1E 1; at 95253; read 0x1E 3; at 100984; read 0x1E 3; at 103014; read 0x1E 1; at 105629; read 0x12 1; read 0x02 1"
+peers:
+  - kind: can_node
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config:
+      frames:
+        - {at: 52000, id: 0x000, data: [0x00, 0x00, 0xFF, 0xFF, 0x0F, 0x83, 0xE0, 0x7C], recessive_late_cycles: 30, bit_cycles: 119.4}
+        - {at: 71367, id: 0x7EF, data: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], recessive_late_cycles: 30, bit_cycles: 119.4}
+        - {at: 90734, id: 0x2AA, data: [0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA], bit_cycles: 119.4}
+checks:
+  - id: bus
+    protocol: can
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config: {clock_hz: 60000000, bit_cycles: 120}
+    expect:
+      frames:
+        - {receive: {id: 0x000, data: [0x00, 0x00, 0xFF, 0xFF, 0x0F, 0x83, 0xE0, 0x7C]}, outcome: ack}
+        - {receive: {id: 0x7EF, data: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]}, outcome: ack}
+        - {receive: {id: 0x2AA, data: [0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA]}, outcome: ack}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x08, 0xFF, 0x00, 0x00]}  # identifier, DLC, data
+        - {miso: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x83, 0xFF, 0xE0, 0x7C]}  # data, data, data
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # good, ACK given
+        - {miso: [0xFF, 0xFF, 0x07, 0xEF, 0xFF, 0x00, 0x08, 0xFF, 0xFF, 0xFF]}  # identifier, DLC, data
+        - {miso: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]}  # data, data, data
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # good, ACK given
+        - {miso: [0xFF, 0xFF, 0x02, 0xAA, 0xFF, 0x00, 0x08, 0xFF, 0xAA, 0xAA]}  # identifier, DLC, data
+        - {miso: [0xFF, 0xFF, 0xAA, 0xAA, 0xFF, 0xAA, 0xAA, 0xFF, 0xAA, 0xAA]}  # data, data, data
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # good, ACK given
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}

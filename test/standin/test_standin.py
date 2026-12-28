@@ -22,6 +22,7 @@ SCENARIOS = {name: yaml.safe_load(path.read_text()) for name, path in PATHS.item
 
 # mistake -> the scenarios that notice it; all others of this protocol still pass
 ALL = "all"
+NONE: set = set()  # a finding: no scenario notices this mistake (README.md)
 BUGS = {
     "onewire": {
         "msb_first": {"rom", "fast_device", "slow_device", "wrong_crc", "temperature", "never_ready", "noise_in_slots", "beside_uart"},
@@ -79,6 +80,95 @@ BUGS = {
         "one_flash_less": ALL,
         "half_the_period": ALL,
         "counts_from_the_end": {"frame_and_repeat"},
+    },
+    "mdio": {
+        "lsb_first": {"beside_uart", "clock_stops", "nobody_there", "other_phys", "registers", "short_high", "short_low", "wrong_frames", "address_0"},
+        "looks_too_late": ALL,
+        "looks_at_the_falling_edge": {"address_31", "beside_uart", "clock_stops", "glitches", "registers", "short_high", "short_low", "wrong_frames", "address_0"},
+        "drives_too_late": ALL,
+        "takes_31_ones": {"wrong_frames"},
+        "ignores_the_start": {"wrong_frames"},
+        "ignores_the_opcode": {"wrong_frames"},
+        "compares_four_bits": {"other_phys", "address_0"},
+        "answers_any_address": {"address_31", "beside_uart", "nobody_there", "other_phys", "address_0"},
+        "reports_other_phys": {"address_31", "beside_uart", "nobody_there", "other_phys", "address_0"},
+        "takes_a_value_for_others": {"beside_uart", "other_phys", "address_0"},
+        "answers_without_a_value": {"nobody_there"},
+        "drives_the_first_turnaround_bit": ALL,
+        "no_turnaround_zero": ALL,
+        "releases_late": ALL,
+        "releases_for_a_one": ALL,
+        "gives_up_when_the_clock_stops": {"clock_stops"},
+        "loses_a_clock_after_its_frame": {"address_31", "beside_uart", "clock_stops", "glitches", "registers", "short_high", "short_low"},
+    },
+    "mil1553": {
+        "lsb_first": {"beside_uart", "broken_words", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "glitches", "normal", "others_and_broadcast", "parity", "slow_controller", "word_count", "address_26", "gap_inside"},
+        "looks_too_early": {"fast_controller", "slow_controller"},
+        "looks_too_late": {"fast_controller", "slow_controller"},
+        "one_look_for_each_bit": {"broken_words", "gap_inside"},
+        "ignores_the_parity": {"busy_link", "gap_after_void", "others_and_broadcast", "parity"},
+        "does_not_measure_the_sync": {"glitches"},
+        # Known gaps, no scenario notices them. needs_no_quiet_bus: without the wait the stand-in still looks for RXP = 1 and then its fall. In a data sync RXP is the
+        # second half, so the fall is the end of the sync and not its middle: the word is read 1.5 to 2 bit times late, and none in any scenario is valid from there.
+        # takes_a_data_sync_for_a_command is the harmful form of the mistake and is noticed. one_time_base_for_a_message: legal here (mil1553.md).
+        "needs_no_quiet_bus": NONE,
+        "takes_a_data_sync_for_a_command": {"broken_words", "fast_controller", "gap_after_silence", "others_and_broadcast"},
+        "one_time_base_for_a_message": NONE,
+        "compares_four_bits": {"others_and_broadcast", "address_26"},
+        "knows_no_broadcast": {"beside_uart", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "others_and_broadcast", "address_26"},
+        "waits_for_ever_for_a_word": {"word_count"},
+        "answers_before_the_message_ends": {"gap_after_void", "word_count"},
+        "answers_a_bad_message": {"broken_words", "busy_link", "gap_after_void", "parity", "word_count", "gap_inside"},
+        "answers_a_broadcast": {"beside_uart", "busy_link", "fast_controller", "gap_after_silence", "others_and_broadcast", "address_26"},
+        "keeps_the_error_bit": {"broken_words", "busy_link", "gap_after_void", "parity", "word_count", "gap_inside"},
+        "answers_too_early": {"beside_uart", "broken_words", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "glitches", "normal", "others_and_broadcast", "parity", "slow_controller", "word_count", "address_26", "gap_inside"},
+        "answers_too_late": {"beside_uart", "broken_words", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "glitches", "normal", "others_and_broadcast", "parity", "slow_controller", "word_count", "address_26", "gap_inside"},
+        "sends_even_parity": {"beside_uart", "broken_words", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "glitches", "normal", "others_and_broadcast", "parity", "slow_controller", "word_count", "address_26", "gap_inside"},
+        "command_sync_for_data": {"beside_uart", "busy_link", "fast_controller", "gap_after_silence", "gap_after_void", "glitches", "normal", "parity", "slow_controller", "address_26", "gap_inside"},
+        "deaf_after_a_broadcast": {"busy_link", "gap_after_silence", "gap_after_void"},
+        "deaf_after_a_void_message": {"busy_link", "gap_after_void"},
+        "deaf_after_another_terminal": {"fast_controller", "gap_after_silence"},
+        "takes_constants_from_the_host_link": {"busy_link", "gap_after_silence", "gap_after_void"},
+        "one_look_at_75": {"glitches"},
+        "allows_a_gap_between_words": {"gap_inside"},
+        "knows_only_terminal_5": {"address_26"},
+    },
+    "can_send": {
+        "lsb_first": ALL,
+        "looks_too_early": {"extremes"},
+        "looks_too_late": {"extremes"},
+        "starts_too_soon": {"after_unacked", "waits"},
+        "takes_11_recessive_bits_for_the_end_of_a_frame": {"after_unacked"},
+        "resynchronises_while_sending": {"extremes"},
+        "no_stuff_bit_after_the_crc": {"waits"},
+        "a_stuff_bit_does_not_count": ALL,
+        "crc_without_the_data": ALL,
+        "odd_byte_from_the_low_half": ALL,
+        "goes_on_after_lost_arbitration": {"lost"},
+        "stops_one_bit_late": {"lost"},
+        "leaves_the_words_in_tx": {"lost"},
+        "drives_the_ack_slot": ALL,
+        "takes_every_frame_as_acknowledged": {"no_ack"},
+        "sends_again_without_an_ack": {"no_ack"},
+    },
+    "can_receive": {
+        "lsb_first": ALL,
+        "looks_too_early": {"fast_sender", "glitch", "slow_sender"},
+        "looks_too_late": {"fast_sender"},
+        "takes_a_pulse": {"glitch"},
+        "no_resynchronisation": {"fast_sender", "slow_sender", "smallest_gaps"},
+        "ignores_a_stuff_error": {"busy_link", "errors", "stuff_after_a_word", "smallest_gaps"},
+        "no_stuff_bit_after_the_crc": {"fast_sender", "slow_sender"},
+        "odd_byte_in_the_high_half": {"busy_link", "errors", "frames", "glitch", "stuff_after_a_word", "smallest_gaps"},
+        "acks_a_wrong_crc": {"busy_link", "errors"},
+        "never_acknowledges": ALL,
+        "holds_the_ack_too_long": ALL,
+        "counts_the_ack_from_the_start": {"fast_sender", "slow_sender", "smallest_gaps"},
+        "listens_at_once_after_a_stuff_error": {"busy_link", "errors", "stuff_after_a_word", "smallest_gaps"},
+        "not_ready_for_the_next_frame": {"frames", "smallest_gaps"},
+        "reports_a_word_after_the_next_bit": {"stuff_after_a_word"},
+        "takes_constants_from_the_host_link": {"busy_link", "smallest_gaps"},
+        "waits_1317_for_an_idle_bus": {"smallest_gaps"},
     },
 }
 
@@ -139,7 +229,8 @@ runner.build(sources=[c["bench"]], hdl_toplevel="tb", build_dir=c["dir"], waves=
 runner.test(hdl_toplevel="tb", hdl_toplevel_lang="verilog", test_module="test.standin.standin_bench", build_dir=c["dir"], test_dir=c["dir"], results_xml=c["dir"] + "/results.xml")
 """
 IN_SIMULATOR = ["w13_onewire_noise_in_slots", "w13_onewire_beside_uart", "w13_swd_wait_and_fault", "w13_swd_beside_uart", "w13_dali_damaged", "w13_dali_beside_uart", "w13_nec_broken", "w13_nec_beside_uart",
-                "w13_nec_send_beside_uart"]
+                "w13_nec_send_beside_uart", "w13_mdio_registers", "w13_mdio_beside_uart", "w13_mil1553_normal",
+                "w13_mil1553_beside_uart", "w13_can_send_frames", "w13_can_receive_frames", "w13_can_receive_beside_uart"]
 
 
 @pytest.mark.parametrize("simulator", ["icarus", "verilator"])

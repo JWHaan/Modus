@@ -5,14 +5,14 @@
 
 | Test in `test_standin.py` | What it shows |
 |---|---|
-| `test_the_scenario_can_be_passed` | each of the 46 scenarios can be passed |
+| `test_the_scenario_can_be_passed` | each of the 88 scenarios can be passed |
 | `test_a_dead_chip_passes_no_check_that_matters` | a chip that does nothing fails in each |
-| `test_a_mistake_is_noticed` | 46 planted mistakes of a program are noticed, by exactly the scenarios in the table `BUGS`. The slow scenarios of more than 1 million cycles are left out here |
-| `test_the_same_in_a_simulator` | 9 scenarios with the real bench and peers in Icarus and Verilator give the same edges as in Python |
+| `test_a_mistake_is_noticed` | 124 planted mistakes of a program are noticed by exactly the scenarios in the table `BUGS`; 2 of them by none (`NONE`). The slow scenarios of more than 1 million cycles are left out here |
+| `test_the_same_in_a_simulator` | 16 scenarios with the real bench and peers in Icarus and Verilator give the same edges as in Python |
 
 `test_contract.py` tries the tests of `test/surprise/test_programs.py` on planted mistakes.
 
-**No gate and no job on GitHub runs this folder**: it takes about 15 minutes, and it can change its answer only if the scenarios, the devices, the judges or the bench change. Run it after such a change:
+**No gate and no job on GitHub runs this folder**: it takes about 25 minutes, and it can change its answer only if the scenarios, the devices, the judges or the bench change. Run it after such a change:
 
     MODUS_ROOT=$PWD nice .venv/bin/python factory/launch.py pytest -c factory/pytest.ini --rootdir=. --import-mode=importlib -q test/standin
 
@@ -20,7 +20,7 @@ The tests of the judges and devices themselves are in `oracle/tests/`, and GitHu
 
 ## What is not shown
 
-- Nothing here ran with a real program, because there is none. Whether each contract fits in 171 words, and whether the assembler can certify it with one range for the real and the divided time, is not known.
+- Nothing here ran with a real program, because there is none. The programs of MDIO, MIL-STD-1553 and CAN change a pin at least 12 cycles after the edge that causes it, and their events are at least 24 cycles apart; the number of instructions they would need is not modelled. Whether each contract fits in 171 words, and whether the assembler can certify it with one range for the real and the divided time, is not known.
 - The devices change their pins only at clock edges. Rise times, reflections and bus currents are not modelled, apart from a late rise in 1-Wire.
 - The devices do not punish a program that is wrong in time, for example a frame that comes too early. Only the judge does.
 - Not covered: 1-Wire overdrive speed, parasite power and search of ROM codes; SWD overrun detection, multi-drop and the dormant state, and whether a real target refuses an access port before power-up; DALI collisions, 24-bit

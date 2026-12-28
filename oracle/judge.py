@@ -5,7 +5,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from oracle import dali, i2c, nec, onewire, quiet, spi, swd, uart
+from oracle import can, dali, i2c, mdio, mil1553, nec, onewire, quiet, spi, swd, uart
 from oracle.check import Checker, ConfigError, Violation, fields, integer, items, not_driven, pin_health
 from oracle.trace import PinTrace, TraceError
 
@@ -32,6 +32,9 @@ PROTOCOLS = {
     "swd": _Protocol(swd.check, ("swclk", "swdio"), outputs=("swclk",)),
     "dali": _Protocol(dali.check, ("tx", "rx"), outputs=("tx",)),
     "nec": _Protocol(nec.check, ("ir",)),
+    "can": _Protocol(can.check, ("tx", "rx"), outputs=("tx",)),
+    "mdio": _Protocol(mdio.check, ("mdc", "mdio")),
+    "mil1553": _Protocol(mil1553.check, ("rxp", "rxn", "txp", "txn"), outputs=("txp", "txn")),
     "quiet": _Protocol(quiet.check, ("all",)),
 }
 

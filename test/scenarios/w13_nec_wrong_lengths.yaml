@@ -1,6 +1,6 @@
 # A leader with a space of 1.46 ms, a whole frame with one space of 0.29 ms, a whole frame with one burst of 1.04 ms, then a good frame. Bug: a length has no lower or no upper limit.
 name: w13_nec_wrong_lengths
-package: W13
+package: W16
 testbench: test.surprise.w13_host
 program: programs/nec.hex
 max_cycles: 361907

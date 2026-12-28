@@ -16,10 +16,11 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `check.py` | Shared by the checkers: configuration parsing, undefined and undriven levels, glitches, contention |
 | `uart.py`, `spi.py`, `i2c.py`, `quiet.py` | One checker each |
 | `onewire.py`, `swd.py`, `dali.py`, `nec.py` | The same for the surprise protocols (W13), written from the sheets in `test/surprise/sheets/` |
-| `limits.py` | Limits of a sheet in clock cycles, for these four |
+| `mdio.py`, `mil1553.py`, `can.py` | The same for MDIO, MIL-STD-1553 and CAN |
+| `limits.py` | Limits of a sheet in clock cycles, for these seven |
 | `judge.py`, `__main__.py` | Scenario to findings; command line |
 | `peers.py` | cocotb bus partners that stimulate the design. They never judge |
-| `devices.py` | The peers of the surprise protocols. They need no simulator, so tests can also run them in plain Python |
+| `devices.py`, `mdio_device.py`, `mil1553_device.py`, `can_device.py` | The peers of the surprise protocols. They need no simulator, so tests can also run them in plain Python |
 | `wavegen.py` | Reference waveforms, clean or with a named defect. Shares no code with the checkers |
 
 ## Rules
@@ -154,6 +155,21 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `NEC_IDLE_LEVEL`, `NEC_CARRIER`, `NEC_DUTY` | Light when reset ends; a wrong period of the carrier, or a wrong part of it with light |
 | `NEC_BURST`, `NEC_SPACE`, `NEC_PERIOD`, `NEC_EXACT` | A length outside the sheet, or not the exact one |
 | `NEC_DATA`, `NEC_SHORT_FRAME`, `NEC_MISSING`, `NEC_EXTRA`, `NEC_TRUNCATED` | A wrong bit, a frame that stops, too few signals, too many, or the trace ends too early |
+| `MDIO_DRIVE`, `MDIO_DELAY`, `MDIO_BOTH_DRIVE`, `MDIO_MDC_DRIVEN` | The design drives when it may not, or does not when it must; changes later than 300 ns; drives together with the other side, or drives MDC |
+| `MDIO_BIT`, `MDIO_DATA`, `MDIO_TA` | A wrong bit, data bit or turnaround bit |
+| `MDIO_CLOCK`, `MDIO_SETUP`, `MDIO_HOLD`, `MDIO_TURNAROUND` | The stimulus breaks the sheet |
+| `MDIO_MISSING_CLOCK`, `MDIO_EXTRA_CLOCK`, `MDIO_TRUNCATED` | Too few clocks, too many, or the trace ends too early |
+| `MIL1553_IDLE_LEVEL`, `MIL1553_BOTH_HIGH`, `MIL1553_UNWANTED`, `MIL1553_NO_REPLY` | A line is 1 at the start; both lines 1; an answer where none is due, or a second one; no answer |
+| `MIL1553_SYNC`, `MIL1553_MANCHESTER`, `MIL1553_PARITY`, `MIL1553_STATUS`, `MIL1553_DATA` | A wrong word |
+| `MIL1553_BIT_TIMING`, `MIL1553_BIT_RATE`, `MIL1553_WORD_LENGTH`, `MIL1553_WORD_GAP`, `MIL1553_WORD_COUNT` | A crossing off its time, drift, a word that is not 20 bit times, a gap inside an answer, too few or too many words |
+| `MIL1553_RESPONSE_TIME`, `MIL1553_GAP`, `MIL1553_COLLISION` | The time before the answer; the stimulus breaks the gap, or both sides send |
+| `MIL1553_CONTROLLER` | The controller sends other words than `expect.sent` lists |
+| `MIL1553_MISSING_MESSAGE`, `MIL1553_EXTRA_MESSAGE`, `MIL1553_TRUNCATED` | Too few messages of the controller, too many, or the trace ends too early |
+| `CAN_IDLE_LEVEL`, `CAN_BUS_BUSY`, `CAN_BUS_UNSTABLE`, `CAN_TX_UNEXPECTED` | A line is 0 at the start; a start of frame on a busy bus; the bus changes where it is sampled; TX is dominant where it may not be |
+| `CAN_SOF`, `CAN_ID`, `CAN_RTR`, `CAN_CONTROL`, `CAN_DLC`, `CAN_DATA`, `CAN_CRC`, `CAN_STUFF`, `CAN_FORM`, `CAN_ACK_DRIVEN` | A wrong bit in that field; the sender drives the ACK slot |
+| `CAN_BIT_TIME`, `CAN_EXACT`, `CAN_ARBITRATION` | An edge off its time; TX dominant after lost arbitration |
+| `CAN_ACK_MISSING`, `CAN_ACK_FORBIDDEN`, `CAN_ACK_EARLY`, `CAN_ACK_LATE`, `CAN_ACK_SHORT`, `CAN_ACK_LONG` | The ACK of a receiver is missing, forbidden or off its time |
+| `CAN_OUTCOME`, `CAN_FRAME`, `CAN_MISSING_FRAME`, `CAN_EXTRA`, `CAN_TRUNCATED` | The bus shows another outcome or frame than expected; too few, too many, or the trace ends too early |
 
 ## Peers
 
@@ -166,8 +182,11 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `swd_target` | `swclk`, `swdio` | `dpidr`; `answers`, `wrong_parity`, `delay_cycles`, `ap`, `jtag`, `spikes` |
 | `dali_gear` | `tx`, `rx` | `te_cycles`, `delay_cycles`; `address`, `answers`, `half_cycles`, `raw`, `pulses`, `wire_delay_cycles`. It also makes the bus |
 | `nec_remote` | `ir` | `unit_cycles`, `signals`; `longer_cycles`, `pulses` |
+| `mdio_controller` | `mdc`, `mdio` | `dut_phy`, `sequence`; `low_cycles`, `high_cycles`, `hold_cycles`, `setup_cycles`, `delay_cycles`, `phy_delay_cycles`, `glitches` |
+| `mil1553_controller` | `rxp`, `rxn`, `txp`, `txn` | `messages` (with `gaps` for a quiet bus inside one); `delay_cycles`, `gap_cycles`, `timeout_cycles`, `rate_ppm`, `offsets` |
+| `can_node` | `tx`, `rx` | `loop_delay_cycles`, `ack`, `ack_begin_cycles`, `ack_end_cycles`, `frames`, `join`, `pulses`, `bit_cycles`, `bit_pulses`. It also makes the bus |
 
-`devices.py` explains the keys of the last four.
+`devices.py` explains the keys of `onewire_device` to `nec_remote`; `mdio_device.py`, `mil1553_device.py` and `can_device.py` those of the last three.
 
 Call `await oracle.peers.start(dut, peers)` before reset ends. A peer answers one cycle after the level it saw.
 A bit of `ui_in` that no peer owns keeps its level, or becomes 0 if it is still undefined. The call

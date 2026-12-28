@@ -166,6 +166,36 @@ packages:
     tests: ["test/surprise"]
     verifier_writes: ["test/scenarios/**"]
     done_when: At least 3 pass with no RTL change.
+  W16:
+    title: NEC receiver and MDIO target, written blind
+    needs: [W13]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w16.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: nec.asm and mdio.asm pass every scenario and the contract in test/surprise, with no RTL change.
+  W17:
+    title: MIL-STD-1553 remote terminal, written blind
+    needs: [W13]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w17.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: mil1553.asm pass every scenario and the contract in test/surprise, with no RTL change.
+  W18:
+    title: CAN node, sender and receiver, written blind
+    needs: [W13]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w18.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: can_send.asm and can_receive.asm pass every scenario and the contract in test/surprise, with no RTL change.
   W14:
     title: "Stretch: USB transmit"
     needs: [W12]

@@ -6,7 +6,8 @@ them with the tests. Times are cycles of `clk` at 60 MHz.
 
 ## All programs
 
-- **To write now: `onewire.asm`, `swd.asm` and `dali.asm`.** `nec.asm` and `nec_send.asm` are in reserve: do not write them, the tests refuse them while their scenarios wait.
+- **Which package writes which program:** W13 wrote `onewire.asm`, `swd.asm` and `dali.asm`. W16 writes `nec.asm` and `mdio.asm`, W17 `mil1553.asm`, W18 `can_send.asm` and `can_receive.asm`. Write only those of your package and do not change the others.
+  `nec_send.asm` is in reserve: do not write it, the tests refuse it while its scenarios wait.
 - `programs/onewire.asm`, `swd.asm` and `dali.asm`, and those in reserve if they are chosen later, each with its `.hex` and `.cert.json`, built with `modus-asm build` like those of W12.
 - Each has `.org 85` and **one entry, for thread 2**, at most 171 words, and uses no data memory. So each can run beside `uart.asm` (85 words, threads 0 and 1), without any change.
 - The host writes words into `TX` of thread 2 and reads `RX` of thread 2. A program waits for a word with its pins at rest. Results go to `RX` in the order in which they arise.
@@ -22,6 +23,12 @@ them with the tests. Times are cycles of `clk` at 60 MHz.
 | `dali.asm` | TX `uo[6]`, 0 pulls the bus low; RX `ui[7]`, the level of the bus | 50 |
 | `nec.asm`, receives | the output of the receiver module, `ui[2]`, 0 in a burst | 50 |
 | `nec_send.asm`, sends; optional | the light with its carrier, `uo[7]`, 0 is light, rests at 1 | 20 |
+
+## MDIO, MIL-STD-1553 and CAN
+
+Their words, pins and times are in [mdio.md](mdio.md), [mil1553.md](mil1553.md) and [can.md](can.md). The programs are `mdio.asm`, `mil1553.asm`, `can_send.asm` and `can_receive.asm`; "All programs" above holds for them too,
+except for two points. None of their times is slowed or divided (largest speedup 1), so no `LDW ... in` is asked for. And for `can_send.asm` the host writes all words of one frame in one write, up to 6, which is more than
+the 4 that `TX` holds ([can.md](can.md) says how soon the program must take them). Their 42 scenarios are in `test/scenarios/`.
 
 ## `onewire.asm`
 
@@ -129,27 +136,27 @@ The word 1 and then two data words, packed as above, send a frame; the word 2 se
 
 | Folder | Scenarios | Who runs them |
 |---|---|---|
-| `test/surprise/scenarios/` | 14, those of the two NEC programs in reserve | nobody, until they are moved |
-| `test/scenarios/` | 29 of W13: 10 of 1-Wire, 11 of SWD, 8 of DALI | the `sim` gate |
+| `test/surprise/scenarios/` | 3, those of `nec_send.asm` in reserve | nobody, until they are moved |
+| `test/scenarios/` | 29 of W13: 10 of 1-Wire, 11 of SWD, 8 of DALI. 22 of W16: 11 of NEC, 11 of MDIO. 15 of W17, MIL-STD-1553. 16 of W18: 7 of `can_send.asm`, 9 of `can_receive.asm` | the `sim` gate |
 | `test/surprise/slow/` | 3 at the real speed of DALI and NEC, 0.9 to 2.3 million cycles each | a person: `nice .venv/bin/python test/surprise/run_slow.py` |
 
 **Those in reserve wait outside `test/scenarios/`** because a scenario there needs its program at once. `./modus goals`, and `./modus gate sim` without a package, run every scenario in that folder and stop with
-`PROGRAM_MISSING` at the first one without a program. The deliverable "programs" would be open until all five programs exist, also the optional `nec_send.asm`, although W13 asks for three. (`./modus gate --design`
+`PROGRAM_MISSING` at the first one without a program. The deliverable "programs" would be open until every program exists, also the optional `nec_send.asm`, although no package asks for it. (`./modus gate --design`
 would leave them out until W13 has landed.) No check is changed for this, and none is weaker:
 
 - The loop does not start W13 while `test/scenarios/` has no scenario of W13.
 - `test_programs.py` refuses a program whose scenarios are not all in `test/scenarios/`. So none can land unjudged, and none can be forgotten here.
 
-**1-Wire, SWD and DALI were chosen** after gate G2, and their scenarios moved in the signed commit that brought this file. To choose another one, move its scenarios in the same way:
+**The owner chose** 1-Wire, SWD and DALI after gate G2, and later NEC (receiver), MDIO, MIL-STD-1553 and CAN. Each time the scenarios moved to `test/scenarios/` in the signed commit of the choice. For `nec_send.asm` it would be:
 
     git mv test/surprise/scenarios/w13_nec_send_*.yaml test/scenarios/
 
-For `nec.asm` alone the pattern `w13_nec_*` is too wide: it also takes the three `w13_nec_send_*`, which then ask for `nec_send.asm`. From this commit until W13 lands `./modus goals` shows "programs" as open. That is
-true: scenarios wait for programs. A protocol that is dropped later must be moved back. One that is added after W13 has landed must come together with its program in one push, or the `sim` gate on `main` is red in between.
+From this commit until W16, W17 and W18 have landed `./modus goals` shows "programs" as open. That is true: scenarios wait for programs. `./modus gate --design` leaves out the scenarios of a package that has not landed.
+**A package that is dropped must have its scenarios moved back**, or the entry cannot pass `./modus goals`.
 
 **The slow ones** are in no gate: together they have 4.4 million cycles, and each would run six times at every commit. The longest needs about 3 minutes in Icarus on the laptop, and the gate stops a simulation after 5, so on a slower
 machine it may fail for its time alone. No gate reminds of them, only this file. They are the only ones that show `dali.asm`, `nec.asm` and `nec_send.asm` with their times undivided. **Run them before W13 is accepted, and again after each change of these programs or of the chip.** 1-Wire (`w13_onewire_rom`) and
 SWD have scenarios at real speed among the others.
 
-**Time in the `sim` gate**, which runs each scenario six times. The 24 scenarios of today have 1.7 million cycles together and take 4.3 minutes with two processes on the laptop where this was measured. The 43 have 7.7 million, those of
-`onewire.asm`, `swd.asm` and `dali.asm` alone 4.3 million. So expect 11 to 19 minutes more in the runs of W13, and at every commit once it has landed. The job `gates` on GitHub has 60 minutes for everything.
+**Time in the `sim` gate**, which runs each scenario six times. The scenarios of W7, W12 and W13 have 6.0 million cycles together and take 3.5 minutes on the owner's laptop. Those of W16 to W18 have 6.9 million more, so
+expect 4 minutes more there, and more on GitHub, where the job `gates` has 90 minutes for everything.

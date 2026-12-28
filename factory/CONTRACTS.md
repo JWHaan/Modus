@@ -258,8 +258,11 @@ Checkers are written from the public protocol specifications. Timing is exact by
 | `swd` | `clock_hz`, `half_period_cycles`, `tolerance_cycles` | `sequence:` list of `{ones: n}`, `{zeros: n}`, `{select: 0xE79E}`, `{read: {address, ap, data, ack: ok/wait/fault/none, wrong_parity, wrong_request_parity}}`, `{write: {address, ap, data, ack}}` |
 | `dali` | `clock_hz`, `speedup`, `te_cycles`, `tolerance_cycles`, `judge_device` | `frames: [{forward: 0x0390, answer: 0x04}]`; `answer` may also be `none` or `damaged` |
 | `nec` | `clock_hz`, `side` design/peer, `speedup`, `on_level`, `carrier`, `tolerance_cycles`, `exact: {period_cycles, on_cycles, leader_periods, burst_periods, leader_cycles, repeat_cycles, zero_cycles, one_cycles, frame_cycles}` | `signals:` list of `[4 bytes]` or `repeat` |
+| `mdio` | `clock_hz`, `phy_address`, `judge_controller` | `sequence:` list of `{read: {phy, reg, data, preamble}}`, `{write: {phy, reg, data, preamble}}`, `{bits: "0101"}`, `{idle: n}`; `data: null` for a read that nobody answers |
+| `mil1553` | `clock_hz` | `replies:` one entry for each message of the controller: a list of words, or `null` for silence. Optional `sent:` for each message the words that the controller sends, the command first; `null` in such a list is a gap inside the message |
+| `can` | `clock_hz`, `bit_cycles` (exact time of the sent bits), `tolerance_cycles` | `frames:` list of `{send: {id, data}, outcome: ack/no_ack/lost}` or `{receive: {id, data}, outcome: ack/crc_error/stuff_error}` |
 
-The last four are for W13. Their rules and times are the sheets in `test/surprise/sheets/`, which name their public sources and mark each choice of our own.
+Those from `onewire` to `can` are for W13. Their rules and times are the sheets in `test/surprise/sheets/`, which name their public sources and mark each choice of our own.
 `speedup: N` divides every limit of the sheet by N; 1 is the real protocol. It belongs to `speed N` in the script of `test.surprise.w13_host`,
 which loads each `LDW ... in` divided by N. `judge_device: false` ignores what the scenario itself disturbs: on 1-Wire the times of the
 device, on DALI low pulses on the bus of up to 100 us. The design is judged as before.

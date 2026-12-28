@@ -1,6 +1,6 @@
 # A frame for thread 2, while uart.asm echoes 8 bytes in the threads 0 and 1. No edge of the echo may move. Bugs: a program that uses pins, memory or threads of the other; a thread that holds up another.
 name: w13_nec_beside_uart
-package: W13
+package: W16
 testbench: test.surprise.w13_host
 program: programs/nec.hex
 max_cycles: 173059

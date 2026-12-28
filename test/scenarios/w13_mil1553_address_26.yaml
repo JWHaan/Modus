@@ -1,0 +1,64 @@
+# The terminal has address 26 (11010: high and low address bits set). Commands to 5, 10 and 27 are for others.
+# Bugs: a fixed address, an address that is compared or sent in part.
+name: w13_mil1553_address_26
+package: W17
+testbench: test.surprise.w13_host
+program: programs/mil1553.hex
+max_cycles: 108000
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0xD000 0x0A0A 0x0B0B; at 65000; read 0x1E 3; at 84000; read 0x1E 2; at 90000; read 0x1E 3; at 98000; read 0x1E 4; at 104000; read 0x12 1; read 0x02 1"
+peers:
+  - kind: mil1553_controller
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    config:
+      messages:
+        - {command: 0xD021, data: [0x1234], at: 60000}
+        - {command: 0x2821, data: [0x1111], at: 66000, silent: true}
+        - {command: 0x5021, data: [0x2222], at: 70000, silent: true}
+        - {command: 0xD821, data: [0x3333], at: 74000, silent: true}
+        - {command: 0xD422, at: 78000}
+        - {command: 0xF821, data: [0x4444], at: 86000, silent: true}
+        - {command: 0xD022, data: [0x5555, 0x6666], at: 92000}
+        - {command: 0x2C21, at: 100000, silent: true}
+checks:
+  - id: bus
+    protocol: mil1553
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    settle_cycles: 50000  # the program drives TXP = TXN = 0 before the first word comes
+    config: {clock_hz: 60000000}
+    expect:
+      replies:
+        - [0xD000]
+        - null
+        - null
+        - null
+        - [0xD000, 0x0A0A, 0x0B0B]
+        - null
+        - [0xD000]
+        - null
+      sent:  # the words of the controller, the command first; null is a gap
+        - [0xD021, 0x1234]
+        - [0x2821, 0x1111]
+        - [0x5021, 0x2222]
+        - [0xD821, 0x3333]
+        - [0xD422]
+        - [0xF821, 0x4444]
+        - [0xD022, 0x5555, 0x6666]
+        - [0x2C21]
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0xD0, 0x21, 0xFF, 0x12, 0x34, 0xFF, 0x00, 0x00]}  # good
+        - {miso: [0xFF, 0xFF, 0xD4, 0x22, 0xFF, 0x00, 0x00]}  # transmit
+        - {miso: [0xFF, 0xFF, 0xF8, 0x21, 0xFF, 0x44, 0x44, 0xFF, 0x00, 0x02]}  # broadcast
+        - {miso: [0xFF, 0xFF, 0xD0, 0x22, 0xFF, 0x55, 0x55, 0xFF, 0x66, 0x66, 0xFF, 0x00, 0x00]}  # good
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}

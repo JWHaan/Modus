@@ -1,0 +1,56 @@
+# Fewer and more data words than the command says: no answer, message error for the host. Bugs: no time limit for the next word,
+# an answer as soon as the last expected word is there.
+name: w13_mil1553_word_count
+package: W17
+testbench: test.surprise.w13_host
+program: programs/mil1553.hex
+max_cycles: 117000
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x2800; at 68000; read 0x1E 3; at 78000; read 0x1E 3; at 88000; read 0x1E 2; at 99000; read 0x1E 4; at 110000; read 0x1E 4; at 113000; read 0x12 1; read 0x02 1"
+peers:
+  - kind: mil1553_controller
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    config:
+      messages:
+        - {command: 0x2822, data: [0x1001], at: 60000}
+        - {command: 0x2821, data: [0x2002, 0x3003], at: 70000}
+        - {command: 0x2821, at: 80000}
+        - {command: 0x2822, data: [0x4004, 0x5005, 0x6006], at: 90000}
+        - {command: 0x2822, data: [0x7007, 0x8008], at: 101000}
+checks:
+  - id: bus
+    protocol: mil1553
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    settle_cycles: 50000  # the program drives TXP = TXN = 0 before the first word comes
+    config: {clock_hz: 60000000}
+    expect:
+      replies:
+        - null
+        - null
+        - null
+        - null
+        - [0x2800]
+      sent:  # the words of the controller, the command first; null is a gap
+        - [0x2822, 0x1001]
+        - [0x2821, 0x2002, 0x3003]
+        - [0x2821]
+        - [0x2822, 0x4004, 0x5005, 0x6006]
+        - [0x2822, 0x7007, 0x8008]
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x28, 0x22, 0xFF, 0x10, 0x01, 0xFF, 0x00, 0x01]}  # 0x2822, 0x1001, code 1
+        - {miso: [0xFF, 0xFF, 0x28, 0x21, 0xFF, 0x20, 0x02, 0xFF, 0x00, 0x01]}  # 0x2821, 0x2002, code 1
+        - {miso: [0xFF, 0xFF, 0x28, 0x21, 0xFF, 0x00, 0x01]}  # 0x2821, code 1
+        - {miso: [0xFF, 0xFF, 0x28, 0x22, 0xFF, 0x40, 0x04, 0xFF, 0x50, 0x05, 0xFF, 0x00, 0x01]}  # 0x2822, 0x4004, 0x5005, code 1
+        - {miso: [0xFF, 0xFF, 0x28, 0x22, 0xFF, 0x70, 0x07, 0xFF, 0x80, 0x08, 0xFF, 0x00, 0x00]}  # 0x2822, 0x7007, 0x8008, code 0
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}

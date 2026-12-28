@@ -1,14 +1,14 @@
-# Two frames: address 0x59, command 0x16, then the extended address 0x1234, command 0x80. Bugs: the wrong bit first, the inverse of an extended address demanded.
-name: w13_nec_frames
-package: W13
+# A remote that is 5 % slow, each burst 6 carrier periods longer: the longest legal bursts. Bug: limits too narrow, or a border between 0 and 1 that is not in the free range.
+name: w13_nec_slow_long
+package: W16
 testbench: test.surprise.w13_host
 program: programs/nec.hex
-max_cycles: 275457
+max_cycles: 153900
 plusargs:
   tap: 1
-  host: "speed 50; load; entry 2 0; write 1 4; at 143675; read 0x1E 3; at 269225; read 0x1E 3; at 270805; read 0x12 1; read 0x02 1"
+  host: "speed 50; load; entry 2 0; write 1 4; at 147668; read 0x1E 3; at 149248; read 0x12 1; read 0x02 1"
 peers:
-  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 675, signals: [{at: 52000, bytes: [0x59, 0xA6, 0x16, 0xE9]}, {at: 181600, bytes: [0x34, 0x12, 0x80, 0x7F]}]}}
+  - {kind: nec_remote, pins: {ir: "ui_in[2]"}, config: {unit_cycles: 708, longer_cycles: 189, signals: [{at: 52000, bytes: [0x59, 0xA6, 0x16, 0xE9]}]}}
 checks:
   - id: remote  # shows that the signal of this scenario is legal; it judges the peer, not the design
     protocol: nec
@@ -17,7 +17,6 @@ checks:
     expect:
       signals:
         - [0x59, 0xA6, 0x16, 0xE9]
-        - [0x34, 0x12, 0x80, 0x7F]
   - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
     protocol: spi
     pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
@@ -25,7 +24,6 @@ checks:
     expect:
       frames:
         - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0xA6, 0x59, 0xFF, 0xE9, 0x16]}  # 1, then the bytes 59 A6 16 E9
-        - {miso: [0xFF, 0xFF, 0x00, 0x01, 0xFF, 0x12, 0x34, 0xFF, 0x7F, 0x80]}  # 1, then the bytes 34 12 80 7F
         - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
         - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
   - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)

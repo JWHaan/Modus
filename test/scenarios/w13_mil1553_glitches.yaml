@@ -1,0 +1,48 @@
+# Spikes of up to 500 ns on one line of the quiet bus, also shortly before a command, and one of 1 cycle whose message begins 61 cycles after it. Bugs: a spike taken as a sync, a program that is
+# lost after one.
+name: w13_mil1553_glitches
+package: W17
+testbench: test.surprise.w13_host
+program: programs/mil1553.hex
+max_cycles: 99000
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x2800; at 68000; read 0x1E 3; at 69400; tx 2 0x7E57; at 80000; read 0x1E 2; at 92000; read 0x1E 4; at 95000; read 0x12 1; read 0x02 1"
+peers:
+  - kind: mil1553_controller
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    config:
+      messages:
+        - {command: 0x2821, data: [0x0BAD], at: 60000, glitches: [[8000, 30, p], [5000, 1, n], [2000, 15, p], [90, 30, p]]}
+        - {command: 0x2C21, at: 72000, glitches: [[2500, 30, n], [1000, 3, p], [90, 30, n]]}
+        - {command: 0x2822, data: [0xCAFE, 0xF00D], at: 84000, glitches: [[900, 30, p], [800, 30, n], [700, 30, p], [400, 2, p], [61, 1, p]]}
+checks:
+  - id: bus
+    protocol: mil1553
+    pins: {rxp: "ui_in[2]", rxn: "ui_in[7]", txp: "uo_out[6]", txn: "uo_out[7]"}
+    settle_cycles: 50000  # the program drives TXP = TXN = 0 before the first word comes
+    config: {clock_hz: 60000000}
+    expect:
+      replies:
+        - [0x2800]
+        - [0x2800, 0x7E57]
+        - [0x2800]
+      sent:  # the words of the controller, the command first; null is a gap
+        - [0x2821, 0x0BAD]
+        - [0x2C21]
+        - [0x2822, 0xCAFE, 0xF00D]
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x28, 0x21, 0xFF, 0x0B, 0xAD, 0xFF, 0x00, 0x00]}  # 0x2821, 0x0BAD, code 0
+        - {miso: [0xFF, 0xFF, 0x2C, 0x21, 0xFF, 0x00, 0x00]}  # 0x2C21, code 0
+        - {miso: [0xFF, 0xFF, 0x28, 0x22, 0xFF, 0xCA, 0xFE, 0xFF, 0xF0, 0x0D, 0xFF, 0x00, 0x00]}  # 0x2822, 0xCAFE, 0xF00D, code 0
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # spec/architecture.md section 5.2: pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}

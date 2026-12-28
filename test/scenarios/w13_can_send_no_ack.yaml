@@ -1,0 +1,39 @@
+# Nobody acknowledges two frames, then somebody does. The program reports 2 and does not send again by itself. Bugs: reports success, hangs, retries, drives the ACK slot.
+name: w13_can_send_no_ack
+package: W18
+testbench: test.surprise.w13_host
+program: programs/can_send.hex
+max_cycles: 130500
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x0AA0 0x1002 0x1234; at 74000; read 0x1E 1; at 76000; tx 2 0x0AB0 0x0000; at 100000; read 0x1E 1; at 102000; tx 2 0x0AC0 0x0801 0x5600; at 126000; read 0x1E 1; at 128000; read 0x12 1; read 0x02 1"
+peers:
+  - kind: can_node
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config:
+      ack: [false, false, true]
+checks:
+  - id: bus
+    protocol: can
+    pins: {tx: "uo_out[6]", rx: "ui_in[7]"}
+    config: {clock_hz: 60000000, bit_cycles: 120}
+    expect:
+      frames:
+        - {send: {id: 0x0AA, data: [0x12, 0x34]}, outcome: no_ack}
+        - {send: {id: 0x0AB, data: []}, outcome: no_ack}
+        - {send: {id: 0x0AC, data: [0x56]}, outcome: ack}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # no ACK
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # no ACK
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # sent and acknowledged
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]"]}
+    config: {level: 1}
