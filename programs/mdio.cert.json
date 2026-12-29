@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "source_sha256": "ca99f2c6b0a4d0615ea7ce79f65850e5cfc757d1cd88834a6209d359ea182535",
+  "hex_sha256": "ccc08174da207fc340c46d19b981a2af468cd7434f4ec43a8b7a4b982f81b308",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 77,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": ["uio6"],
+      "events": [
+        {"line": 39, "address": 103, "instruction": "WAIT", "start_lag_max": 9, "spare_cycles": 4},
+        {"line": 44, "address": 108, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 48, "address": 112, "instruction": "WAIT", "start_lag_max": 1, "spare_cycles": 12},
+        {"line": 52, "address": 116, "instruction": "WAIT", "start_lag_max": 1, "spare_cycles": 12},
+        {"line": 57, "address": 121, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 62, "address": 126, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 66, "address": 130, "instruction": "WAIT", "start_lag_max": 1, "spare_cycles": 12},
+        {"line": 71, "address": 135, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 73, "address": 137, "instruction": "WAIT", "start_lag_max": -7, "spare_cycles": 20},
+        {"line": 74, "address": 138, "instruction": "WAIT", "start_lag_max": 1, "spare_cycles": 12},
+        {"line": 81, "address": 144, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 86, "address": 149, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 87, "address": 150, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 89, "address": 152, "instruction": "WAIT", "start_lag_max": -3, "spare_cycles": 16},
+        {"line": 90, "address": 153, "instruction": "OUT", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 92, "address": 155, "instruction": "WAIT", "start_lag_max": -3, "spare_cycles": 16},
+        {"line": 93, "address": 156, "instruction": "SET", "start_lag_max": -2, "spare_cycles": 0},
+        {"line": 95, "address": 158, "instruction": "WAIT", "start_lag_max": -3, "spare_cycles": 16}
+      ],
+      "patches": [
+        {"register": "A", "address": 88, "value": 20, "low": 20, "high": 20, "least": 20},
+        {"register": "B", "address": 90, "value": 11, "low": 11, "high": 11, "least": 11},
+        {"register": "C", "address": 92, "value": 9, "low": 9, "high": 9, "least": 1}
+      ]
+    }
+  ]
+}

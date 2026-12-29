@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "source_sha256": "86eaf6e8ac751a346ac23b653a7bee2466ca63b3b71d2b5e6f9c355695666510",
+  "hex_sha256": "4930a18f970d9bd77ced342aeed6561ab9b65e323c54fbbefe52faebd3671838",
+  "clock_hz": 60000000,
+  "base": 85,
+  "words": 106,
+  "threads": [
+    {
+      "thread": 2, "entry": 85,
+      "pins": [],
+      "events": [
+        {"line": 44, "address": 97, "instruction": "WAIT", "start_lag_max": -4, "spare_cycles": 17},
+        {"line": 47, "address": 100, "instruction": "WAIT", "start_lag_max": -39, "spare_cycles": 52},
+        {"line": 51, "address": 104, "instruction": "WAIT", "start_lag_max": -39, "spare_cycles": 52},
+        {"line": 55, "address": 108, "instruction": "WAIT", "start_lag_max": -39, "spare_cycles": 52},
+        {"line": 70, "address": 122, "instruction": "WAIT", "start_lag_max": -7, "spare_cycles": 20},
+        {"line": 72, "address": 124, "instruction": "WAIT", "start_lag_max": 13, "spare_cycles": 0},
+        {"line": 77, "address": 129, "instruction": "WAIT", "start_lag_max": -31, "spare_cycles": 44},
+        {"line": 80, "address": 132, "instruction": "WAIT", "start_lag_max": -43, "spare_cycles": 56},
+        {"line": 85, "address": 137, "instruction": "WAIT", "start_lag_max": -35, "spare_cycles": 48},
+        {"line": 123, "address": 172, "instruction": "SET", "start_lag_max": -4, "spare_cycles": 2}
+      ],
+      "patches": [
+        {"register": "r1", "address": 88, "value": 20250, "low": 405, "high": 20250, "least": null},
+        {"register": "r2", "address": 91, "value": 32250, "low": 645, "high": 32250, "least": null},
+        {"register": "r3", "address": 93, "value": 54000, "low": 1080, "high": 54000, "least": null}
+      ]
+    }
+  ]
+}
