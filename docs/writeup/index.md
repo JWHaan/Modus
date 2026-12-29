@@ -2,7 +2,7 @@
 
 **Status, 29 December 2026.** The chip's source is frozen since 28 December. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck.
 Its netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories), given a reset of at
-least 4 cycles. It is a trial layout, not the final one. There is no silicon. Eleven programs are on `main`; one of them, `nec.asm`, has a known fault in a rare case, see the [limits](#limits).
+least 4 cycles. It is a trial layout, not the final one. There is no silicon. The eleven programs include an NEC receiver with a [long-read regression test](../../test/scenarios/w19_nec_long_read.yaml).
 
 ## The problem
 
@@ -175,7 +175,7 @@ protocols fit without a change of the chip. It does not show that any protocol w
 | Program | State | Words | Record |
 |---|---|---|---|
 | `onewire.asm`, `swd.asm`, `dali.asm` | On `main` | 95, 143, 126 | [W13](../ai-log/2026-12-27-W13-20261227-180202-e746.md) |
-| `nec.asm`, `mdio.asm` | On `main`; a repair of `nec.asm` is open | 106, 77 | [W16](../ai-log/2026-12-28-W16-20261228-235344-53ea.md) |
+| `nec.asm`, `mdio.asm` | NEC updated in [W19](../ai-log/2026-12-29-W19.md) | 109, 77 | [W16](../ai-log/2026-12-28-W16-20261228-235344-53ea.md) |
 | `mil1553.asm` | On `main` | 157 | [W17](../ai-log/2026-12-28-W17-20261228-235344-0539.md) |
 | `can_send.asm`, `can_receive.asm` | On `main` | 113, 124 | [W18](../ai-log/2026-12-29-W18-20261229-015632-d54c.md) |
 
@@ -186,7 +186,7 @@ words from 85 on, so it fits beside `uart.asm` without a change, and one scenari
 
 | Program | Pins | Scenarios | What it does and does not do |
 |---|---|---|---|
-| `nec.asm` | `ui[2]`, from an infrared receiver module | 11 | Reports frames, repeat codes and signals of a wrong length. Checks that the two command bytes are inverse, not the address bytes. Only receives |
+| `nec.asm` | `ui[2]`, from an infrared receiver module | 12 | Reports frames, repeat codes and signals of a wrong length. Checks that the two command bytes are inverse, not the address bytes. Only receives |
 | `mdio.asm` | MDC `ui[2]`, MDIO `uio[6]` | 11 | Clause 22, one PHY address, MDC up to 2.5 MHz. The host gives the values of reads in advance, without being told the register; a read without a value is reported and not answered |
 | `mil1553.asm` | RXP `ui[2]`, RXN `ui[7]`, TXP `uo[6]`, TXN `uo[7]`, scratch `uio[7]` | 15 | Remote terminal. Receives, transmits, and takes broadcasts. The scenarios receive 1 or 2 and transmit 1 to 4 words. No mode commands, and the status word on the bus never carries a flag |
 | `can_send.asm` | TX `uo[6]`, RX `ui[7]`, scratch `uio[7]` | 7 | Sends one frame with arbitration, stuff bits and CRC, and reports whether it was acknowledged or lost. Does not send again by itself. Not a complete node |
@@ -233,7 +233,7 @@ and the assembler itself refuses a program that could be late. In a short search
 | SPI clock of the supplied program | 3.75 MHz |
 | Program memory for all threads together | 256 words |
 | Host clock `HSCK` for `onewire.asm`, `swd.asm`, `dali.asm` and `nec.asm` | It must rest at 0 while `HCS_N` is 1. With a clock wire shared with another device, `onewire.asm` and `swd.asm` gave wrong results in the model, without a fault flag. With the clock resting at 1, `dali.asm` reported 1 instead of 0 for "no answer", and `nec.asm` reported a frame only after the next one had begun, and lost that one |
-| `nec.asm`, known fault | A good frame can be lost, without a sign, when its leader begins within about 2.5 ms after a frame that broke off, and the host is in one long read at that moment with `HSCK` at 1.875 or 3.75 MHz. A read of a word or two is safe. Package W19 has the test, the repair is open |
+| `nec.asm`, long host reads | The original receiver sampled every 32 cycles while looking for a high bit. It could miss every high of a 1.875 or 3.75 MHz host clock and lose the next frame. [W19](../ai-log/2026-12-29-W19.md) uses a bounded wait for the high level. The regression covers one broken frame followed by a good one during an eight-word read. |
 | `nec.asm`, short pulses | Light or dark shorter than 60 cycles (1 us) can go unnoticed at the borders of its time limits |
 | `mdio.asm` on a board | MDC is not in step with the chip, so a controller that holds MDIO for less than one cycle (16.7 ns) after the rising edge cannot be served safely. The answer changes 11 or 12 cycles after that edge, plus the delay of the pads |
 | `mil1553.asm` | `uio[7]` must stay unconnected. After a message with too few data words, a command at the shortest gap may be missed; the contract allows it for the shortest gap; in the model it was reliable from 296 cycles on. Several pulses close together just before a command can hide that command |
