@@ -196,6 +196,16 @@ packages:
     tests: ["test/surprise", "test/more/test_w18.py"]
     verifier_writes: ["test/scenarios/**"]
     done_when: can_send.asm and can_receive.asm pass every scenario and the contract in test/surprise, with no RTL change.
+  W19:
+    title: Repair nec.asm, a long read by the host may not cost a frame
+    needs: [W16]
+    human_gate: G2
+    writes: ["programs/nec.*"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w16.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: nec.asm also passes w19_nec_long_read, with no RTL change.
   W14:
     title: "Stretch: USB transmit"
     needs: [W12]

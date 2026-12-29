@@ -120,6 +120,9 @@ The address bytes are not checked, because the extended form is legal.
 
 What lies between is free. A result comes at most 480,000 cycles (8 ms) after the last edge of what it reports.
 
+A burst that breaks a frame may itself be the next leader. The host may read at any moment and for any time in one transfer, so no result may wait for a level of its pins:
+a frame that follows is received all the same. `w19_nec_long_read` (package W19) shows it.
+
 ## `nec_send.asm`
 
 The word 1 and then two data words, packed as above, send a frame; the word 2 sends a repeat code. When the last burst is over the program gives the word (1 or 2) back as a result. The program sends the four bytes as they are.
