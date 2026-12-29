@@ -1,0 +1,48 @@
+# 300 bits, 19 words. The host is late with words for TX, and later it is slow in reading, so that RX is full. TCK must rest at 0 each time.
+# Bugs: a word that is lost when RX is full; a scan that goes on without a word; a number of bits that is cut to 8 bits.
+name: w13_jtag_long_scan
+package: W20
+testbench: test.surprise.w13_host
+program: programs/jtag.hex
+max_cycles: 99924
+plusargs:
+  tap: 1
+  host: "speed 2; load; entry 2 0; write 1 4; at 50000; tx 2 0x0000; at 50936; tx 2 0x1005 0x0002; at 52438; read 0x1E 1; at 53122; tx 2 0x212C 0x34C2 0x1B2F; at 57090; tx 2 0xEDF0; at 60046; read 0x1E 3; at 61498; tx 2 0x2AD2 0x2964 0xD9B8 0x6AC8; at 66722; tx 2 0x79B0 0x9EBC 0xFACD; at 71690; read 0x1E 4; at 76026; tx 2 0xC1CB 0x8033 0x1C64; at 79594; read 0x1E 3; at 81046; tx 2 0xAC9B 0xE393 0x2054; at 84614; read 0x1E 3; at 86066; tx 2 0x690D 0xBBC1 0x023D; at 89634; read 0x1E 4; at 94070; read 0x1E 2; at 95138; tx 2 0x1005 0x0002; at 96640; read 0x1E 1; at 97324; read 0x12 1; read 0x02 1"
+peers:
+  - kind: jtag_chain
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config:
+      devices:  # from TDI to TDO: the last one comes out first
+        - {ir_bits: 5, idcode: 0x1234A6B5, idcode_ir: 4, capture_ir: 21, user_ir: 2, user_bits: 100, user_value: 0x0000}
+checks:
+  - id: wires
+    protocol: jtag
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config: {clock_hz: 60000000, half_period_cycles: 15}
+    settle_cycles: 50000  # the program is loaded first
+    expect:
+      sequence:
+        - {reset: 5}
+        - {ir: {bits: 5, tdi: [0x0002], tdo: [0x0015]}}
+        - {dr: {bits: 300, tdi: [0x34C2, 0x1B2F, 0xEDF0, 0x2AD2, 0x2964, 0xD9B8, 0x6AC8, 0x79B0, 0x9EBC, 0xFACD, 0xC1CB, 0x8033, 0x1C64, 0xAC9B, 0xE393, 0x2054, 0x690D, 0xBBC1, 0x023D], tdo: [0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x4C20, 0xB2F3, 0xDF01, 0xAD2E, 0x9642, 0x9B82, 0xAC8D, 0x9B06, 0xEBC7, 0xACD9, 0x1CBF, 0x033C, 0x0648]}}
+        - {ir: {bits: 5, tdi: [0x0002], tdo: [0x0015]}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x15]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # the scan waits for a word meanwhile
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x4C, 0x20]}  # RX was full
+        - {miso: [0xFF, 0xFF, 0xB2, 0xF3, 0xFF, 0xDF, 0x01, 0xFF, 0xAD, 0x2E]}
+        - {miso: [0xFF, 0xFF, 0x96, 0x42, 0xFF, 0x9B, 0x82, 0xFF, 0xAC, 0x8D]}
+        - {miso: [0xFF, 0xFF, 0x9B, 0x06, 0xFF, 0xEB, 0xC7, 0xFF, 0xAC, 0xD9, 0xFF, 0x1C, 0xBF]}
+        - {miso: [0xFF, 0xFF, 0x03, 0x3C, 0xFF, 0x06, 0x48]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x15]}  # 10101: nothing was lost
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]"]}
+    config: {level: 1}

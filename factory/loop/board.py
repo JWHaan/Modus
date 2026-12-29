@@ -9,13 +9,14 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from factory.loop.clean import landed_runs
-from factory.loop.engine import sign_command
+from factory.loop.engine import ACCEPTED, sign_command
 from factory.loop.project import MAIN, VERIFIER, Project
 from factory.loop import freeze
 from factory.loop.workspace import git
 
 DEADLINE = datetime(2027, 1, 19, 11, 59, tzinfo=timezone.utc)
 RUN_SUFFIX = re.compile(r"-(\d{8}-\d{6}-[0-9a-f]{4})$")  # every factory branch ends with its run's name
+NO_COMMIT = "accepted, but its run names no commit"  # a run from before run.json stored it
 
 
 def state(project: Project, package: dict, commit: str, landed: set[str]) -> str:
@@ -43,7 +44,7 @@ def records(repo: Path) -> tuple[dict, list[str]]:
                 raise ValueError()
             if not math.isfinite(record["cost_usd"]) or record["cost_usd"] < 0:
                 raise ValueError()
-            if any(record.get(k) is not None and not isinstance(record[k], str) for k in ("branch", "base", "phase", "reason")):
+            if any(record.get(k) is not None and not isinstance(record[k], str) for k in ("branch", "base", "commit", "phase", "reason")):
                 raise ValueError()
             if not isinstance(record.get("models", []), list):
                 raise ValueError()
@@ -63,7 +64,8 @@ def last_runs(repo: Path) -> dict[str, str]:
     return {**{key: summary(r) for key, r in latest.items()}, **dict.fromkeys(warnings, "unreadable run.json")}
 
 
-def activity(name: str, current: str, r: dict, commit: str, branches: dict) -> str:
+def activity(name: str, current: str, r: dict, commit: str, branches: dict, landed: set[str]) -> str:
+    """What a package is doing now. `landed` holds the names of the runs whose work is on main."""
     if current in ("landed", "frozen by G2"):
         return current
     if r.get("status") == "running":
@@ -76,10 +78,15 @@ def activity(name: str, current: str, r: dict, commit: str, branches: dict) -> s
             return "accepted branch missing"
         if r.get("base") != commit:
             return "recheck on new base"
-        if branches[r["branch"]] != [commit, name, r["run_id"]]:
+        tip, *origin = branches[r["branch"]]
+        if origin != [commit, name, r["run_id"]]:
+            return "accepted branch changed"
+        if not r.get("commit"):
+            return NO_COMMIT
+        if tip != r["commit"]:
             return "accepted branch changed"
         return "awaiting integration"
-    if r.get("status") == "needs_human":
+    if r.get("status") == "needs_human" and r["run_id"] not in landed:
         return "needs human review"
     return current
 
@@ -125,21 +132,38 @@ def _unmerged(repo: Path, now: datetime) -> list[str]:
     A squash merge leaves the branch itself outside main, so the run named in a commit on main counts as well.
     """
     landed = landed_runs(repo)
-    rows = git(repo, "for-each-ref", f"--no-merged={MAIN}", "--format=%(refname:short) %(committerdate:unix)", "refs/heads/factory/")
+    rows = git(repo, "for-each-ref", f"--no-merged={MAIN}", "--format=%(refname:short) %(objectname) %(committerdate:unix)",
+               "refs/heads/factory/")
     lines = []
     for row in rows.splitlines():
-        branch, stamp = row.rsplit(" ", 1)
+        branch, tip, stamp = row.rsplit(" ", 2)
         age = (now - datetime.fromtimestamp(int(stamp), timezone.utc)).days
         match = RUN_SUFFIX.search(branch)
         if match and match.group(1) in landed:
             continue
         record = _read(repo / ".factory" / "runs" / match.group(1) / "run.json") if match else None
-        if record is not None and record.get("role") == VERIFIER:
-            action = f"it waits for your signature: {sign_command(branch)}"
-        else:
-            action = f"merge it: git merge --no-ff -S {branch}"
-        lines.append(f"{branch} is not on {MAIN}, {age} days old: {action}")
+        lines.append(f"{branch} is not on {MAIN}, {age} days old: {_advice(repo, branch, tip, record or {})}")
     return lines
+
+
+def _advice(repo: Path, branch: str, tip: str, record: dict) -> str:
+    """What to do with an unmerged branch. A command that lands work is given only for what the run passed."""
+    commit, verifier = record.get("commit"), record.get("role") == VERIFIER
+    if not isinstance(commit, str):
+        commit = None
+    # Signing a verifier's branch makes a new commit with the same files.
+    if commit and tip != commit and not (verifier and _files(repo, tip) == _files(repo, commit)):
+        return f"it changed after its review: read git diff {commit[:12]} {branch} before you sign or merge anything"
+    if verifier:
+        return f"it waits for your signature: {sign_command(branch)}"
+    if commit and record.get("status") == ACCEPTED:
+        return f"merge it: git merge --no-ff -S {branch}"
+    return f"no record here says that this commit was accepted: read git show {branch} before you decide"
+
+
+def _files(repo: Path, commit: str) -> str:
+    """The tree of a commit. A commit that is gone gives its own name, which equals no tree."""
+    return git(repo, "rev-parse", "-q", "--verify", "--end-of-options", f"{commit}^{{tree}}", ok=(0, 1, 128)).strip() or commit
 
 
 def _unpushed(repo: Path) -> list[str]:
@@ -172,7 +196,8 @@ def dashboard(project: Project) -> dict:
     commit = project.commit()
     landed = project.landed(commit)
     latest, warnings = records(project.repo)
-    fmt = ("%(refname:strip=2)%00%(parent)%00%(trailers:key=Factory-Package,valueonly,separator=%2C)"
+    runs = landed_runs(project.repo)
+    fmt = ("%(refname:strip=2)%00%(objectname)%00%(parent)%00%(trailers:key=Factory-Package,valueonly,separator=%2C)"
            "%00%(trailers:key=Factory-Run,valueonly,separator=%2C)")
     branches = {}
     for line in git(project.repo, "for-each-ref", f"--format={fmt}", "refs/heads").splitlines():
@@ -185,9 +210,9 @@ def dashboard(project: Project) -> dict:
         writes = package.get("writes", [])
         if current != "landed" and freeze.active(project.human_gates) and writes and all(map(freeze.locked, writes)):
             current = "frozen by G2"
-        status = activity(n, current, r, commit, branches)
+        status = activity(n, current, r, commit, branches, runs)
         rows[n] = {"title": package["title"], "state": status, "eligibility": current,
-                   "run": {k: r[k] for k in ("run_id", "branch", "base", "status", "role", "phase", "reason",
+                   "run": {k: r[k] for k in ("run_id", "branch", "base", "commit", "status", "role", "phase", "reason",
                                               "attempts", "cost_usd") if k in r}}
     return {"main": commit, "head": project.commit("HEAD"), "packages": rows, "human_gates": project.human_gates,
             "freeze": freeze.inventory(project.repo, commit), "deadline": DEADLINE.isoformat(),

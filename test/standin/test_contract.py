@@ -28,7 +28,7 @@ def test_a_planted_mistake(change):
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_only_a_program_with_divided_times_needs_an_ldw_in(name):
     pins, speedup = PROGRAMS[name]
-    assert (speedup == 1) == (name in ("mdio", "mil1553", "can_send", "can_receive"))
+    assert (speedup == 1) == (name in ("mdio", "mil1553", "can_send", "can_receive", "usb"))
     plain = copy.deepcopy(GOOD)
     plain["threads"][0].update(pins=sorted(pins), patches=[GOOD["threads"][0]["patches"][1]])  # only an LDW without `in`
     found = faults(name, SOURCE, 60, plain)
@@ -49,8 +49,12 @@ def test_the_scratch_pin_is_optional_for_three_programs(name):
         return [f for f in faults(name, SOURCE, 60, cert) if f.startswith("output pins")]
 
     assert not found(pins)
-    assert bool(found(pins | {"uio7"})) == (name not in ("mil1553", "can_send", "can_receive"))
-    assert found(pins | {"uio3"}) and found(pins | {"uio7", "uio3"})
+    strange = min({"uio3", "uo1"} - pins)  # a pin that this program does not own
+    if "uio7" in pins:  # jtag has TDI there, so it is no scratch pin and may not be missing
+        assert name == "jtag" and found(pins - {"uio7"})
+    else:
+        assert bool(found(pins | {"uio7"})) == (name not in ("mil1553", "can_send", "can_receive"))
+    assert found(pins | {strange}) and found(pins | {"uio7", strange})
     if pins:
         assert found(pins - {min(pins)} | {"uio7"})
 

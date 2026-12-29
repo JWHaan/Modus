@@ -10,12 +10,14 @@ from collections import deque
 from collections.abc import Generator, Iterator
 from pathlib import Path
 
-from oracle import can_device, devices, mdio_device, mil1553_device
+from oracle import can_device, devices, jtag_device, mdio_device, mil1553_device, ps2_device
 from oracle.trace import PinTrace
 
 DEVICES = {"onewire_device": devices.OneWireDevice, "swd_target": devices.SwdTarget, "dali_gear": devices.DaliGear, "nec_remote": devices.NecRemote,
-           "mdio_controller": mdio_device.MdioController, "mil1553_controller": mil1553_device.Mil1553Controller, "can_node": can_device.CanNode}
+           "mdio_controller": mdio_device.MdioController, "mil1553_controller": mil1553_device.Mil1553Controller, "can_node": can_device.CanNode,
+           "jtag_chain": jtag_device.JtagChain, "ps2_host": ps2_device.Ps2Host}
 THREAD = 2
+SLOW = "slow_but_legal"  # no mistake: a program that takes the longest times that jtag.md, ps2.md and usb.md allow. Every scenario must accept it
 
 
 class Chip:
@@ -874,8 +876,250 @@ def _can_receive(chip: Chip) -> Generator:
         yield from _idle(chip, 1440 if bug == "not_ready_for_the_next_frame" else 720)
 
 
+def _look(chip: Chip, cycle: int, view: str, k: int) -> list[int]:
+    """A list that gets the level of a pin in this cycle, now or later, while the program goes on."""
+    box: list[int] = []
+    chip.after(cycle + 1, lambda: box.append(getattr(chip, view)[k]))
+    return box
+
+
+def _jtag(chip: Chip) -> Generator:
+    """The controller: TCK uio[5], TMS uio[6], TDI uio[7], TDO ui[2] (jtag.md)."""
+    bug, half = chip.bug, 30 // chip.speed
+    for k, (name, level) in enumerate((("uio5", 0), ("uio6", 1), ("uio7", 1))):
+        chip.pin(chip.now + 20 + (4 * k if bug == "takes_its_pins_one_by_one" else 0), name, level)
+    low = chip.now + 20  # TCK is 0 from here on; the next rising edge is `half` later or more
+
+    def clock(tms: int, tdi: int = 1, rest: bool = False) -> Generator:
+        """One clock from a falling edge to the next one. Where TCK may rest, TMS and TDI move only after it. Returns the look at TDO."""
+        nonlocal low
+        at = max(low, chip.now + (212 if bug == SLOW else 12)) if rest else low
+        delay = half if bug == "moves_at_the_rising_edge" else 0
+        chip.pin(at + delay, "uio6", tms)
+        chip.pin(at + delay, "uio7", tdi)
+        chip.pin(at + half, "uio5", 1)
+        low = at + 2 * half
+        chip.pin(low, "uio5", 0)
+        seen = _look(chip, at + half + {"looks_too_early": -2, "looks_at_the_falling_edge": half, "looks_too_late": half + 1}.get(bug, 0), "ui", 2)
+        yield low - 13
+        return seen
+
+    while True:
+        yield lambda: chip.tx and chip.now >= low
+        word = chip.tx.popleft()
+        op, n = word >> 12, word & (0xFF if bug == "counts_to_255" else 0xFFF)
+        if op == 0:
+            ones = 4 if bug == "four_ones" else 5
+            for k in range(ones):
+                yield from clock(1, rest=k == 0)
+            yield from clock(0)
+        elif op == 3:
+            for k in range(n):
+                yield from clock(0, rest=k == 0)
+        else:
+            way = (1, 1, 0, 0) if op == 1 and bug != "knows_only_data_registers" else (1, 0, 0)
+            for k, tms in enumerate(way):
+                yield from clock(tms, rest=k == 0)
+            seen: list[list[int]] = []
+            last = n + (bug == "one_bit_more")
+
+            def store() -> Generator:
+                """The word so far, when the last look is done and there is room."""
+                yield lambda: all(seen) and (len(chip.rx) < 4 or bug == "loses_a_word")
+                levels = [0] * (16 - len(seen)) * (bug == "result_in_the_high_bits") + [box[0] for box in seen]
+                chip.push(sum(level << k for k, level in enumerate(levels[::-1] if bug == "result_backwards" else levels)))
+                seen.clear()
+
+            data = 0
+            for k in range(last):
+                if k % 16 == 0:
+                    if k:
+                        yield from store()
+                    if bug != "goes_on_without_a_word":
+                        yield _word(chip)
+                    data = chip.tx.popleft() if chip.tx else 0
+                bit = data >> (15 - k % 16 if bug == "msb_first" else k % 16) & 1
+                seen.append((yield from clock(int(k == last - 1 and bug != "shifts_once_more"), bit, rest=k % 16 == 0)))
+            yield from store()
+            if bug == "shifts_once_more":
+                yield from clock(1, rest=True)
+            yield from clock(1, rest=True)
+            yield from clock(0)
+
+
+def _ps2(chip: Chip) -> Generator:
+    """The device: CLK uio[2], DATA uio[3], both only pulled low or released (ps2.md)."""
+    bug, quarter = chip.bug, 1200 // chip.speed
+    look = 5 * quarter // 6
+    free = 1 if bug == "drives_a_one" else None
+    waiting: int | None = None  # the byte that is still to be sent
+
+    def stopped(rise: int) -> Generator:
+        """Look at CLK in the high half after `rise`; True and both lines free if the host holds it."""
+        yield rise + look
+        if chip.pad[2] or bug == "ignores_the_host":
+            return False
+        chip.pin(chip.now + 12, "uio3", free)
+        return True
+
+    def send(byte: int) -> Generator:
+        """True when the 11th falling edge was made."""
+        order = range(7, -1, -1) if bug == "msb_first" else range(8)
+        bits = [0, *(byte >> k & 1 for k in order), 1 - byte.bit_count() % 2 ^ int(bug == "even_parity"), 1]
+        fall, seen = chip.now + 12 + quarter, 0
+        for k, bit in enumerate(bits):
+            chip.pin(fall - quarter, "uio3", free if bit else 0)
+            chip.pin(fall, "uio2", 0)
+            chip.pin(fall + 2 * quarter, "uio2", free)
+            yield fall
+            seen |= chip.pad[3] << k
+            yield fall + 2 * quarter
+            if k < 10:
+                if (yield from stopped(fall + 2 * quarter)):
+                    if bug == "reports_a_stopped_byte":
+                        chip.push(seen)
+                    return bug == "ten_clocks_are_enough" and k == 9 or bug == "forgets_a_stopped_byte"
+            fall += 4 * quarter
+        yield chip.now + (5 * quarter if bug == SLOW else 4)
+        if bug == "sends_again_after_the_last_edge" and not chip.pad[2]:
+            return False
+        chip.push(seen)
+        return True
+
+    def receive() -> Generator:
+        fall = chip.now + (10 if bug == SLOW else 1) * quarter - (chip.now - high if bug == SLOW else 0)
+        seen = [_look(chip, chip.now + 1, "pad", 3)]
+        # looks at DATA, from the rising edge: the program decides after the one at the stop bit whether to acknowledge, so that one comes earlier
+        after = {"looks_too_early": 4 - 2 * quarter, "looks_at_the_rising_edge": 1, "looks_too_late": 2 * quarter + 30, SLOW: quarter}.get(bug, quarter // 2)
+        at_stop = after if bug == "looks_too_late" else min(after, look)
+        odd = lambda: sum(box[0] for box in seen[1:10]) % 2  # noqa: E731
+        rise = 0
+
+        def clock() -> Generator:
+            nonlocal fall, rise
+            rise = fall + 2 * quarter
+            chip.pin(fall, "uio2", 0)
+            chip.pin(rise, "uio2", free)
+            yield fall
+            fall += 4 * quarter
+
+        for k in range(1, 11):
+            yield from clock()
+            seen.append(_look(chip, rise + (after if k < 10 else at_stop), "pad", 3))
+            if (yield from stopped(rise)):
+                if bug == "reports_a_stopped_byte":
+                    chip.push(sum(box[0] << i for i, box in enumerate(seen) if box))
+                return
+        data = [chip.pad[3]]  # DATA at the stop bit
+        while not data[0] and bug != "acknowledges_a_low_stop_bit":
+            yield from clock()
+            if (yield from stopped(rise)) and bug != "ignores_the_host_in_added_clocks":
+                return
+            data = [chip.pad[3]]
+        if bug == "hides_a_low_stop_bit":
+            seen[10] = data  # the look that showed 1
+        if bug != "no_acknowledge" and (bug != "refuses_wrong_parity" or odd()):
+            chip.pin(rise + quarter, "uio3", 0)
+        yield from clock()
+        hold = quarter * (4 if bug == "acknowledges_too_long" else 1)
+        yield rise
+        chip.pin(rise + hold, "uio3", free)
+        seen.append(_look(chip, rise + hold + quarter // 2, "pad", 3))
+        yield lambda: all(seen)
+        if bug != "refuses_wrong_parity" or odd():
+            chip.push(sum(box[0] << i for i, box in enumerate(seen)))
+
+    def ready() -> bool:
+        return waiting is not None or bool(chip.tx)
+
+    if bug == "drives_a_one":
+        chip.pin(chip.now + 20, "uio2", 1)
+        chip.pin(chip.now + 20, "uio3", 1)
+        yield chip.now + 21
+    while True:
+        yield lambda: chip.pad[2] == 1
+        high = chip.now
+        idle = high + {"sends_too_soon": 2, SLOW: 7}.get(bug, 3) * quarter
+        if bug == "forty_microseconds_and_its_instructions":
+            idle = high + 2 * quarter + 200
+        if bug != "sees_no_stop_while_idle":
+            yield lambda: not chip.pad[2] or not chip.pad[3] or ready() and chip.now >= idle
+        else:
+            yield lambda: not chip.pad[3] and chip.pad[2] or ready() and chip.now >= idle
+        if not chip.pad[2] and bug != "sees_no_stop_while_idle":
+            continue
+        if not chip.pad[3] and not (bug == "sends_before_a_request" and ready()):
+            yield from receive()
+        else:
+            waiting = chip.tx.popleft() if waiting is None else waiting
+            if (yield from send(waiting)):
+                waiting = None
+
+
+def _usb(chip: Chip) -> Generator:
+    """The sender: D+ uio[4], D- uio[5] (usb.md). It works out the PID, the check bits and the stuffed bits."""
+    bug = chip.bug
+    free = 0
+    full_speed = bug == "levels_of_full_speed"
+
+    def lines(at: int, dp: int | None, dm: int | None) -> None:
+        chip.pin(at, "uio4", dp)
+        chip.pin(at + (4 if bug == "one_line_late" else 0), "uio5", dm)
+
+    while True:
+        yield _word(chip)
+        if bug == SLOW:
+            yield chip.now + 690
+        head = chip.tx.popleft()
+        pid, count = head & 15, head >> 8 & 0x7F
+        at = max(free, chip.now + (300 if bug == SLOW else 20))
+        j, ones = True, 0
+
+        def bit(value: int, last: bool = False) -> None:
+            nonlocal at, j, ones, check
+            stuffs = value and ones == (4 if bug == "stuffs_after_five" else 5) and bug != "never_stuffs"
+            for level in (value, 0) if stuffs and not (last and bug == "no_stuffed_bit_at_the_end") else (value,):
+                if not level:
+                    j = not j
+                ones = ones + 1 if level else 0
+                lines(at, int(j == full_speed), int(j != full_speed))
+                at += 40
+            if stuffs and bug == "check_bits_over_stuffed_bits":
+                check = check >> 1 ^ (polynomial if check & 1 else 0)
+
+        inverse = pid if bug == "pid_without_inverse" else 15 - pid
+        width, polynomial = {1: (5, 0x14), 3: (16, 0xA001)}.get(pid & 3, (0, 0))
+        check = 0 if bug == "check_bits_start_at_zero" else (1 << width) - 1
+        for k in range(16):
+            bit((0x80 | (pid | inverse << 4) << 8) >> k & 1)
+        word = 0
+        for k in range(count):
+            if k % 16 == 0:
+                yield at - 30
+                word = chip.tx.popleft() if chip.tx else 0
+                if bug == "odd_byte_from_the_high_half" and count - k == 8:
+                    word >>= 8
+            value = word >> (15 - k % 16 if bug == "msb_first" else k % 16) & 1
+            check = check >> 1 ^ (polynomial if (check ^ value) & 1 else 0)
+            bit(value)
+        ones = 0 if bug == "counts_ones_in_each_field" else ones
+        for k in range(width):
+            bit((check if bug == "check_bits_not_inverted" else ~check) >> k & 1, k == width - 1)
+        lines(at, 0, 0)
+        at += 40 if bug == "short_end" else 80
+        lines(at, int(full_speed), int(not full_speed))
+        yield at + 20
+        seen = chip.pad[4] | chip.pad[5] << 1
+        if bug != "never_lets_go":
+            lines(at + 40, None, None)
+        if bug == SLOW:
+            yield at + 390
+        chip.push(seen)
+        free = at + (60 if bug == "next_packet_too_soon" else 80)
+
+
 PROGRAMS = {"onewire": _onewire, "swd": _swd, "dali": _dali, "nec": _nec, "nec_send": _nec_send, "mdio": _mdio, "mil1553": _mil1553,
-            "can_send": _can_send, "can_receive": _can_receive}
+            "can_send": _can_send, "can_receive": _can_receive, "jtag": _jtag, "ps2": _ps2, "usb": _usb}
 
 
 def simulate(scenario: dict, host, bug: str | None = None, alive: bool = True) -> PinTrace:

@@ -1,0 +1,47 @@
+# A command of the host in the middle of a frame: it goes first, then the stopped byte comes again. The next command comes while the line is idle, and the chip's host answers it.
+# Bugs: a program that sends its byte before it listens; that loses the byte; that takes the request for the end of a stop.
+name: w13_ps2_command
+package: W20
+testbench: test.surprise.w13_host
+program: programs/ps2.hex
+max_cycles: 93124
+plusargs:
+  tap: 1
+  host: "speed 10; load; entry 2 0; write 1 4; at 50000; tx 2 0x004D; at 71056; read 0x1E 2; at 82500; read 0x1E 1; at 83184; tx 2 0x00FA; at 89840; read 0x1E 1; at 90524; read 0x12 1; read 0x02 1"
+peers:
+  - kind: ps2_host
+    pins: {clk: "uio[2]", data: "uio[3]"}
+    config:
+      script:
+        - {send: {byte: 0xED, falls: 4, delay: 280, length: 800}}
+        - {take: 1}
+        - {until: 74800}
+        - {send: {byte: 0x04, length: 700}}
+        - {take: 1}
+checks:
+  - id: wires
+    protocol: ps2
+    pins: {clk: "uio[2]", data: "uio[3]"}
+    config: {clock_hz: 60000000, speedup: 10, exact: {low_cycles: 240, high_cycles: 240, data_cycles: 120, lead_cycles: 120}}
+    expect:
+      transfers:
+        - {send: 0x4D, stopped: true, clocks: 4}
+        - {receive: 0xED}
+        - {send: 0x4D}
+        - {receive: 0x04}
+        - {send: 0xFA}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x0F, 0xDA, 0xFF, 0x06, 0x9A]}  # the command, then the byte that it stopped
+        - {miso: [0xFF, 0xFF, 0x0C, 0x08]}
+        - {miso: [0xFF, 0xFF, 0x07, 0xF4]}  # the answer of a keyboard
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

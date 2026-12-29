@@ -95,6 +95,8 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 
 ### One clock (Han should confirm this rule)
 
+The design that was accepted with G1 has one clock and uses its rising edge in every register (`spec/architecture.md`).
+The finer rules below, on resets and on `clk` as data, are not confirmed yet.
 Everything that stores a value in the chip does so at the rising edge of `clk`. No divided or gated clock, no pin
 as a clock, no falling edge, and no register with an asynchronous load. An asynchronous reset is `rst_n` or the
 output of a register. Without this rule a signal could follow an input pin at any moment, and neither the
@@ -261,8 +263,11 @@ Checkers are written from the public protocol specifications. Timing is exact by
 | `mdio` | `clock_hz`, `phy_address`, `judge_controller` | `sequence:` list of `{read: {phy, reg, data, preamble}}`, `{write: {phy, reg, data, preamble}}`, `{bits: "0101"}`, `{idle: n}`; `data: null` for a read that nobody answers |
 | `mil1553` | `clock_hz` | `replies:` one entry for each message of the controller: a list of words, or `null` for silence. Optional `sent:` for each message the words that the controller sends, the command first; `null` in such a list is a gap inside the message |
 | `can` | `clock_hz`, `bit_cycles` (exact time of the sent bits), `tolerance_cycles` | `frames:` list of `{send: {id, data}, outcome: ack/no_ack/lost}` or `{receive: {id, data}, outcome: ack/crc_error/stuff_error}` |
+| `jtag` | `clock_hz`, `half_period_cycles`, `tolerance_cycles`, `judge_device` | `sequence:` list of `{reset: 5}` (clocks with TMS 1, at least 5, then one with 0), `{ir: {bits, tdi, tdo}}`, `{dr: {bits, tdi, tdo}}` (lists of 16-bit words, bit 0 first), `{idle: n}` |
+| `ps2` | `clock_hz`, `speedup`, `exact: {low_cycles, high_cycles, data_cycles, lead_cycles, tolerance_cycles}` | `transfers:` list of `{send: byte}`, `{receive: byte, wrong_parity, low_stop: n}` (DATA stays low for n clocks more, where the stop bit belongs); both may add `stopped: true` (the host stops it) and then `clocks: n` (clocks made before that). The design is the device |
+| `usb` | `clock_hz`, `bit_cycles` (at most 0.05 % off 1.5 Mbit/s if a token is expected, else 1.5 %), `tolerance_cycles` | `packets:` list of `{token: {pid: out/in/setup, address, endpoint}}`, `{data: {pid: data0/data1, bytes}}`, `{handshake: ack/nak/stall}`. Low speed, sending only |
 
-Those from `onewire` to `can` are for W13. Their rules and times are the sheets in `test/surprise/sheets/`, which name their public sources and mark each choice of our own.
+Those from `onewire` to `usb` are for the surprise protocols, W13 and later. Their rules and times are the sheets in `test/surprise/sheets/`, which name their public sources and mark each choice of our own.
 `speedup: N` divides every limit of the sheet by N; 1 is the real protocol. It belongs to `speed N` in the script of `test.surprise.w13_host`,
 which loads each `LDW ... in` divided by N. `judge_device: false` ignores what the scenario itself disturbs: on 1-Wire the times of the
 device, on DALI low pulses on the bus of up to 100 us. The design is judged as before.
@@ -424,6 +429,8 @@ Files that belong to nobody, such as a new file in the root, therefore need a si
 - A merge of two is compared with the merge that git makes by itself without rename detection. Every
   difference and every conflict counts as a change.
 - A merge of more than two always needs a signature.
+- After G2, `src/` and `info.yaml` need a signature too. If the freeze comes in the same push, a merge of it with a branch
+  that does not contain it is also compared with the frozen side, and any difference in these paths counts as a change.
 - `--linear`, used for a push to `main`: B must contain A, or the check fails.
 
 ## Calibration

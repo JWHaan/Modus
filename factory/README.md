@@ -106,7 +106,8 @@ You can run several packages at once, each in its own terminal.
 - `W16 is working: do not commit on main now` while a run's process lives. `run.json` stores its `pid`. A run
   whose process is gone shows `stopped, not finished`. A run without a `pid` counts as working.
 - Each branch `factory/*` that `main` does not contain, with its age and the command that finishes it:
-  `git merge --no-ff -S` for a builder, the signing command for a verifier.
+  `git merge --no-ff -S` for a builder, the signing command for a verifier. If the branch changed after its
+  review, or no record says that its commit was accepted, the line says so and gives no such command.
 - How many commits `main` has that `origin/main` does not have. This reads local refs only, so it is as
   current as your last `git fetch`.
 - The days left until the next open gate, or how many days it is overdue.
@@ -119,7 +120,8 @@ You can run several packages at once, each in its own terminal.
 ```
 
 It touches only runs that ended `accepted` or `needs_human` and whose `Factory-Run:` trailer is on `main`.
-It deletes `kit/` (its links to the real tools are removed, not followed), `attempt-N/root` and `attempt-N/tmp`,
+It deletes `kit/` (its links to the real tools are removed, not followed), `attempt-N/root` and `attempt-N/tmp`
+(a resumed review has `resume-*` in place of `attempt-N`, and the same rules hold),
 in a run's `tmp/` only the entries named `gate*`, `cargo` and `target`, and in `attempt-N/out/` the `.vcd` and `.fst`
 files over 1 MB, the simulator builds (`build`, `sim_build`, `obj_dir`) and the pytest scratch folders (`tmp`, `.pytest_cache`).
 It keeps `ws/`, every `*.log` file, and the records: `run.json`, `prompt.md`, `commit-message.txt`, `ESCALATION.md`,
@@ -157,6 +159,27 @@ checks are green, and use **Create a merge commit**. Do not use squash or rebase
 and your signature does not carry over. Never force-push `main`: the guard then fails, because commits are lost.
 If the merge has a conflict, resolve it in a signed commit.
 
+**To land a branch of many commits**, such as one that joins tests, factory changes and a program:
+
+- The guard judges each commit. A signature on the last commit or on the merge does not cover the ones before.
+- A commit with a line `Factory-Package: W22` stays a commit of its own. Squashed together with other files it no
+  longer counts: `./modus status` then shows the package as not landed, and `./modus gate --design` leaves out its tests
+  and scenarios and does not fail.
+
+Read every commit (`git log -p main..BRANCH`). Then sign them all. This keeps the merges, the files and the messages; only the commit
+numbers change:
+
+```bash
+git switch BRANCH
+git filter-branch --commit-filter 'git commit-tree -S "$@"' main..BRANCH
+git diff refs/original/refs/heads/BRANCH BRANCH    # must print nothing
+./modus guard --base main --head BRANCH            # must end with 0 rejected
+```
+
+To replace an old mail address in the same step, if all these commits are yours, add this before `--commit-filter`:
+`--env-filter 'export GIT_AUTHOR_EMAIL="$(git config user.email)" GIT_COMMITTER_EMAIL="$(git config user.email)"'`.
+Git keeps the old commits under `refs/original/`: do not push that. Then merge as above, and check in `./modus status` that each package of the branch is `landed`.
+
 **After you change `spec/isa.yaml` yourself**, run `./modus gen` and commit the tables that it writes. Later
 packages are blocked until these are up to date. A run of W1 brings them along.
 
@@ -179,17 +202,18 @@ G1 to G4 are decisions that only you can make. Packages that need one wait for i
 ## All commands
 
 `./modus COMMAND --help` lists the options. Exit code 0 means passed, 1 rejected, 2 could not check.
-Only `run` without `--dry-run` starts an agent.
+Four commands can start a paid session: `run` without `--dry-run`, `resume`, `improve` with `--dispatch` or `--allow`,
+and `integrate --review`.
 
 | Command | What it does |
 |---|---|
 | `./modus doctor` | Checks tools, versions, login and signing key |
 | `./modus ci-tests` | Runs the factory's tests as the GitHub job `factory` does, in four parts, in a clean clone of HEAD. Refuses with uncommitted work. It finds files that were not committed and import names that clash, such as `from test.x import` in `oracle/tests`. It shares this computer's packages and system, so it cannot find a missing package or code that works only on macOS |
-| `./modus status` | Shows every package, the gates G1 to G4 and the days left |
+| `./modus status` | Shows what waits for you, every package with its last run, the gates G1 to G4 and the days left |
 | `./modus goals` | Checks your five deliverables against evidence. `info.yaml`, `README.md` and `docs/info.md` must no longer describe the template |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
 | `./modus gate hygiene lint` | Runs gates by name on the current files |
-| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for. `--only NAME` runs one of them, `--without NAME` all but one: on GitHub the proofs are a job of their own |
+| `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for. `--only NAME` runs one of them, `--without NAME` all but one: on GitHub the proofs are a job of their own. `--only mutation` is refused: use `./modus mutate` |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
 | `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |
@@ -235,9 +259,10 @@ on with the same attempt; keep the computer awake. A session can end slightly ab
 ## Freeze and release reports
 
 Use `./modus dashboard` for local status. It reads main, local branch tips and the last saved
-run of each package. A waiting reason describes the last recorded phase. It cannot establish
-whether the process is still alive. A branch awaiting integration still needs combined checks
-and human review. The JSON report includes the base, branch, run ID and eligibility separately.
+run of each package. A run whose process is gone shows `stopped, incomplete`. A waiting
+reason describes the last recorded phase. A branch awaiting integration still needs combined checks
+and human review. Once the signed tests of a verifier run are on main, the package
+shows its own state again. The JSON report includes the base, branch, run ID and eligibility separately.
 
 After G2, builders cannot write under `src/` or change `info.yaml`. This includes configuration
 and generated includes. The commit guard requires a trusted signature on changes to these paths.
@@ -261,19 +286,22 @@ allowance. It works after the gates passed and before the reviewer started, or w
 for reviewer quota. It refuses a running owner, an ambiguous interruption during a billed call,
 old records without a checkpoint, a changed base, a changed workspace or a different tool fingerprint.
 It rebuilds the review tree from the saved workspace and checks its identity against the gated tree.
-A rejected review never creates a branch. Generation interruptions still require a new run.
+A rejected review never creates a branch. If the commit fails after an approved review, the run ends
+as `blocked` with the reason, and that review cannot be used again. Generation interruptions still require a new run.
 
 ## Combining two program branches
 
-`./modus integrate W16 W17 --preflight` checks the local acceptance records, builds an isolated
+`./modus integrate PACKAGE_A PACKAGE_B --preflight` checks the local acceptance records, builds an isolated
 combined tree and compares every assembled image and certificate. Omit `--preflight` to run
 the union of both packages' local gates, including simulation of both sets of scenarios and
 regression of earlier acceptance tests. Each rehearsal writes its inputs and results under
 `.factory/integration/<tree>/`. It rechecks main and the candidate tips before reporting success.
 
-This command needs two accepted local builder records on current main with matching branch
-trailers. Earlier records have no independently stored tip hash. Review the exact hashes in
-`inputs.json` before relying on the result. Rehearsals never merge or substitute for review.
+Both packages must show `awaiting integration` in `./modus status`: two accepted local builder
+records on current main with matching branch trailers. `run.json` stores the commit that was accepted,
+and a branch that holds another one is refused. A record from before this was stored shows
+`accepted, but its run names no commit` and is refused too: run that package again. The exact hashes
+are in `inputs.json`. Rehearsals never merge or substitute for review.
 
 Add `--review` to request a separately budgeted independent reviewer after a successful full
 integration rehearsal. A preflight cannot invoke the reviewer. The combined diff, original
@@ -303,13 +331,13 @@ start policy and always runs independently.
 | Command | Output |
 |---|---|
 | `./modus evidence` | Rebuilds every program, checks the write-up and records artifact hashes and formal task declarations in `.factory/evidence/index.json` |
-| `./modus capabilities` | Program memory, thread IDs, driven pins and minimum event slack |
+| `./modus capabilities` | Program memory, thread IDs, driven pins and minimum event slack. If a program uses data memory and its words are not known here, it says so |
 | `./modus capabilities uart onewire --json` | Static pair check with linked scenario names and declared data allocations |
 | `./modus campaign calibration` | One good design and one planted one-cycle fault |
 | `./modus campaign concurrency --seed 17` | Icarus control and concurrent 1-Wire waveform comparison |
 | `./modus campaign isolation` | UART beside stalled SPI and I2C |
 | `./modus campaign host` | All threads, waits and loading beside a running thread |
-| `./modus campaign nec` | W19 long-read regression, including before the repair lands |
+| `./modus campaign nec` | The long-read regression of W19 |
 | `./modus campaign timing` | Deadline boundaries and refusals |
 | `./modus campaign random` | Existing fixed-seed model and reference comparisons |
 | `./modus campaign reset` | Top, core and FIFO acceptance suites |
@@ -341,7 +369,7 @@ candidate access and returns a `verdict` matching the schema in `loop/review.py`
 uses package eligibility, release gates, recent CI evidence, campaign gaps and prior costs.
 Refresh CI with `./modus health`. Decisions stay under `.factory/decisions`.
 
-**Paid execution is opt-in.** After review, `./modus improve --allow W19 W15 --budget 3`
+**Paid execution is opt-in.** After review, `./modus improve --allow PACKAGE_A PACKAGE_B --budget 3`
 authorizes at most one eligible package from that list with up to three dollars of reported
-usage. `--dispatch W19` selects only W19. Both forms require an explicit budget within policy.
-Neither merges nor pushes. Resuming preserves the original ceiling.
+usage. `--dispatch PACKAGE_A` selects only that one. Both forms require an explicit budget within policy.
+Neither merges nor pushes. Any value of `accepted` for G3 or G4 except `false` or empty stops this dispatch. Resuming preserves the original ceiling.

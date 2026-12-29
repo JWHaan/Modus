@@ -1,0 +1,15 @@
+name: recorder_i2c
+package: W22  # the checks below judge only the other pins; test/more/test_recorder.py judges the words of the recorder
+testbench: test.surprise.w13_host
+program: programs/i2c.hex
+max_cycles: 215000
+plusargs:
+  tap: 1
+  host: "load programs/i2c.hex @0; load programs/recorder.hex @235; write 6 0; write 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0; write 0x16 235; write 0x17 238; write 0x14 0; tx 0 0x941 0x825 0x94B 0xC79; write 1 0xD; wait 6000; tx 0 0x941 0xA25 0x943 0x1FE 0x5FF; wait 9000; write 6 22; read 7 234; read 0x12 2; read 2 1"
+peers:
+  - {kind: i2c_target, pins: {scl: "uio[2]", sda: "uio[3]"}, config: {address: 0x50}}
+checks:
+  - id: others
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

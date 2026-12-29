@@ -1,0 +1,55 @@
+# Two devices at 1 MHz, while uart.asm echoes 8 bytes in the threads 0 and 1. No edge of the echo may move.
+# Bugs: a program that uses pins, memory or threads of the other; a thread that holds up another.
+name: w13_jtag_beside_uart
+package: W20
+testbench: test.surprise.w13_host
+program: programs/jtag.hex
+max_cycles: 154000
+plusargs:
+  tap: 1
+  host: "load programs/uart.hex @0; load; entry 2 0; write 0x14 0; write 0x15 45; write 1 7; at 70000; tx 2 0x0000; at 80116; tx 2 0x2030 0xFFFF 0xFFFF 0xFFFF; at 85160; read 0x1E 3; at 86612; tx 2 0x1009 0x002F; at 88684; read 0x1E 1; at 101368; tx 2 0x2011 0x384E 0x0001; at 104236; read 0x1E 2; at 120304; tx 2 0x3064; at 127060; tx 2 0x2011 0x0000 0x0000; at 129928; read 0x1E 2; at 150000; read 0x10 1; read 0x11 1; read 0x12 1; read 0x02 1"
+peers:
+  - {kind: uart_sender, pins: {data: "ui_in[3]"}, config: {cycles_per_bit: 521, bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13], delay_cycles: 72000}}
+  - kind: jtag_chain
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config:
+      devices:  # from TDI to TDO: the last one comes out first
+        - {ir_bits: 5, idcode: 0x1234A6B5, idcode_ir: 4, capture_ir: 21, user_ir: 2, user_bits: 16, user_value: 0x6E41}
+        - {ir_bits: 4, idcode: 0x4BA00477, idcode_ir: 14, capture_ir: 1}
+checks:
+  - id: wires
+    protocol: jtag
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config: {clock_hz: 60000000, half_period_cycles: 30}
+    settle_cycles: 70000  # the program is loaded first
+    expect:
+      sequence:
+        - {reset: 5}
+        - {dr: {bits: 48, tdi: [0xFFFF, 0xFFFF, 0xFFFF], tdo: [0x0477, 0x4BA0, 0xA6B5]}}
+        - {ir: {bits: 9, tdi: [0x002F], tdo: [0x0151]}}
+        - {dr: {bits: 17, tdi: [0x384E, 0x0001], tdo: [0xDC82, 0x0000]}}
+        - {idle: 100}
+        - {dr: {bits: 17, tdi: [0x0000, 0x0000], tdo: [0x384E, 0x0001]}}
+  - id: echo  # uart.asm in the threads 0 and 1, by test/programs/README.md. Not one edge may move
+    protocol: uart
+    pins: {data: "uo_out[4]"}
+    config: {cycles_per_bit: 521, idle_cycles: [78253, 0, 0, 0, 0, 0, 0, 0]}
+    expect: {bytes: [0x4B, 0x00, 0xFF, 0xA6, 0x55, 0x81, 0x7E, 0x13]}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x04, 0x77, 0xFF, 0x4B, 0xA0, 0xFF, 0xA6, 0xB5]}  # the first number and half of the second
+        - {miso: [0xFF, 0xFF, 0x01, 0x51]}
+        - {miso: [0xFF, 0xFF, 0xDC, 0x82, 0xFF, 0x00, 0x00]}  # a 0 of BYPASS, then 0x6E41
+        - {miso: [0xFF, 0xFF, 0x38, 0x4E, 0xFF, 0x00, 0x01]}  # 0x9C27
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT0: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT1: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]"]}
+    config: {level: 1}

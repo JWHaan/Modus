@@ -1,6 +1,7 @@
 """The loop: isolated attempts, path guard, gates, independent review, and a local branch at the end."""
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -50,6 +51,7 @@ class Outcome:
     reason: str
     run_dir: Path | None = None
     branch: str | None = None
+    commit: str | None = None  # what the branch held when it was made
 
 
 @dataclass
@@ -74,6 +76,7 @@ class Record:
     phase: str = "starting"
     checkpoint: str = ""
     budget_cap: float | None = None
+    commit: str | None = None  # made from exactly what the gates and the reviewer passed
 
 
 class Engine:
@@ -206,9 +209,7 @@ class Engine:
             record.status, record.reason = BLOCKED, "interrupted"
             _save(run_dir, record)
             raise
-        record.status, record.reason, record.branch = outcome.status, outcome.reason, outcome.branch
-        _save(run_dir, record)
-        return outcome
+        return _close(run_dir, record, outcome)
 
     def resume(self, run_id: str) -> Outcome:
         """Recheck the original workspace, then request independent review of the exact checked tree."""
@@ -258,21 +259,21 @@ class Engine:
                 _save(directory, record)
                 try:
                     review = self._review(package, plan, diff, gates, root, attempt, record)
+                    record.checkpoint = ""
+                    record.gates = [g.to_dict() for g in [guard, *gates, review]]
+                    record.phase = "reviewed"
+                    _save(directory, record)
+                    if review.ok:
+                        outcome = self._finish(package, plan, diff, directory, record)
+                    else:
+                        outcome = Outcome(REJECTED if review.status == FAIL else BLOCKED, "review did not pass", directory)
+                except (ToolError, OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as exc:
+                    outcome = Outcome(BLOCKED, f"{type(exc).__name__}: {exc}", directory)
                 except BaseException:
-                    record.status = BLOCKED
+                    record.status, record.reason = BLOCKED, "interrupted"
                     _save(directory, record)
                     raise
-                record.checkpoint = ""
-                record.gates = [g.to_dict() for g in [guard, *gates, review]]
-                record.phase = "reviewed"
-                _save(directory, record)
-                if review.ok:
-                    outcome = self._finish(package, plan, diff, directory, record)
-                else:
-                    outcome = Outcome(REJECTED if review.status == FAIL else BLOCKED, "review did not pass", directory)
-                record.status, record.reason, record.branch = outcome.status, outcome.reason, outcome.branch
-                _save(directory, record)
-                return outcome
+                return _close(directory, record, outcome)
         except (ToolError, OSError, ValueError, TypeError, KeyError) as exc:
             return Outcome(BLOCKED, str(exc), directory)
 
@@ -464,13 +465,17 @@ class Engine:
         message.write_text(self._commit_message(package, plan, record))
         commit = git(self.repo, "commit-tree", tree, "-p", record.base, "-F", message).strip()
         branch = f"factory/{package['id']}-{record.run_id}"
+        moved = self.project.commit() != record.base
+        # On disk before the branch exists: if the last save fails, run.json still names the branch and does not say running.
+        record.status, record.reason, record.branch, record.commit = BLOCKED, "stopped while it recorded its result", branch, commit
+        _save(run_dir, record)
         git(self.repo, "update-ref", f"refs/heads/{branch}", commit, "0" * 40)
         if plan.role == VERIFIER:
-            return Outcome(NEEDS_HUMAN, "tests and proofs wait for Han's review and signed commit", run_dir, branch)
+            return Outcome(NEEDS_HUMAN, "tests and proofs wait for Han's review and signed commit", run_dir, branch, commit)
         reason = "all local gates and the independent review passed"
-        if self.project.commit() != record.base:
+        if moved:
             reason += f". {MAIN} has moved since this run began, so merge it in and let CI judge the result before landing"
-        return Outcome(ACCEPTED, reason, run_dir, branch)
+        return Outcome(ACCEPTED, reason, run_dir, branch, commit)
 
     def _commit_message(self, package: dict, plan: Plan, record: Record) -> str:
         what = "Tests for" if plan.writes_tests_for_builder else "Implement"
@@ -520,6 +525,20 @@ def _save(run_dir: Path, record: Record) -> None:
     draft = run_dir / "run.json.new"
     draft.write_text(json.dumps(record.__dict__, indent=1) + "\n")
     draft.replace(run_dir / "run.json")
+
+
+def _close(run_dir: Path, record: Record, outcome: Outcome) -> Outcome:
+    """Record how the run ended. A result that cannot be recorded counts as blocked, and its branch is still named."""
+    record.status, record.reason, record.branch, record.commit = outcome.status, outcome.reason, outcome.branch, outcome.commit
+    try:
+        _save(run_dir, record)
+        return outcome
+    except OSError as exc:
+        reason = f"the run ended as {outcome.status} ({outcome.reason}), but run.json could not be written: {exc}"
+    record.status, record.reason = BLOCKED, reason
+    with contextlib.suppress(OSError):  # the cause may have been short; if not, the record from before the branch stays
+        _save(run_dir, record)
+    return Outcome(BLOCKED, reason, run_dir, outcome.branch, outcome.commit)
 
 
 def _new_run_dir(runs: Path) -> Path:

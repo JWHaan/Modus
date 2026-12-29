@@ -1,0 +1,37 @@
+# Ones in long rows, in the data, across the check bits, and right before the end of the packet.
+# Bugs: a count of ones that stops at a word, a byte or a field; no stuffed bit before the end; a stuffed bit that goes into the check bits.
+name: w13_usb_stuffing
+package: W21
+testbench: test.surprise.w13_host
+program: programs/usb.hex
+max_cycles: 80008
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x400B 0xFFFF 0xFFFF 0xFFFF 0xFFFF; at 56680; read 0x1E 1; at 57364; tx 2 0x1003 0x3802; at 63276; read 0x1E 1; at 63960; tx 2 0x200B 0xFC00 0xFD7E; at 70128; read 0x1E 1; at 70812; tx 2 0x0B09 0x07FE; at 76724; read 0x1E 1; at 77408; read 0x12 1; read 0x02 1"
+checks:
+  - id: wires
+    protocol: usb
+    pins: {dp: "uio[4]", dm: "uio[5]"}
+    config: {clock_hz: 60000000, bit_cycles: 40}
+    expect:
+      packets:
+        - {data: {pid: data1, bytes: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]}}
+        - {data: {pid: data0, bytes: [0x02, 0x38]}}
+        - {data: {pid: data1, bytes: [0x00, 0xFC, 0x7E, 0xFD]}}
+        - {token: {pid: in, address: 126, endpoint: 15}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # the check bits end in six ones
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

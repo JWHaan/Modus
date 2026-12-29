@@ -345,3 +345,62 @@ def test_verifier_reaches_only_its_own_protected_paths(tmp_path: Path) -> None:
     assert judge(tmp_path, "test/asm/test_a.py", "formal/p.sv", verifier=True).ok
     for path in ("test/other/test_a.py", "oracle/b.py", "src/new.v", "test/asm/.gitattributes", "formal/.git/config"):
         assert not judge(tmp_path, path, verifier=True).ok, path
+
+
+def freeze_rtl(repo: Path, key: Path) -> str:
+    gates = yaml.safe_load((repo / "factory/human_gates.yaml").read_text())
+    gates["G2"]["accepted"] = True
+    write(repo, "factory/human_gates.yaml", yaml.safe_dump(gates))
+    return signed(repo, key, "Freeze")
+
+
+def merge(repo: Path, *options: str) -> str:
+    git(repo, *options, "merge", "-q", "--no-ff", "-m", "Merge the side branch", "side")
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("path", ["src/top.v", "info.yaml"])
+@pytest.mark.parametrize("side_is_first", [False, True])
+def test_a_merge_cannot_carry_older_rtl_past_the_freeze(repo: Path, base: str, han: Path, side_is_first: bool, path: str) -> None:
+    """The freeze and the side branch arrive in one push. The side branch does not contain the freeze."""
+    rules = yaml.safe_load((repo / "factory/packages.yaml").read_text())
+    rules["packages"]["P2"]["writes"].append("info.yaml")  # as in the real file: only the freeze protects it
+    write(repo, "factory/packages.yaml", yaml.safe_dump(rules))
+    base = commit(repo)
+    git(repo, "switch", "-qc", "side")
+    write(repo, path, "changed\n")
+    commit(repo)
+    git(repo, "switch", "-q", "main")
+    freeze_rtl(repo, han)
+    if side_is_first:
+        git(repo, "branch", "-qm", "side", "older")
+        git(repo, "branch", "-qm", "main", "side")
+        git(repo, "switch", "-q", "older")
+    head = merge(repo)
+    (report,) = [r for r in check_commits(repo, base, head) if not r.ok]
+    assert report.commit == head and report.protected == [path]
+    options = ("-c", "gpg.format=ssh", "-c", f"user.signingKey={han}")
+    git(repo, *options, "commit", "-q", "--amend", "--no-edit", "-S")
+    assert ok(repo, base)
+
+
+def test_a_merge_of_other_work_with_the_freeze_needs_no_signature(repo: Path, base: str, han: Path) -> None:
+    git(repo, "switch", "-qc", "side")
+    write(repo, "tools/a.py", "new\n")
+    commit(repo)
+    git(repo, "switch", "-q", "main")
+    freeze_rtl(repo, han)
+    assert ok(repo, base, merge(repo))
+
+
+def test_signed_rtl_after_the_freeze_may_be_merged_as_before(repo: Path, base: str, han: Path) -> None:
+    """Both parents contain the freeze, so every commit was checked and a clean merge changes nothing."""
+    frozen = freeze_rtl(repo, han)
+    git(repo, "switch", "-qc", "side")
+    write(repo, "src/top.v", "module top; wire x; endmodule\n")
+    signed(repo, han)
+    git(repo, "switch", "-q", "main")
+    write(repo, "tools/a.py", "new\n")
+    commit(repo)
+    head = merge(repo)
+    assert ok(repo, base, head) and ok(repo, frozen, head)

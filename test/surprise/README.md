@@ -6,7 +6,7 @@ them with the tests. Times are cycles of `clk` at 60 MHz.
 
 ## All programs
 
-- **Which package writes which program:** W13 wrote `onewire.asm`, `swd.asm` and `dali.asm`. W16 writes `nec.asm` and `mdio.asm`, W17 `mil1553.asm`, W18 `can_send.asm` and `can_receive.asm`. Write only those of your package and do not change the others.
+- **Which package writes which program:** W13 wrote `onewire.asm`, `swd.asm` and `dali.asm`. W16 writes `nec.asm` and `mdio.asm`, W17 `mil1553.asm`, W18 `can_send.asm` and `can_receive.asm`, W20 `jtag.asm` and `ps2.asm`, W21 `usb.asm`. Write only those of your package and do not change the others.
   `nec_send.asm` is in reserve: do not write it, the tests refuse it while its scenarios wait.
 - `programs/onewire.asm`, `swd.asm` and `dali.asm`, and those in reserve if they are chosen later, each with its `.hex` and `.cert.json`, built with `modus-asm build` like those of W12.
 - Each has `.org 85` and **one entry, for thread 2**, at most 171 words, and uses no data memory. So each can run beside `uart.asm` (85 words, threads 0 and 1), without any change.
@@ -29,6 +29,12 @@ them with the tests. Times are cycles of `clk` at 60 MHz.
 Their words, pins and times are in [mdio.md](mdio.md), [mil1553.md](mil1553.md) and [can.md](can.md). The programs are `mdio.asm`, `mil1553.asm`, `can_send.asm` and `can_receive.asm`; "All programs" above holds for them too,
 except for two points. None of their times is slowed or divided (largest speedup 1), so no `LDW ... in` is asked for. And for `can_send.asm` the host writes all words of one frame in one write, up to 6, which is more than
 the 4 that `TX` holds ([can.md](can.md) says how soon the program must take them). Their 42 scenarios are in `test/scenarios/`.
+
+## JTAG, PS/2 and low-speed USB
+
+Their words, pins and times are in [jtag.md](jtag.md), [ps2.md](ps2.md) and [usb.md](usb.md). The programs are `jtag.asm` and `ps2.asm` (W20) and `usb.asm` (W21); "All programs" above holds for them too, except for two points.
+`usb.asm` has largest speedup 1, so no `LDW ... in` is asked for, and the host writes all words of one packet in one write, up to 5. `usb.asm` **sends packets; it is no USB device**. Their 30 scenarios are in `test/scenarios/`.
+Their sheets were written from general knowledge and then compared with public documents. They name the documents, where these disagree, and what nobody has compared.
 
 ## `onewire.asm`
 
@@ -140,7 +146,7 @@ The word 1 and then two data words, packed as above, send a frame; the word 2 se
 | Folder | Scenarios | Who runs them |
 |---|---|---|
 | `test/surprise/scenarios/` | 3, those of `nec_send.asm` in reserve | nobody, until they are moved |
-| `test/scenarios/` | 29 of W13: 10 of 1-Wire, 11 of SWD, 8 of DALI. 22 of W16: 11 of NEC, 11 of MDIO. 15 of W17, MIL-STD-1553. 16 of W18: 7 of `can_send.asm`, 9 of `can_receive.asm` | the `sim` gate |
+| `test/scenarios/` | 29 of W13: 10 of 1-Wire, 11 of SWD, 8 of DALI. 22 of W16: 11 of NEC, 11 of MDIO. 15 of W17, MIL-STD-1553. 16 of W18: 7 of `can_send.asm`, 9 of `can_receive.asm`. 24 of W20: 11 of JTAG, 13 of PS/2. 6 of W21, USB | the `sim` gate |
 | `test/surprise/slow/` | 3 at the real speed of DALI and NEC, 0.9 to 2.3 million cycles each | a person: `nice .venv/bin/python test/surprise/run_slow.py` |
 
 **Those in reserve wait outside `test/scenarios/`** because a scenario there needs its program at once. `./modus goals`, and `./modus gate sim` without a package, run every scenario in that folder and stop with
@@ -155,6 +161,7 @@ would leave them out until W13 has landed.) No check is changed for this, and no
     git mv test/surprise/scenarios/w13_nec_send_*.yaml test/scenarios/
 
 From this commit until W16, W17 and W18 have landed `./modus goals` shows "programs" as open. That is true: scenarios wait for programs. `./modus gate --design` leaves out the scenarios of a package that has not landed.
+The same holds again until W20 and W21 have landed. Their tests in `test/more/` fail until then too, and run only for these two packages and once they have landed.
 **A package that is dropped must have its scenarios moved back**, or the entry cannot pass `./modus goals`.
 
 **The slow ones** are in no gate: together they have 4.4 million cycles, and each would run six times at every commit. The longest needs about 3 minutes in Icarus on the laptop, and the gate stops a simulation after 5, so on a slower
@@ -162,4 +169,4 @@ machine it may fail for its time alone. No gate reminds of them, only this file.
 SWD have scenarios at real speed among the others.
 
 **Time in the `sim` gate**, which runs each scenario six times. The scenarios of W7, W12 and W13 have 6.0 million cycles together and take 3.5 minutes on the owner's laptop. Those of W16 to W18 have 6.9 million more, so
-expect 4 minutes more there, and more on GitHub, where the job `gates` has 90 minutes for everything.
+expect 4 minutes more there, and more on GitHub, where each part of the job `gates` except the proofs has 180 minutes.

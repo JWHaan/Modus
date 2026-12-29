@@ -119,6 +119,13 @@ def test_design_gates_in_two_parts_leave_nothing_out(here: Path, monkeypatch: py
     assert cli.main(["gate", "--design", "--only", "formal"]) == 0 and len(seen) == 2  # no landed package asks for it
 
 
+@pytest.mark.parametrize(("name", "command"), [("mutation", "./modus mutate"), ("gds_check", "./modus gds-check")])
+def test_design_does_not_pass_a_gate_that_it_never_runs(here: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, name: str, command: str) -> None:
+    seen = gates_return(monkeypatch)
+    assert cli.main(["gate", "--design", "--only", name]) == 2 and seen == []
+    assert command in capsys.readouterr().err
+
+
 def test_guard_exit_codes(here: Path) -> None:
     write(here, "tools/a.py", "new\n")
     commit(here)
@@ -217,6 +224,17 @@ def test_run_asks_for_a_signature_only_when_one_is_needed(
     monkeypatch.setattr(engine.Engine, "run", lambda *a: engine.Outcome(status, "why", here, f"factory/{package}-x"))
     assert cli.main(["run", package]) == (2 if signature else 0)
     assert ("commit --amend" in capsys.readouterr().out) is signature
+
+
+@pytest.mark.parametrize(("status", "pushes"), [("accepted", 1), ("needs_human", 1), ("blocked", 0)])
+def test_a_blocked_run_is_not_pushed_even_if_it_names_a_branch(here: Path, monkeypatch: pytest.MonkeyPatch, status: str, pushes: int) -> None:
+    """A run whose last record could not be written is blocked, although its branch exists."""
+    write(here, "commit-message.txt", "Title\n\nBody\n")
+    pushed = []
+    monkeypatch.setattr(engine.Engine, "run", lambda *a: engine.Outcome(status, "why", here, "factory/P1-x"))
+    monkeypatch.setattr(engine, "push", lambda *a: pushed.append(a) or "url")
+    cli.main(["run", "P1", "--push"])
+    assert len(pushed) == pushes
 
 
 def test_launcher_runs_its_own_factory_from_anywhere(tmp_path: Path) -> None:

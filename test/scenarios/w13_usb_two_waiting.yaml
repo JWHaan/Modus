@@ -1,0 +1,40 @@
+# The next packet waits in TX when the first one ends: a token and its data, as a host sends them.
+# Bugs: less than two bit times between two packets; words of the next packet in this one.
+name: w13_usb_two_waiting
+package: W21
+testbench: test.surprise.w13_host
+program: programs/usb.hex
+max_cycles: 85528
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x0B01 0x0085 0x1003 0xC355; at 57724; read 0x1E 2; at 58792; tx 2 0x0B0D 0x0009; at 64704; read 0x1E 1; at 65388; tx 2 0x4003 0x0900 0x0001 0x0000 0x0000; at 72068; read 0x1E 1; at 72752; tx 2 0x0002 0x000A 0x0B09 0x0103; at 81476; read 0x1E 3; at 82928; read 0x12 1; read 0x02 1"
+checks:
+  - id: wires
+    protocol: usb
+    pins: {dp: "uio[4]", dm: "uio[5]"}
+    config: {clock_hz: 60000000, bit_cycles: 40}
+    expect:
+      packets:
+        - {token: {pid: out, address: 5, endpoint: 1}}
+        - {data: {pid: data0, bytes: [0x55, 0xC3]}}
+        - {token: {pid: setup, address: 9, endpoint: 0}}
+        - {data: {pid: data0, bytes: [0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]}}
+        - {handshake: ack}
+        - {handshake: nak}
+        - {token: {pid: in, address: 3, endpoint: 2}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0x02]}  # one for each packet
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # these two have 7 words together, so the host waits for the first result
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0x02, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

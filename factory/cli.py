@@ -16,8 +16,8 @@ from factory.result import FAIL, GateResult, verdict
 
 PASSED, REJECTED, UNDECIDED = 0, 1, 2
 
-# Gates that need more than the design itself: a mutation run has its own command, GDS its own file.
-_NOT_PER_DESIGN = ("mutation", "gds_check")
+# Gates that need more than the design itself, with the command that runs each.
+_NOT_PER_DESIGN = {"mutation": "./modus mutate", "gds_check": "./modus gds-check FILE"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -156,7 +156,7 @@ def _report(args: argparse.Namespace) -> int:
                 blockers.append("HEAD differs from main")
             if not data["freeze"].get("signed") or data["freeze"].get("drift"):
                 blockers.append("G2 baseline missing, unsigned or changed")
-            blockers.extend(f"{name} still open" for name, gate in project.human_gates.items() if not gate["accepted"])
+            blockers.extend(f"{name} still open" for name, gate in project.human_gates.items() if gate.get("accepted") is not True)
             if data["protected_changes"]:
                 blockers.append("protected changes pending")
         data["blockers"] = blockers
@@ -278,7 +278,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"branch: {outcome.branch}\nreview: git show {outcome.branch}")
         if outcome.status == engine.NEEDS_HUMAN:
             print(f"to accept it, sign it yourself: {engine.sign_command(outcome.branch)}")
-        if args.push:
+        if args.push and outcome.status != engine.BLOCKED:
             title = f"{args.package}: {loop.project.package(args.package)['title']}"
             print(engine.push(env.REPO, outcome.branch, title, _pull_request_text(outcome)))
     return {engine.ACCEPTED: PASSED, engine.REJECTED: REJECTED}.get(outcome.status, UNDECIDED)
@@ -315,6 +315,8 @@ def _gate(args: argparse.Namespace) -> int:
     if args.design:
         if names:
             raise ValueError("--design chooses the gates itself; leave out names and --package")
+        if command := _NOT_PER_DESIGN.get(args.only):
+            raise ValueError(f"--design leaves out the gate {args.only}, so nothing would be tested; run {command} instead")
         names, package = _design_gates(project)
         if unknown := project.unlanded_source(project.commit("HEAD")):
             print(f"No landed package accounts for {', '.join(unknown[:8])}, so nothing has judged this design.")

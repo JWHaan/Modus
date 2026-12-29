@@ -46,3 +46,21 @@ def test_documentation_only_change_keeps_program_result(repo, monkeypatch):
     assert check() == "ran"
     write(repo, "programs/a.hex", "0000")
     assert check() == "ran"
+
+
+def test_a_result_is_not_stored_if_its_inputs_changed_meanwhile(repo, monkeypatch):
+    monkeypatch.setattr(env, "STATE", repo / ".factory")
+    monkeypatch.setattr(cache.checkpoint, "tools", lambda: "v1")
+    before = (repo / "tools/a.py").read_text()
+
+    def run(name, ctx):
+        write(repo, "tools/a.py", "changed while the gate ran")
+        return GateResult(name, "pass")
+
+    monkeypatch.setattr(gates, "run_gate", run)
+    with pytest.raises(env.ToolError, match="inputs changed"):
+        cache.verify(repo, "programs", None, {}, "reuse")
+    assert not list((env.STATE / "local-verify").glob("*.json"))
+    write(repo, "tools/a.py", before)
+    monkeypatch.setattr(gates, "run_gate", lambda name, ctx: GateResult(name, "pass"))
+    assert cache.verify(repo, "programs", None, {}, "reuse")[0] == "ran"

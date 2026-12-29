@@ -1,0 +1,45 @@
+# TDO moves 14 cycles after the falling edge, 1 before the rising one, at 2 MHz, and has the wrong level until then.
+# Bug: a look at TDO before the rising edge.
+name: w13_jtag_late_device
+package: W20
+testbench: test.surprise.w13_host
+program: programs/jtag.hex
+max_cycles: 61904
+plusargs:
+  tap: 1
+  host: "speed 2; load; entry 2 0; write 1 4; at 50000; tx 2 0x0000; at 50936; tx 2 0x2020 0xC9F1 0x35A6; at 53564; read 0x1E 2; at 54632; tx 2 0x1004 0x000F; at 56104; read 0x1E 1; at 56788; tx 2 0x2010 0x9A35; at 58620; read 0x1E 1; at 59304; read 0x12 1; read 0x02 1"
+peers:
+  - kind: jtag_chain
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config:
+      devices:  # from TDI to TDO: the last one comes out first
+        - {ir_bits: 4, idcode: 0x4BA00477, idcode_ir: 14, capture_ir: 1}
+      delay_cycles: 14
+      hold_cycles: 1
+checks:
+  - id: wires
+    protocol: jtag
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config: {clock_hz: 60000000, half_period_cycles: 15}
+    settle_cycles: 50000  # the program is loaded first
+    expect:
+      sequence:
+        - {reset: 5}
+        - {dr: {bits: 32, tdi: [0xC9F1, 0x35A6], tdo: [0x0477, 0x4BA0]}}
+        - {ir: {bits: 4, tdi: [0x000F], tdo: [0x0001]}}
+        - {dr: {bits: 16, tdi: [0x9A35], tdo: [0x346A]}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x04, 0x77, 0xFF, 0x4B, 0xA0]}  # the IDCODE
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}
+        - {miso: [0xFF, 0xFF, 0x34, 0x6A]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]"]}
+    config: {level: 1}

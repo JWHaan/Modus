@@ -12,7 +12,8 @@ from factory.loop.workspace import git
 FINISHED = ("accepted", "needs_human")  # the only statuses whose run may be cleaned
 DUMP_BYTES = 1_000_000  # a waveform this large or smaller is kept
 RUN_TMP = ("cargo", "target")  # in a run's tmp/: these and every gate* entry go; the agent's own files stay
-ATTEMPT_DIRS = ("root", "tmp")  # in attempt-N: the judged tree and scratch
+ATTEMPTS = ("attempt-", "resume-")  # a resumed review has a folder of its own, with the same contents
+ATTEMPT_DIRS = ("root", "tmp")  # in each of these: the judged tree and scratch
 OUT_DIRS = ("build", "sim_build", "obj_dir", "tmp", ".pytest_cache")  # simulator builds and pytest scratch in out/
 DUMPS = (".vcd", ".fst")
 RECORDS = {  # small files that tell what a run did; they stay wherever they are
@@ -87,7 +88,7 @@ def _plan(run: Path) -> list[tuple[Path, list[Path]]]:
     """Each folder or dump that goes, with the files under it that go."""
     roots = [run / KIT, *_run_tmp(run / "tmp")]
     for attempt in sorted(run.iterdir()):
-        if attempt.name.startswith("attempt-") and _real_dir(attempt):
+        if attempt.name.startswith(ATTEMPTS) and _real_dir(attempt):
             roots += [attempt / name for name in ATTEMPT_DIRS]
             if _real_dir(attempt / "out"):
                 roots += _out_roots(attempt / "out")

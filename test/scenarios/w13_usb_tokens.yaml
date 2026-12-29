@@ -1,0 +1,41 @@
+# Tokens with 7 bits of address, 4 bits of endpoint and the CRC5 that the chip works out.
+# Bugs: the CRC5, its start, its inversion or its order; a payload that is cut at 8 bits.
+name: w13_usb_tokens
+package: W21
+testbench: test.surprise.w13_host
+program: programs/usb.hex
+max_cycles: 92176
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x0B0D 0x0000; at 55912; read 0x1E 1; at 56596; tx 2 0x0B09 0x0715; at 62508; read 0x1E 1; at 63192; tx 2 0x0B01 0x053A; at 69104; read 0x1E 1; at 69788; tx 2 0x0B09 0x0270; at 75700; read 0x1E 1; at 76384; tx 2 0x0B0D 0x07FF; at 82296; read 0x1E 1; at 82980; tx 2 0x0B01 0x0001; at 88892; read 0x1E 1; at 89576; read 0x12 1; read 0x02 1"
+checks:
+  - id: wires
+    protocol: usb
+    pins: {dp: "uio[4]", dm: "uio[5]"}
+    config: {clock_hz: 60000000, bit_cycles: 40}
+    expect:
+      packets:
+        - {token: {pid: setup, address: 0, endpoint: 0}}
+        - {token: {pid: in, address: 21, endpoint: 14}}
+        - {token: {pid: out, address: 58, endpoint: 10}}
+        - {token: {pid: in, address: 112, endpoint: 4}}
+        - {token: {pid: setup, address: 127, endpoint: 15}}
+        - {token: {pid: out, address: 1, endpoint: 0}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # D+ = 0 and D- = 1 in the last J
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

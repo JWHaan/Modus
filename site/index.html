@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; worker-src blob:; img-src data:">
+<title>Modus: reprogram the chip, watch the pins</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<div class="intro">
+  <h1>Can a chip learn a protocol after its design is frozen?</h1>
+  <p class="lead">In simulation, yes, for these programs. Modus is a chip design with no UART block, no CAN block, no block for any protocol. A protocol is a small program in its memory. A timed instruction names the clock cycle of its pin change, and the assembler refuses a program that could miss it. <span id="count"></span> Watch one simulated chip get three programs, one after the other, without a reset.</p>
+  <p class="go">
+    <button id="tour" class="main" type="button">Load UART, then CAN, then MIL-STD-1553</button>
+    <button id="finish" type="button" disabled>Skip to the end</button>
+  </p>
+  <p class="honest"><strong>A simulation.</strong> Your browser runs a copy of the project's reference model, cycle by cycle, as you watch. No chip has been made, and there is no FPGA run. The devices on the other side of the wires are simulated too. <a href="https://github.com/JWHaan/Modus">Source, proofs and tests on GitHub</a></p>
+</div>
+<section class="choose" aria-labelledby="h-choose">
+  <h2 id="h-choose">Or load any one into the running chip</h2>
+  <div id="protocols" class="buttons"></div>
+  <p class="line">
+    <label for="text">Text that goes to the UART</label>
+    <input id="text" maxlength="16" size="16" autocomplete="off" spellcheck="false">
+    <button id="reset" type="button">Switch the chip off and on</button>
+  </p>
+</section>
+</header>
+
+<main>
+<section aria-labelledby="h-memory" class="memory">
+  <div class="head">
+    <h2 id="h-memory">The program memory over time</h2>
+    <p id="state" role="status">The chip is empty.</p>
+  </div>
+  <p class="hint">Time runs from left to right, the 256 words from top to bottom. A block is a program, from its load until another one takes its place.</p>
+  <canvas id="memory" role="img" aria-label="Program memory over time. The steps below say the same in words."></canvas>
+  <ol id="steps" class="steps"></ol>
+  <p id="note" class="note"></p>
+  <p id="error" class="error" role="alert" hidden></p>
+  <ul class="terms">
+    <li><b>Thread</b>: one of the four instruction streams that run side by side in the chip. The programs here use one or two of them.</li>
+    <li><b>Spare</b>: how many cycles later a timed instruction could start and still act in its cycle.</li>
+    <li><b>Host link</b>: four wires on which another computer, the host, loads programs and exchanges data while the chip runs.</li>
+  </ul>
+</section>
+
+<div class="desk">
+<section class="pins" aria-labelledby="h-pins">
+  <div class="head">
+    <h2 id="h-pins">The pins</h2>
+    <p id="where" class="where"></p>
+  </div>
+  <div class="tools" role="group" aria-label="Time">
+    <button id="play" type="button" disabled>Play</button>
+    <label>Speed <select id="speed"></select></label>
+    <button id="out" type="button" aria-label="Zoom out">−</button>
+    <button id="in" type="button" aria-label="Zoom in">+</button>
+    <button id="all" type="button">Whole run</button>
+    <button id="back" type="button" aria-label="Cursor back by one cycle">◂ 1 cycle</button>
+    <button id="forth" type="button" aria-label="Cursor forward by one cycle">1 cycle ▸</button>
+  </div>
+  <canvas id="waves" tabindex="0" role="application" aria-roledescription="waveforms" aria-label="Waveforms of the pins. Left and right move the cursor, with Shift by one cycle. Plus and minus zoom. Page Up and Page Down move the view. Space plays and stops. The list below says in words what the pins carry."></canvas>
+  <p class="key"><span class="k t0">thread 0 drives</span><span class="k t1">thread 1 drives</span><span class="k t2">thread 2 drives</span><span class="k t3">thread 3 drives</span><span class="k outside">another device drives, or nobody</span></p>
+  <p class="hint">Drag to move. Pinch, or scroll with Ctrl or ⌘, to zoom. Click to set the cursor: the program shows what each thread does in that cycle.</p>
+  <h3 id="h-words">In plain words</h3>
+  <p class="hint">The lines about a bus are decoded from the pins above, not taken from the program. The lines about the host are the frames of the simulated host link; above you see only its select pin, HCS_N. Choose a line to see when it happened.</p>
+  <ol id="words" class="words" tabindex="0" aria-labelledby="h-words"></ol>
+</section>
+
+<section class="program" aria-labelledby="h-program">
+  <div class="head">
+    <h2 id="h-program">The program</h2>
+    <div id="tabs" class="buttons" role="group" aria-label="Program to show"></div>
+  </div>
+  <p id="file" class="note"></p>
+  <ul id="threads" class="threads"></ul>
+  <div id="source" class="source" tabindex="0" role="region" aria-label="Program source"></div>
+  <h3>Its timing certificate</h3>
+  <p id="cert-about" class="note"></p>
+  <div class="scroll" tabindex="0" role="region" aria-label="Timing certificate"><table id="cert"></table></div>
+</section>
+</div>
+
+<section class="change" aria-labelledby="h-change">
+  <h2 id="h-change">Change the program</h2>
+  <p>This is the project's own assembler, built for the browser. It accepts a program only if no timed instruction can come late. Take a prepared change, or write your own.</p>
+  <div id="changes" class="buttons"></div>
+  <p id="change-about" class="note"></p>
+  <div class="editor">
+    <pre id="numbers" aria-hidden="true"></pre>
+    <textarea id="edit" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Program to assemble"></textarea>
+  </div>
+  <p class="go">
+    <button id="assemble" class="main" type="button">Assemble</button>
+    <button id="load" type="button" hidden>Load it into the running chip</button>
+  </p>
+  <div id="answer" class="answer" role="status"></div>
+</section>
+
+<section class="limits" aria-labelledby="h-limits">
+  <h2 id="h-limits">What this shows, and what it does not</h2>
+  <ul id="facts"></ul>
+  <details>
+    <summary>Where the numbers come from</summary>
+    <p>Every number on this page is computed by the simulation, or stands in one of these files of the repository.</p>
+    <ul id="sources"></ul>
+  </details>
+  <p class="note">The assembler on this page contains parts of the Rust standard library: <a href="gen/rust-licences.txt">copyright and licences</a>.</p>
+</section>
+</main>
+<noscript><p>This page needs JavaScript: it runs the simulation in your browser.</p></noscript>
+
+<script src="gen/isa.js"></script><script src="gen/programs.js"></script><script src="gen/episodes.js"></script><script src="gen/facts.js"></script><script src="gen/assembler.js"></script>
+<script src="js/chip.js"></script><script src="js/link.js"></script><script src="js/devices.js"></script><script src="js/bench.js"></script><script src="js/decoders.js"></script><script src="js/assembler.js"></script><script src="js/session.js"></script>
+<script src="js/view.js"></script><script src="js/app.js"></script>
+</body>
+</html>

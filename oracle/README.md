@@ -17,10 +17,11 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `uart.py`, `spi.py`, `i2c.py`, `quiet.py` | One checker each |
 | `onewire.py`, `swd.py`, `dali.py`, `nec.py` | The same for the surprise protocols (W13), written from the sheets in `test/surprise/sheets/` |
 | `mdio.py`, `mil1553.py`, `can.py` | The same for MDIO, MIL-STD-1553 and CAN |
-| `limits.py` | Limits of a sheet in clock cycles, for these seven |
+| `jtag.py`, `ps2.py`, `usb.py` | The same for a JTAG controller, a PS/2 device and a sender of low-speed USB packets |
+| `limits.py` | Limits of a sheet in clock cycles, for the surprise protocols whose sheet gives times |
 | `judge.py`, `__main__.py` | Scenario to findings; command line |
 | `peers.py` | cocotb bus partners that stimulate the design. They never judge |
-| `devices.py`, `mdio_device.py`, `mil1553_device.py`, `can_device.py` | The peers of the surprise protocols. They need no simulator, so tests can also run them in plain Python |
+| `devices.py`, `mdio_device.py`, `mil1553_device.py`, `can_device.py`, `jtag_device.py`, `ps2_device.py` | The peers of the surprise protocols. They need no simulator, so tests can also run them in plain Python |
 | `wavegen.py` | Reference waveforms, clean or with a named defect. Shares no code with the checkers |
 
 ## Rules
@@ -98,6 +99,9 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
   **Not checked**: when the design looks at a line (devices at the limits show it, through the words that the host reads); 1-Wire: a 1 that rises
   only just before 15 us counts as a 1; SWD: when the target changes SWDIO, apart from the cycle of the rising edge; DALI: the bus must follow TX
   with the same delay for both edges, and with `judge_device: false` low pulses of up to 100 us are dropped inside an answer too.
+- `jtag`: TCK may stay low for longer only before an operation, before each sixteenth bit of a scan and after its last bit. **Not checked**: TDI while no register is shifted, apart from when it moves; TDO away from the rising edge. With `settle_cycles`, TCK, TMS and TDI must be taken over in one change, each at its idle level.
+- `ps2`: who pulls a line counts, not only its level. A bit of the host counts from 1 us after the rising edge on; until then DATA may move. The 15 ms for the answer to a request count from when the host pulled CLK low, also if the host then gives up. If the host pulls CLK 0 to 11 cycles before the start bit of the design, that is no fault: the frame counts as stopped, with 0 clocks. **Not checked**: rise times, and what DATA does in the first 100 us of a stop, apart from more than one clock.
+- `usb`: the bit rate may be 1.5 percent off, but only 0.05 percent if a token is expected, because only a host sends tokens. The same limit holds for the recorded clock, as an average over the run; a single period may be 0.1 percent off. It judges what the design drives, not the pads, because the bench has no resistors of a USB. It judges a sender: nothing here shows a USB device.
 - An expectation that is empty, or a key that is unknown, cannot be judged (exit code 2).
 
 ## Finding codes
@@ -170,6 +174,21 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `CAN_BIT_TIME`, `CAN_EXACT`, `CAN_ARBITRATION` | An edge off its time; TX dominant after lost arbitration |
 | `CAN_ACK_MISSING`, `CAN_ACK_FORBIDDEN`, `CAN_ACK_EARLY`, `CAN_ACK_LATE`, `CAN_ACK_SHORT`, `CAN_ACK_LONG` | The ACK of a receiver is missing, forbidden or off its time |
 | `CAN_OUTCOME`, `CAN_FRAME`, `CAN_MISSING_FRAME`, `CAN_EXTRA`, `CAN_TRUNCATED` | The bus shows another outcome or frame than expected; too few, too many, or the trace ends too early |
+| `JTAG_READY` | The design does not take TCK, TMS and TDI over in the same cycle, or one of them not at its idle level |
+| `JTAG_IDLE_LEVEL`, `JTAG_CLOCK`, `JTAG_DATA_EDGE` | TCK is not 0, or TMS or TDI not 1, before the first clock; a half of the clock is off, or it rests where it may not; TMS or TDI moves while TCK is high, too late, or twice |
+| `JTAG_TMS`, `JTAG_TDI`, `JTAG_TDO`, `JTAG_TDO_SETUP` | A wrong level at a rising edge; TDO changes there |
+| `JTAG_MISSING_CLOCK`, `JTAG_EXTRA_CLOCK`, `JTAG_TRUNCATED` | Too few clocks, too many, or the trace ends inside one |
+| `PS2_IDLE_LEVEL`, `PS2_DRIVES_HIGH`, `PS2_NOT_IDLE`, `PS2_DRIVER` | A line is low at the start; the design drives a 1; it sends too early or against a request; it pulls DATA in a bit of the host |
+| `PS2_START`, `PS2_DATA`, `PS2_PARITY`, `PS2_STOP` | A wrong bit of the design |
+| `PS2_TIME`, `PS2_DATA_TIME`, `PS2_EXACT` | A half of the clock, or the time from CLK let go or from CLK pulled low by the host to the first clock, is outside the sheet; DATA moves too early, too late, twice or while CLK is low; not the exact time |
+| `PS2_INHIBIT_IGNORED`, `PS2_LET_GO`, `PS2_CLOCKS`, `PS2_OUTCOME` | The design goes on although the host stops it, or holds a line; stopped after another number of clocks; stopped or complete against the scenario |
+| `PS2_NO_ANSWER`, `PS2_ACK_MISSING`, `PS2_ACK_SHORT`, `PS2_ACK_LONG` | No clock after a request, or none before the host gives up after the 15 ms; the acknowledge is missing, too short or too long |
+| `PS2_HOST`, `PS2_HOST_BIT` | The stimulus breaks the sheet, or sends something else than the scenario says |
+| `PS2_MISSING`, `PS2_MISSING_CLOCK`, `PS2_EXTRA`, `PS2_TRUNCATED` | Too few frames or clocks, too many, or the trace ends too early |
+| `USB_HALF_DRIVEN`, `USB_SE1`, `USB_BOTH_DRIVE`, `USB_REST` | Only one line is driven; both are high; something else drives them; the idle level is driven for too long before a packet |
+| `USB_SYNC`, `USB_PID`, `USB_DATA`, `USB_CRC`, `USB_STUFF` | A wrong bit in that part, or a stuffed bit that is missing |
+| `USB_BIT_TIME`, `USB_EOP`, `USB_GAP` | An edge off its time; a wrong end of packet; two packets too close |
+| `USB_LENGTH`, `USB_MISSING`, `USB_EXTRA`, `USB_TRUNCATED` | A packet too short or too long; too few packets, too many, or the trace ends too early |
 
 ## Peers
 
@@ -185,8 +204,10 @@ When it could not judge, `findings` holds one `ORACLE_ERROR`, so an empty list a
 | `mdio_controller` | `mdc`, `mdio` | `dut_phy`, `sequence`; `low_cycles`, `high_cycles`, `hold_cycles`, `setup_cycles`, `delay_cycles`, `phy_delay_cycles`, `glitches` |
 | `mil1553_controller` | `rxp`, `rxn`, `txp`, `txn` | `messages` (with `gaps` for a quiet bus inside one); `delay_cycles`, `gap_cycles`, `timeout_cycles`, `rate_ppm`, `offsets` |
 | `can_node` | `tx`, `rx` | `loop_delay_cycles`, `ack`, `ack_begin_cycles`, `ack_end_cycles`, `frames`, `join`, `pulses`, `bit_cycles`, `bit_pulses`. It also makes the bus |
+| `jtag_chain` | `tck`, `tms`, `tdi`, `tdo` | `devices` (`ir_bits`, `idcode`, `idcode_ir`, `capture_ir`, `user_ir`, `user_bits`, `user_value`), from TDI to TDO; `delay_cycles`, `hold_cycles`, `state`, `spikes` |
+| `ps2_host` | `clk`, `data` | `script` of `wait`, `until`, `take`, `stop`, `send`; `data_cycles`, `hold_cycles` |
 
-`devices.py` explains the keys of `onewire_device` to `nec_remote`; `mdio_device.py`, `mil1553_device.py` and `can_device.py` those of the last three.
+`devices.py` explains the keys of `onewire_device` to `nec_remote`; `mdio_device.py`, `mil1553_device.py`, `can_device.py`, `jtag_device.py` and `ps2_device.py` those of the others.
 
 Call `await oracle.peers.start(dut, peers)` before reset ends. A peer answers one cycle after the level it saw.
 A bit of `ui_in` that no peer owns keeps its level, or becomes 0 if it is still undefined. The call

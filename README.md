@@ -18,7 +18,7 @@ The bit time is A cycles, whatever else is in the loop and whatever the other th
 refuses a program if it cannot show that every such instruction, on every path, starts in time.
 
 **Status, 29 December 2026.** The RTL is frozen since 28 December. The model, the assembler, the proofs and eleven
-programs are done. [W19](docs/ai-log/2026-12-29-W19.md) fixes a lost NEC frame during a long host read. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck. Its
+protocol programs are done; a twelfth program, a pin recorder, is a tool. [W19](docs/ai-log/2026-12-29-W19.md) fixes a lost NEC frame during a long host read. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck. Its
 netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories),
 given a reset of at least 4 cycles. It is a trial layout, not the final one. The [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck, GDS checks and the gate-level test. There is no FPGA run and no silicon.
 
@@ -42,7 +42,7 @@ scripts/setup.sh
 ./modus goals
 ```
 
-The second command checks the five deliverables of the competition and says which are open. GitHub checks require a login. The [NEC regression](test/scenarios/w19_nec_long_read.yaml) counts toward the programs goal once W19 lands.
+The second command checks the five deliverables of the competition and says which are open. GitHub checks require a login. The [NEC regression](test/scenarios/w19_nec_long_read.yaml) counts toward the programs goal.
 
 To assemble a program and get its timing certificate:
 
@@ -75,6 +75,7 @@ New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a 
 | [uart.asm](programs/uart.asm) | Echo, 8N1, 115,200 baud to 1 Mbaud. Drops a byte with a wrong stop bit, and one that comes while 6 wait, without telling the host | 85 |
 | [spi.asm](programs/spi.asm) | Controller, modes 0 to 3, full duplex, up to 3.75 MHz. Sends one to four words of the host, then the words that came in meanwhile | 161 |
 | [i2c.asm](programs/i2c.asm) | Controller at 100 and 400 kHz with ACK, NACK and clock stretching | 72 |
+| [recorder.asm](programs/recorder.asm) | A tool, not a protocol: writes down when `uio[2]` and `uio[3]` change, up to about 115 changes each, at least 17 cycles (283 ns) apart. [decode.py](tools/recorder/decode.py) reads the result. Faster changes can be lost [without a warning](docs/writeup/index.md#limits) | 21 |
 | [onewire.asm](programs/onewire.asm) | 1-Wire host at standard speed, with presence pulse and CRC | 95 |
 | [swd.asm](programs/swd.asm) | Serial Wire Debug host: reads and writes, parity, WAIT and FAULT | 143 |
 | [dali.asm](programs/dali.asm) | DALI control device: sends a forward frame, reports the answer | 126 |
@@ -84,7 +85,8 @@ New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a 
 | [can_send.asm](programs/can_send.asm) | CAN 2.0A sender, 500 kbit/s, with arbitration, stuff bits and CRC. Does not send again by itself | 113 |
 | [can_receive.asm](programs/can_receive.asm) | CAN 2.0A receiver, 500 kbit/s: checks stuff bits and CRC, acknowledges | 124 |
 
-The last eight were written without access to the RTL, the model or the trial programs. That does not
+The last eight were written without access to the RTL, the model or the trial programs. `nec.asm` was repaired
+later, in W19, after a simulation had shown a lost frame. That does not
 make them blind in every sense: for MDIO, MIL-STD-1553 and CAN, feasibility trials came first and shaped the contracts. [How, and how they were checked](docs/writeup/index.md#protocols-that-came-after-the-chip).
 1-Wire, SWD, DALI and NEC need a host clock that rests at 0: [limits](docs/writeup/index.md#limits).
 
@@ -143,7 +145,7 @@ two protocols judge is in its exact cycle. In [another one](test/scenarios/w12_u
 edge of the UART moves. For this, `spi.asm` is moved to another thread and to other words of program and data
 memory: [how](test/programs/README.md). UART and I2C are tested
 in the same way ([scenario](test/scenarios/w12_uart_and_i2c.yaml)). UART, SPI and I2C together do not fit, they have 318 words.
-Each program written after the chip has a scenario beside the UART. They all use thread 2 and the words from 85 on, so only one of them can be loaded at a time as it is.
+Each of the last eight programs in the list has a scenario beside the UART. They all use thread 2 and the words from 85 on, so only one of them can be loaded at a time as it is.
 
 ## Layout
 
@@ -168,7 +170,7 @@ trial layout 5 of 26 December 2026. GitHub Actions built it on a trial branch, a
 The build compares the Magic boxes with a fixed list, and any other box fails it. After the build, the 24
 test scenarios of that day (UART, SPI, I2C, UART with SPI and with I2C at once, host link, all threads and pins) ran on the finished netlist in Icarus on a
 Mac and passed the same judges as the RTL. No delays were simulated, and the project wrote the cell models
-from the cells' names; they are not the foundry's. The other eight programs came later and
+from the cells' names; they are not the foundry's. The other eight protocol programs and the recorder came later and
 have not run on the netlist of any layout. The logs of these runs are not in this repository.
 
 With the same cell models, Yosys also compared the finished netlist with the source: all 2,298 registers and all
@@ -184,7 +186,7 @@ contents at power-on, and here nothing protects a program: it must write a data 
 
 Still open:
 
-- The final layout. `main` was laid out on 26 December, but Tiny Tapeout's precheck did not run on that build. On its netlist, with the wire
+- The final layout. The [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed the precheck, but the last build has to follow the last change. On the netlist of the build of 26 December, with the wire
   delays of the layout, 69 of 72 runs passed; the other three show [a pulse of up to 39 ps](docs/writeup/index.md#the-layout).
 - IR drop is done only for the typical corner, and only one RC corner is used.
 - There is no FPGA run and no silicon.

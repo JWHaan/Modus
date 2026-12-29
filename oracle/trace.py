@@ -191,6 +191,14 @@ class PinTrace:
             raise TraceError(f"clock_hz is {clock_hz}, a period of {asked}, but the recorded clock has {got} on "
                              f"average, {low} to {high}")
 
+    def clock_rate(self, start: int) -> tuple[float, float] | None:
+        """The average rate of the recorded clock in Hz from cycle `start` on, and its relative uncertainty of one time unit. None without a time axis."""
+        times = self._edge_times[start:]
+        if len(times) < 2:
+            return None
+        length = times[-1] - times[0]
+        return (len(times) - 1) / (length * self._time_unit()), 1 / length
+
     def _time_unit(self) -> float:
         if self.timescale_s is None:
             raise TraceError("the VCD has no $timescale, so times in it are unknown")

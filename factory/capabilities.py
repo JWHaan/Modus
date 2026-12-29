@@ -8,7 +8,8 @@ from factory import env
 from factory.evidence import certificate
 
 # Shared data allocations in docs/writeup/guide.md. Other current programs use no LD or ST.
-DATA = {"uart": (0, 17), "spi": (1, 4)}
+DATA = {"uart": (0, 17), "spi": (1, 4), "recorder": (22, 255)}
+UNKNOWN = "unknown"  # the program uses data memory, but nothing here says which words
 
 
 def resources(root):
@@ -20,7 +21,7 @@ def resources(root):
             raise env.ToolError(f"no timing events in {path.name}")
         data = DATA.get(path.stem)
         if not data and re.search(r"\b(?:LD|ST)\s", "\n".join(s.split(";")[0] for s in path.read_text().splitlines()), re.I):
-            raise env.ToolError(f"data memory allocation unknown for {path.name}")
+            data = UNKNOWN
         rows[path.stem] = {
             "words": c["words"], "range": [c["base"], c["base"] + c["words"] - 1],
             "threads": sorted({t["thread"] for t in c["threads"]}),
@@ -43,7 +44,10 @@ def conflicts(a, b):
             causes.append(key)
     for key in ("range", "data"):
         x, y = a[key], b[key]
-        if x and y and max(x[0], y[0]) <= min(x[1], y[1]):
+        if UNKNOWN in (x, y):
+            if x and y:  # a program without LD and ST cannot collide with it
+                causes.append("possibly data words, allocation unknown")
+        elif x and y and max(x[0], y[0]) <= min(x[1], y[1]):
             causes.append("program words" if key == "range" else "data words")
     return causes
 
@@ -62,6 +66,8 @@ def command(args):
             lo, hi = row["range"]
             print(f"{name:15} {row['words']:4}     {lo:3}–{hi:<3}     {str(row['threads']):10}"
                   f"{row['minimum_spare_cycles']:6}        {', '.join(row['outputs']) or '-'}")
+            if row["data"] == UNKNOWN:
+                print(f"{name:15} uses data memory, but its words are unknown: a possible conflict with every program that uses it too")
         for pair, issues in pairs.items():
             print(pair, ", ".join(issues) or "no static conflicts found")
         print("Static allocations only. Use campaign concurrency to compare UART waveforms.")

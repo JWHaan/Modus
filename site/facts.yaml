@@ -1,0 +1,24 @@
+# Statements of the page with a number or a claim from another file. `words` must stand in `file`, apart from line breaks; the generator fails if they do not.
+- {id: count, file: README.md, text: "Eleven protocol programs run on it. The last eight were written after the freeze, by an AI agent without access to the RTL, the model or the trial programs. The NEC program was repaired later, after a simulation showed a fault.",
+   words: ["the proofs and eleven protocol programs are done", "The last eight were written without access to the RTL, the model or the trial programs.", "fixes a lost NEC frame during a long host read"]}
+- {id: frozen, file: factory/human_gates.yaml, text: "The design of the chip was frozen on 28 December 2026.", words: ["G2: {title: RTL freeze, due: 2027-01-09, accepted: true, date: 2026-12-28"]}
+- {id: blind, file: docs/writeup/index.md, text: "The agent that wrote the last eight programs did have the chip's specification, the earlier programs, a contract with pins, words and times, and the test scenarios that would judge it. For MDIO, MIL-STD-1553 and CAN, our own trial programs came first and shaped the contracts.",
+   words: ["Their programs were written without access to the RTL, the model or the trial programs. The agent had the specification of the chip, the programs that were there before", "a contract with pins, words and times, and the scenarios that would judge it.", "Feasibility trials came first and shaped the contracts. For MDIO, MIL-STD-1553 and CAN we wrote throwaway programs before the contracts were signed."]}
+- {id: model, file: spec/architecture.md, text: "This page runs a copy of the reference model, not the RTL. Here every input changes exactly on a clock cycle. On hardware, an input that is not synchronous to the clock can be seen one cycle later. Delays of the pads are not simulated.",
+   words: ["An event on a pin that is synchronous to `clk` gets its exact cycle. For any other event the recorded cycle is the true one or the next."]}
+- {id: any, file: docs/writeup/index.md, text: "This shows that new protocols fit without a change of the chip. It does not show that any protocol would.",
+   words: ["So this shows that new protocols fit without a change of the chip. It does not show that any protocol would."]}
+- {id: rows, file: README.md, text: "Four threads, 256 words of program and 256 words of data, a 60 MHz clock.",
+   words: ["| Clock | 60 MHz, one instruction per cycle, each thread every 4 cycles |", "| Memory | 256 words of program and 256 words of data, 16 bits each |"]}
+- {id: silicon, file: README.md, text: "There is no FPGA run and no silicon.", words: ["There is no FPGA run and no silicon."]}
+- {id: nec, file: docs/writeup/index.md, text: "The NEC receiver now waits for a high host clock when reporting a broken frame. W19 tests the next frame during a long read.",
+   words: ["uses a bounded wait for the high level", "The regression covers one broken frame followed by a good one during an eight-word read."]}
+- {id: guarantee, file: README.md, text: "If the assembler accepts a program, each pin register changes in the named cycle, as long as the program is loaded unchanged and started as certified, the host does not stop it, and it got its pins. The method of the assembler has a machine-checked proof; its code does not.",
+   words: ["if the assembler accepts a program, each pin register changes in the named cycle", "the thread starts at its certified entry, the host does not stop it, and it got its pins", "Its method has a machine-checked proof; its own code does not"]}
+- {id: ethernet, file: docs/writeup/index.md, text: "Out of reach: 10 Mbit Ethernet, which needs an event every 3 cycles. A thread can make one every 4 cycles at most.",
+   words: ["10 Mbit Ethernet needs an event every 3 cycles and is out of reach.", "| Time between two events of a thread | 4 cycles or more |"]}
+- {id: transceivers, file: README.md, text: "The pins carry logic levels. DALI, MIL-STD-1553 and CAN also need their bus interface or transceiver on the board.",
+   words: ["These are logic levels. DALI, MIL-STD-1553 and CAN also need their bus interface or transceiver on the board."]}
+- {id: beside, file: README.md, text: "The last eight programs all use thread 2 and the words from 85 on, so only one of them can be loaded at a time as it is.",
+   words: ["They all use thread 2 and the words from 85 on, so only one of them can be loaded at a time as it is."]}
+- {id: can, file: programs/can_send.asm, text: "The two CAN programs are not a complete node.", words: ["Not a complete node"]}

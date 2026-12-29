@@ -1,0 +1,114 @@
+# What the page does with each program. Times, host words and devices come from the scenario that `scenario` names; the generator
+# (site/tools/generate.py) only moves them together to begin soon after the program runs. The UART sender of these scenarios is
+# left out for all but `uart`: the page has one of its own that sends `text` in every episode.
+#
+#   name, about        for people
+#   keep               use only so many commands of the host; the STAT registers are then read in cycle `stat_at` of the scenario
+#   rows               the pins to show, in order: [pin, name on the bus, who drives it]
+#   words              what the words that the host reads from RX mean
+text: "Hi Modus"      # 8 characters, as in the scenarios, which send 8 bytes
+uart_bit: 521
+tour: [uart, can_send, mil1553]
+order: [uart, spi, i2c, can_send, can_receive, mil1553, mdio, swd, onewire, dali, nec]
+episodes:
+  uart:
+    name: UART
+    about: Sends back every byte that it receives. 115,200 baud. It uses the threads 0 and 1.
+    scenario: test/scenarios/w12_uart_115200.yaml
+    rows: [["ui_in[3]", RX, "to the chip"], ["uo_out[4]", TX, "from the chip"]]
+  spi:
+    name: SPI
+    about: Controller, mode 0. Sends the host's bytes, then sends what came back.
+    scenario: test/scenarios/w12_uart_and_spi.yaml
+    keep: 3
+    stat_at: 78666
+    rows: [["uio[0]", CS, "from the chip"], ["uio[3]", SCK, "from the chip"], ["uio[1]", MOSI, "from the chip"], ["uio[2]", MISO, "to the chip"]]
+  i2c:
+    name: I2C
+    about: Controller at 400 kHz. Writes three bytes to a register file, then reads one of them again.
+    scenario: test/scenarios/w12_uart_and_i2c.yaml
+    keep: 4
+    stat_at: 59250
+    rows: [["uio[2]", SCL, "both sides"], ["uio[3]", SDA, "both sides"]]
+    words: "Each word holds the nine bits seen on SDA: a byte, then the acknowledge bit, 0 for yes."
+  can_send:
+    name: CAN sender
+    about: CAN 2.0A at 500 kbit/s. Sends two frames; the other node acknowledges them.
+    scenario: test/scenarios/w13_can_send_beside_uart.yaml
+    rows: [["uo_out[6]", TX, "from the chip"], ["ui_in[7]", RX, "the bus"]]
+    words: "1: sent and acknowledged. 2: sent, nobody acknowledged. 3: arbitration lost."
+  can_receive:
+    name: CAN receiver
+    about: CAN 2.0A at 500 kbit/s. Checks the frames of another node and acknowledges them.
+    scenario: test/scenarios/w13_can_receive_beside_uart.yaml
+    rows: [["ui_in[7]", RX, "the bus"], ["uo_out[6]", TX, "from the chip"]]
+    words: "For each frame: identifier, number of data bytes, the data, then 1 for a good checksum."
+  mil1553:
+    name: MIL-STD-1553
+    about: Remote terminal 5. The bus controller sends it two words, asks for two, then sends one to all terminals.
+    scenario: test/scenarios/w13_mil1553_beside_uart.yaml
+    rows: [["ui_in[2]", RXP, "to the chip"], ["ui_in[7]", RXN, "to the chip"], ["uo_out[6]", TXP, "from the chip"], ["uo_out[7]", TXN, "from the chip"]]
+    words: "For each message: the command, the data words, then a code. 0: good. 1: error. 2: sent to all."
+  mdio:
+    name: MDIO
+    about: Management port of a network chip. Another chip makes the clock and reads and writes registers.
+    scenario: test/scenarios/w13_mdio_beside_uart.yaml
+    rows: [["ui_in[2]", MDC, "to the chip"], ["uio[6]", MDIO, "both sides"]]
+    words: "For each frame: 0x800 for a read or 0x400 for a write, plus the address and register; after a write also its data."
+  swd:
+    name: SWD
+    about: Debug port host. Resets the line and reads the identification of a processor, three times.
+    scenario: test/scenarios/w13_swd_beside_uart.yaml
+    rows: [["uio[5]", SWCLK, "from the chip"], ["uio[6]", SWDIO, "both sides"]]
+    words: "For each read: 1 for OK, then the lower and the upper half of the register."
+  onewire:
+    name: 1-Wire
+    about: Host for a temperature sensor on a single line.
+    scenario: test/scenarios/w13_onewire_beside_uart.yaml
+    rows: [["uio[4]", DQ, "both sides"]]
+    words: "1 for a sensor that is there or ready; then the bytes of its memory and the checksum register, 0 if all is right."
+  dali:
+    name: DALI
+    about: Control device for lamps. Asks one lamp two questions.
+    scenario: test/scenarios/w13_dali_beside_uart.yaml
+    rows: [["uo_out[6]", TX, "from the chip"], ["ui_in[7]", RX, "the bus"]]
+    words: "0x100 plus the byte of the answer. 0: no answer. 0x200: a damaged one."
+  nec:
+    name: NEC infrared
+    about: Receiver for a remote control.
+    scenario: test/scenarios/w13_nec_beside_uart.yaml
+    rows: [["ui_in[2]", IR, "to the chip"]]
+    words: "1 for a frame, then its four bytes."
+own:
+  name: Your own
+  about: A small program to start from. Nothing is connected; its pins appear with the others under "The pins".
+  cycles: 8000
+  source: |
+    ; Two outputs with exact times. Change it, then press "Assemble".
+            .org 85                         ; behind the words of uart.asm
+            .equ HIGH 90                    ; cycles; one cycle is 16.7 ns
+            .equ LOW 210
+            .lane PULSE L0
+            .lane HALF L1
+
+            .thread 2
+            CFG  OUT0, uo0
+            CFG  OUT1, uo1
+            LDW  A, HIGH
+            LDW  B, LOW
+            NOW  8                          ; the first event is 8 cycles from now
+    loop:   SET  PULSE=1, HALF=t, +B        ; both pins change in the same cycle
+            SET  PULSE=0, +A
+            JMP  loop
+# Prepared changes of a program: each `replace` text must be in the source exactly once. `result` is what the assembler must say; site/tests checks it.
+changes:
+  - {id: uart_fast, program: uart, name: "1 Mbaud instead of 115,200", result: ok, uart_bit: 60, replace: [["        .equ BIT 521\n", "        .equ BIT 60\n"]],
+     about: "One number changes. The sender on the other side is set to the same rate."}
+  - {id: uart_case, program: uart, name: "Swap upper and lower case", result: ok, replace: [["        LD   r4, r1, DATA\n        PUT  OSR, r4\n", "        LD   r4, r1, DATA\n        LDI  C, 32                      ; the bit between a and A\n        XOR  r4, C\n        PUT  OSR, r4\n"]],
+     about: "Two instructions more in the sending thread. The certificate shows fewer spare cycles, and each bit still begins in its exact cycle."}
+  - {id: can_quiet, program: can_send, name: "One instruction too slow", result: late, replace: [["        ADV  8                          ; the pin has 8 cycles to settle\n        SET\n", "        ADV  8                          ; the pin has 8 cycles to settle\n        NOP                             ; the instruction too many\n        SET\n"]],
+     about: "An event with no spare cycles gets one more instruction in front of it. The assembler refuses the program."}
+  - {id: spi_fast, program: spi, name: "3.75 MHz instead of 2 MHz", result: ok, replace: [["        .equ H 15\n", "        .equ H 8\n"]],
+     about: "The fastest clock that this program is certified for. The loop has no spare cycle left."}
+  - {id: spi_late, program: spi, name: "3.75 MHz and one instruction too slow", result: late, replace: [["        .equ H 15\n", "        .equ H 8\n"], ["bits0:  OUT  MOSI=d, SCK=0, +A, in      ; bits 5 to 1\n        LD   r2, r1, 18\n", "bits0:  OUT  MOSI=d, SCK=0, +A, in      ; bits 5 to 1\n        LD   r2, r1, 18\n        NOP                             ; the instruction too many\n"]],
+     about: "The same clock with one more instruction in the bit loop. The assembler refuses it. Load it anyway to see the edges move."}

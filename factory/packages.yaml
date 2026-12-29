@@ -206,6 +206,42 @@ packages:
     tests: ["test/surprise", "test/more/test_w16.py"]
     verifier_writes: ["test/scenarios/**"]
     done_when: nec.asm also passes w19_nec_long_read, with no RTL change.
+  W20:
+    title: JTAG controller and PS/2 device, written blind
+    needs: [W13]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w20.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: jtag.asm and ps2.asm pass every scenario and the contract in test/surprise, with no RTL change.
+  W21:
+    title: Low-speed USB packets, sending only, written blind
+    needs: [W13]
+    human_gate: G2
+    writes: ["programs/**"]
+    hides: ["src/**", "model/**", "formal/**", "HANDOFF.md"]
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/surprise", "test/more/test_w21.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: >-
+      usb.asm passes every scenario and the contract in test/surprise, with no RTL change. It sends packets and works out
+      the check bits itself. It is not a USB device.
+  W22:
+    title: Recorder, a program that writes down what two pins do
+    # A tool and not a protocol, and not written blind. It was written by hand in a session and not by the loop. tools/recorder/
+    # belongs to no package, so a change of the decoder needs a signed commit.
+    needs: [W13]  # its scenarios use the bench of W13
+    human_gate: G2
+    writes: ["programs/recorder.*"]
+    hides: []
+    gates: [hygiene, programs, sim, acceptance]
+    tests: ["test/more/test_recorder.py"]
+    verifier_writes: ["test/scenarios/**"]
+    done_when: >-
+      Words of recorder.asm, decoded by tools/recorder/decode.py, name every change of two pins if changes are at least 17
+      cycles apart, in the model and on the RTL, with no RTL change.
   W14:
     title: "Stretch: USB transmit"
     needs: [W12]

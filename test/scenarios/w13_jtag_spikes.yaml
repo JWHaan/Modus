@@ -1,0 +1,40 @@
+# TDO has the wrong level for a moment: in every second clock of the scan for 12 cycles while TCK is low, in the others from 2 cycles after the rising edge up to the falling one. Not in the bits 0 and 16, where TCK may rest.
+# Bug: a program that looks at TDO at any other time than the rising edge, also one that looks in the cycle of the falling edge.
+name: w13_jtag_spikes
+package: W20
+testbench: test.surprise.w13_host
+program: programs/jtag.hex
+max_cycles: 58552
+plusargs:
+  tap: 1
+  host: "load; entry 2 0; write 1 4; at 50000; tx 2 0x0000; at 51116; tx 2 0x2020 0xFFFF 0xFFFF; at 54884; read 0x1E 2; at 55952; read 0x12 1; read 0x02 1"
+peers:
+  - kind: jtag_chain
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config:
+      devices:  # from TDI to TDO: the last one comes out first
+        - {ir_bits: 4, idcode: 0x4BA00477, idcode_ir: 14, capture_ir: 1}
+      spikes: [[10, 6, 12], [12, 14, 12], [14, 17, 12], [16, 6, 12], [18, 14, 12], [20, 17, 12], [22, 6, 12], [24, 14, 12], [26, 17, 12], [28, 6, 12], [30, 14, 12], [32, 17, 12], [34, 6, 12], [36, 14, 12], [38, 17, 12], [11, 32, 29], [13, 32, 29], [15, 32, 29], [17, 32, 29], [19, 32, 29], [21, 32, 29], [23, 32, 29], [27, 32, 29], [29, 32, 29], [31, 32, 29], [33, 32, 29], [35, 32, 29], [37, 32, 29], [39, 32, 29], [40, 32, 29]]
+checks:
+  - id: wires
+    protocol: jtag
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config: {clock_hz: 60000000, half_period_cycles: 30}
+    settle_cycles: 50000  # the program is loaded first
+    expect:
+      sequence:
+        - {reset: 5}
+        - {dr: {bits: 32, tdi: [0xFFFF, 0xFFFF], tdo: [0x0477, 0x4BA0]}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x04, 0x77, 0xFF, 0x4B, 0xA0]}  # the IDCODE
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]"]}
+    config: {level: 1}

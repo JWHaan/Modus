@@ -19,6 +19,9 @@ def prepare(project: Project, names: list[str]) -> tuple[dict, list[str], dict]:
     for name in names:
         package = project.package(name)
         item = snapshot["packages"][name]
+        if item["state"] == board.NO_COMMIT:
+            raise ToolError(f"{name} was accepted before runs stored their commit, so nothing shows that its branch is what was "
+                            "reviewed; run the package again")
         if package.get("writes") != ["programs/**"] or item["state"] != "awaiting integration":
             raise ToolError(f"{name} needs an accepted program branch on current main")
         plan = project.plan(package, "builder", base)
@@ -29,6 +32,8 @@ def prepare(project: Project, names: list[str]) -> tuple[dict, list[str], dict]:
         if not verdict(results, ["guard", *plan.gates, "review"]):
             raise ToolError(f"{name} has incomplete gate or review evidence")
         tip = project.commit("refs/heads/" + record["branch"])
+        if tip != record["commit"]:
+            raise ToolError(f"{name} branch changed after its review")
         if (name, tip, []) not in project.claims(tip) or not all(r.ok for r in check_commits(project.repo, base, tip)):
             raise ToolError(f"{name} branch fails ownership or signature checks")
         heads[name] = tip

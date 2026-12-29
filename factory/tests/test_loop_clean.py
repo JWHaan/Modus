@@ -21,6 +21,7 @@ GONE = {
     "tmp/target/debug/app": b"x\n",
     "attempt-1/root/tools/a.py": b"old\n",
     "attempt-1/tmp/x.txt": b"x\n",
+    "resume-0a1b2c3d4e5f/root/tools/a.py": b"old\n",
     "attempt-1/out/sim/icarus/build/sim.vvp": b"x\n",
     "attempt-1/out/sim/icarus/run0/dump.vcd": BIG,
     "attempt-1/out/mutation/m001/wave.fst": BIG,
@@ -44,6 +45,11 @@ KEPT = {
     "attempt-1/review-session.json": b"{}",
     "attempt-1/candidate/tools/a.py": b"new\n",
     "attempt-1/candidate.diff": b"+new\n",
+    "resume-0a1b2c3d4e5f/candidate/tools/a.py": b"new\n",
+    "resume-0a1b2c3d4e5f/candidate.diff": b"+new\n",
+    "resume-0a1b2c3d4e5f/review.json": b"{}",
+    "resume-0a1b2c3d4e5f/review-session.json": b"{}",
+    "resumed/root/a.txt": b"mine\n",  # not a name that the factory gives
     "attempt-1/results.json": b"{}",
     "attempt-1/results.xml": b"<testsuite/>\n",
     "attempt-1/root/results.json": b"{}",  # a record inside a folder that goes stays

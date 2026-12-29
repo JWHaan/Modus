@@ -1,0 +1,53 @@
+# Instructions, BYPASS, a data register that is written and read back, and idle clocks, at 2 MHz.
+# Bugs: an instruction scan by the way of a data scan; results that are not in the low bits; a number of clocks that is cut to 8 bits.
+name: w13_jtag_registers
+package: W20
+testbench: test.surprise.w13_host
+program: programs/jtag.hex
+max_cycles: 81430
+plusargs:
+  tap: 1
+  host: "speed 2; load; entry 2 0; write 1 4; at 50000; tx 2 0x0000; at 50936; tx 2 0x1005 0x0002; at 52438; read 0x1E 1; at 53122; tx 2 0x200C 0x039C; at 54834; read 0x1E 1; at 55518; tx 2 0x312C; at 65274; tx 2 0x200C 0x05E1; at 66986; read 0x1E 1; at 67670; tx 2 0x1005 0x001F; at 69172; read 0x1E 1; at 69856; tx 2 0x2009 0x00B3; at 71478; read 0x1E 1; at 72162; tx 2 0x3001; at 72948; tx 2 0x1005 0x0004; at 74450; read 0x1E 1; at 75134; tx 2 0x2020 0x1234 0x0F0F; at 77762; read 0x1E 2; at 78830; read 0x12 1; read 0x02 1"
+peers:
+  - kind: jtag_chain
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config:
+      devices:  # from TDI to TDO: the last one comes out first
+        - {ir_bits: 5, idcode: 0x1234A6B5, idcode_ir: 4, capture_ir: 21, user_ir: 2, user_bits: 12, user_value: 0x0A53}
+checks:
+  - id: wires
+    protocol: jtag
+    pins: {tck: "uio[5]", tms: "uio[6]", tdi: "uio[7]", tdo: "ui_in[2]"}
+    config: {clock_hz: 60000000, half_period_cycles: 15}
+    settle_cycles: 50000  # the program is loaded first
+    expect:
+      sequence:
+        - {reset: 5}
+        - {ir: {bits: 5, tdi: [0x0002], tdo: [0x0015]}}
+        - {dr: {bits: 12, tdi: [0x039C], tdo: [0x0A53]}}
+        - {idle: 300}
+        - {dr: {bits: 12, tdi: [0x05E1], tdo: [0x039C]}}
+        - {ir: {bits: 5, tdi: [0x001F], tdo: [0x0015]}}
+        - {dr: {bits: 9, tdi: [0x00B3], tdo: [0x0166]}}
+        - {idle: 1}
+        - {ir: {bits: 5, tdi: [0x0004], tdo: [0x0015]}}
+        - {dr: {bits: 32, tdi: [0x1234, 0x0F0F], tdo: [0xA6B5, 0x1234]}}
+  - id: host_reads  # a frame: 8 command bits, then 8 dummy bits and 16 bits for each word (spec/architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x15]}  # the instruction register captures 10101
+        - {miso: [0xFF, 0xFF, 0x0A, 0x53]}  # what the register held
+        - {miso: [0xFF, 0xFF, 0x03, 0x9C]}  # what was written
+        - {miso: [0xFF, 0xFF, 0x00, 0x15]}  # 10101 again
+        - {miso: [0xFF, 0xFF, 0x01, 0x66]}  # BYPASS: a 0, then TDI one clock later
+        - {miso: [0xFF, 0xFF, 0x00, 0x15]}
+        - {miso: [0xFF, 0xFF, 0xA6, 0xB5, 0xFF, 0x12, 0x34]}  # the IDCODE 0x1234A6B5
+        - {miso: [0xFF, 0xFF, 0x00, 0x40]}  # STAT2: runs, no fault, FIFOs empty
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # HERR: no error of the host link
+  - id: others  # pins without an owner rest at 1 (uo) or are released (uio, shown by the pull-up)
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]"]}
+    config: {level: 1}

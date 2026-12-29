@@ -1,4 +1,4 @@
-"""W13 and W16 to W18: what README.md of this folder promises about the files of each program. What the programs do on the pins is judged by the scenarios w13_*.yaml.
+"""W13, W16 to W18, W20 and W21: what README.md of this folder promises about the files of each program. What the programs do on the pins is judged by the scenarios w13_*.yaml.
 
 `faults` and `unjudged` are tried on planted mistakes in test/standin/test_contract.py.
 """
@@ -12,15 +12,17 @@ import yaml
 from factory.testing import candidate_root
 
 BASE, MOST = 85, 171
-PACKAGES = ("W13", "W16", "W17", "W18")
+PACKAGES = ("W13", "W16", "W17", "W18", "W20", "W21")
 # output pins, largest speedup
-# A largest speedup of 1 means that no time of the protocol is slowed or divided (mdio.md, mil1553.md, can.md)
+# A largest speedup of 1 means that no time of the protocol is slowed or divided (mdio.md, mil1553.md, can.md, usb.md)
 PROGRAMS = {"onewire": ({"uio4"}, 4), "swd": ({"uio5", "uio6"}, 2), "dali": ({"uo6"}, 50), "nec": (set(), 50), "nec_send": ({"uo7"}, 20),
-            "mdio": ({"uio6"}, 1), "mil1553": ({"uo6", "uo7"}, 1), "can_send": ({"uo6"}, 1), "can_receive": ({"uo6"}, 1)}
+            "mdio": ({"uio6"}, 1), "mil1553": ({"uo6", "uo7"}, 1), "can_send": ({"uo6"}, 1), "can_receive": ({"uo6"}, 1),
+            "jtag": ({"uio5", "uio6", "uio7"}, 2), "ps2": ({"uio2", "uio3"}, 10), "usb": ({"uio4", "uio5"}, 1)}
 # A program may claim these output pins in addition, or leave them alone: the scratch pin (mil1553.md, can.md)
 OPTIONAL = {"mil1553": {"uio7"}, "can_send": {"uio7"}, "can_receive": {"uio7"}}
 # The least number of scenarios that the sim gate runs on each program. The three in slow/ are not among them
-SCENARIOS = {"onewire": 10, "swd": 11, "dali": 8, "nec": 11, "nec_send": 3, "mdio": 11, "mil1553": 15, "can_send": 7, "can_receive": 9}
+SCENARIOS = {"onewire": 10, "swd": 11, "dali": 8, "nec": 11, "nec_send": 3, "mdio": 11, "mil1553": 15, "can_send": 7, "can_receive": 9,
+             "jtag": 11, "ps2": 13, "usb": 6}
 TEST = Path(__file__).resolve().parents[1]
 
 

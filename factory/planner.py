@@ -11,7 +11,8 @@ from factory.loop.project import Project
 
 def priorities(snapshot, now, blocked_goals=()):
     gates = snapshot["human_gates"]
-    frozen = gates.get("G3", {}).get("accepted") or gates.get("G4", {}).get("accepted")
+    # These gates stop spending, so an unclear value such as a quoted yes stops it too. Elsewhere only true accepts a gate.
+    frozen = any(gates.get(name, {}).get("accepted") for name in ("G3", "G4"))
     closed = now >= board.DEADLINE or frozen
     tasks = []
     for name, item in snapshot["packages"].items():
@@ -42,7 +43,8 @@ def priorities(snapshot, now, blocked_goals=()):
             reasons.append("G2 evidence needs review")
             ready = False
         run = item["run"]
-        if run.get("status") in ("running", "accepted", "needs_human"):
+        # A run that needs a person says so in the state until its work lands. After that its record decides nothing.
+        if run.get("status") in ("running", "accepted"):
             ready = False
         tasks.append({"package": name, "priority": rank, "dispatchable": ready, "role": role,
                       "last_cost_usd": run.get("cost_usd"), "reasons": reasons})
@@ -75,7 +77,7 @@ def command(args):
         else:
             issues.append("run ./modus health to diagnose CI")
         for name, gate in project.human_gates.items():
-            if not gate["accepted"]:
+            if gate.get("accepted") is not True:
                 issues.append(f"{name} decision due {gate['due']}")
         fingerprint = inputs(env.REPO)
         evidence = env.STATE / "evidence/index.json"

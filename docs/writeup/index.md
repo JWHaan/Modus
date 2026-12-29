@@ -2,7 +2,7 @@
 
 **Status, 29 December 2026.** The chip's source is frozen since 28 December. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck.
 Its netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories), given a reset of at
-least 4 cycles. It is a trial layout, not the final one. There is no silicon. The eleven programs include an NEC receiver with a [long-read regression test](../../test/scenarios/w19_nec_long_read.yaml).
+least 4 cycles. It is a trial layout, not the final one. There is no silicon. The eleven protocol programs include an NEC receiver with a [long-read regression test](../../test/scenarios/w19_nec_long_read.yaml).
 
 ## The problem
 
@@ -146,7 +146,7 @@ memories, no difference. This needs a reset of at least 4 cycles, and the 512 bi
 the same values on both sides. We then put one wrong gate into each of eight copies of the netlist. The comparison refused all eight.
 Up to six of the scenarios per copy noticed only four, so a netlist that passes its scenarios can still be wrong.
 
-`main` was laid out on 26 December with the same settings. Tiny Tapeout's precheck did not run on that build. We ran its netlist in Icarus
+`main` was laid out on 26 December with the same settings. Tiny Tapeout's precheck did not run on that build; it passed on the later [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528), which has the same chip sources. We ran its netlist in Icarus
 with the wire delays of the layout, in the slow, typical and fast corner: 24 scenarios each, so 72 runs.
 
 - 69 of the 72 pass, and no run has a setup, hold or other timing violation. Outputs change between 0.67 and 2.57 ns after the clock edge.
@@ -233,10 +233,11 @@ and the assembler itself refuses a program that could be late. In a short search
 | SPI clock of the supplied program | 3.75 MHz |
 | Program memory for all threads together | 256 words |
 | Host clock `HSCK` for `onewire.asm`, `swd.asm`, `dali.asm` and `nec.asm` | It must rest at 0 while `HCS_N` is 1. With a clock wire shared with another device, `onewire.asm` and `swd.asm` gave wrong results in the model, without a fault flag. With the clock resting at 1, `dali.asm` reported 1 instead of 0 for "no answer", and `nec.asm` reported a frame only after the next one had begun, and lost that one |
-| `nec.asm`, long host reads | The original receiver sampled every 32 cycles while looking for a high bit. It could miss every high of a 1.875 or 3.75 MHz host clock and lose the next frame. [W19](../ai-log/2026-12-29-W19.md) uses a bounded wait for the high level. The regression covers one broken frame followed by a good one during an eight-word read. |
+| `nec.asm`, long host reads | The original receiver sampled every 32 cycles while looking for a high bit. It could miss every high of a 1.875 or 3.75 MHz host clock and lose the next frame. [W19](../ai-log/2026-12-29-W19.md) uses a bounded wait for the high level. The regression covers one broken frame followed by a good one during an eight-word read. A gap remains: if the host holds `HCS_N` and `HSCK` both low for more than about 1.6 ms while the next leader arrives, after a broken frame, that next frame can be lost without a fault flag |
 | `nec.asm`, short pulses | Light or dark shorter than 60 cycles (1 us) can go unnoticed at the borders of its time limits |
 | `mdio.asm` on a board | MDC is not in step with the chip, so a controller that holds MDIO for less than one cycle (16.7 ns) after the rising edge cannot be served safely. The answer changes 11 or 12 cycles after that edge, plus the delay of the pads |
 | `mil1553.asm` | `uio[7]` must stay unconnected. After a message with too few data words, a command at the shortest gap may be missed; the contract allows it for the shortest gap; in the model it was reliable from 296 cycles on. Several pulses close together just before a command can hide that command |
+| `recorder.asm`, a tool that writes down the changes of `uio[2]` and `uio[3]` | Changes of a pin must be at least 17 cycles (283 ns) apart. Faster ones can be lost, and nothing warns of it. A pulse of 16 cycles is lost if it begins in the very cycle in which a search runs out, about 1.1 ms after the search began. Each pin has room for about 115 changes, or for about 60 ms of silence. The decoder takes zeros at the end for unused memory, so it leaves out a last change that falls in the cycle where the counter `T` is 0. It uses threads 2 and 3, so it cannot run as it is beside a program in thread 2. [test_recorder.py](../../test/more/test_recorder.py) runs it in the model, and in RTL simulation beside `uart.asm` and `i2c.asm`; not checked beside `spi.asm` |
 | `uio` pins that drive a 1 | A pulse to 0 of up to 39 ps is possible when driving starts or is stopped, in the simulated layout of 26 December |
 
 10 Mbit Ethernet needs an event every 3 cycles and is out of reach.

@@ -13,7 +13,7 @@ import yaml
 
 from oracle.judge import SIGNALS, judge
 from oracle.trace import PinTrace
-from test.standin.standin import PROGRAMS, simulate
+from test.standin.standin import PROGRAMS, SLOW, simulate
 from test.surprise.w13_host import host_of
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -170,6 +170,63 @@ BUGS = {
         "takes_constants_from_the_host_link": {"busy_link", "smallest_gaps"},
         "waits_1317_for_an_idle_bus": {"smallest_gaps"},
     },
+    "jtag": {
+        "counts_to_255": {"long_scan", "registers"},
+        "four_ones": ALL,
+        "goes_on_without_a_word": ALL,
+        "knows_only_data_registers": {"beside_uart", "chain", "early_device", "from_shift", "late_device", "lengths", "long_scan", "no_device", "registers"},
+        "looks_at_the_falling_edge": {"spikes"},
+        "looks_too_early": {"late_device", "spikes"},
+        "looks_too_late": {"beside_uart", "chain", "early_device", "from_shift", "idcode", "late_device", "lengths", "long_scan", "registers", "spikes"},
+        "loses_a_word": {"chain", "long_scan"},
+        "moves_at_the_rising_edge": ALL,
+        "msb_first": {"beside_uart", "chain", "early_device", "from_shift", "late_device", "lengths", "long_scan", "no_device", "registers"},
+        "one_bit_more": ALL,
+        "result_backwards": {"beside_uart", "chain", "early_device", "from_shift", "idcode", "late_device", "lengths", "long_scan", "registers", "spikes"},
+        "result_in_the_high_bits": {"beside_uart", "chain", "early_device", "from_shift", "late_device", "lengths", "long_scan", "no_device", "registers"},
+        "shifts_once_more": ALL,
+        "takes_its_pins_one_by_one": ALL,
+    },
+    "ps2": {
+        "acknowledges_a_low_stop_bit": {"receive_low_stop"},
+        "acknowledges_too_long": {"beside_uart", "command", "real_time", "receive", "receive_late_data", "receive_low_stop", "receive_settling_data", "receive_stopped", "receive_wrong_parity"},
+        "drives_a_one": ALL,
+        "even_parity": {"beside_uart", "command", "inhibit_after", "inhibit_frame", "inhibit_idle", "real_time", "receive_low_stop", "receive_wrong_parity", "send"},
+        "forgets_a_stopped_byte": {"command", "inhibit_frame"},
+        "forty_microseconds_and_its_instructions": {"real_time"},
+        "hides_a_low_stop_bit": {"receive_low_stop"},
+        "ignores_the_host": {"command", "inhibit_frame", "receive_low_stop", "receive_stopped"},
+        "ignores_the_host_in_added_clocks": {"receive_low_stop"},
+        "looks_at_the_rising_edge": {"receive_settling_data"},
+        "looks_too_early": {"beside_uart", "command", "real_time", "receive_late_data", "receive_low_stop", "receive_settling_data", "receive_stopped", "receive_wrong_parity"},
+        "looks_too_late": {"beside_uart", "command", "real_time", "receive", "receive_late_data", "receive_low_stop", "receive_settling_data", "receive_stopped", "receive_wrong_parity"},
+        "msb_first": {"beside_uart", "command", "inhibit_after", "inhibit_frame", "inhibit_idle", "real_time", "receive_low_stop", "receive_wrong_parity", "send"},
+        "no_acknowledge": {"beside_uart", "command", "real_time", "receive", "receive_late_data", "receive_low_stop", "receive_settling_data", "receive_stopped", "receive_wrong_parity"},
+        "refuses_wrong_parity": {"receive_wrong_parity"},
+        "reports_a_stopped_byte": {"command", "inhibit_frame", "receive_stopped"},
+        "sees_no_stop_while_idle": {"inhibit_idle", "real_time"},
+        "sends_again_after_the_last_edge": {"inhibit_after"},
+        "sends_before_a_request": {"command"},
+        "sends_too_soon": {"beside_uart", "inhibit_after", "inhibit_frame", "inhibit_idle", "real_time", "send"},
+        "ten_clocks_are_enough": {"inhibit_frame"},
+    },
+    "usb": {
+        "check_bits_not_inverted": {"beside_uart", "data", "stuffing", "tokens", "two_waiting"},
+        "check_bits_over_stuffed_bits": {"beside_uart", "stuffing", "tokens"},
+        "check_bits_start_at_zero": {"beside_uart", "data", "stuffing", "tokens", "two_waiting"},
+        "counts_ones_in_each_field": {"stuffing"},
+        "levels_of_full_speed": ALL,
+        "msb_first": {"beside_uart", "data", "stuffing", "tokens", "two_waiting"},
+        "never_lets_go": ALL,
+        "never_stuffs": {"beside_uart", "stuffing", "tokens"},
+        "next_packet_too_soon": {"two_waiting"},
+        "no_stuffed_bit_at_the_end": {"stuffing"},
+        "odd_byte_from_the_high_half": {"data"},
+        "one_line_late": ALL,
+        "pid_without_inverse": ALL,
+        "short_end": ALL,
+        "stuffs_after_five": {"beside_uart", "data", "stuffing", "tokens"},
+    },
 }
 
 
@@ -196,6 +253,12 @@ def outcome(name, root, **options):
 def test_the_scenario_can_be_passed(name, root):
     found = outcome(name, root)
     assert not found, "\n".join(f"{f['code']} in {f['cycle']}: {f['message']}, expected {f['expected']}, got {f['actual']}\n{f['window']}" for f in found)
+
+
+@pytest.mark.parametrize("name", [n for n, s in SCENARIOS.items() if s["package"] in ("W20", "W21")])
+def test_a_slow_but_legal_program_passes(name, root):
+    """The host reads and writes at fixed cycles. They must leave room for the longest times that the contract allows."""
+    assert not outcome(name, root, bug=SLOW)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -230,7 +293,8 @@ runner.test(hdl_toplevel="tb", hdl_toplevel_lang="verilog", test_module="test.st
 """
 IN_SIMULATOR = ["w13_onewire_noise_in_slots", "w13_onewire_beside_uart", "w13_swd_wait_and_fault", "w13_swd_beside_uart", "w13_dali_damaged", "w13_dali_beside_uart", "w13_nec_broken", "w13_nec_beside_uart",
                 "w13_nec_send_beside_uart", "w13_mdio_registers", "w13_mdio_beside_uart", "w13_mil1553_normal",
-                "w13_mil1553_beside_uart", "w13_can_send_frames", "w13_can_receive_frames", "w13_can_receive_beside_uart"]
+                "w13_mil1553_beside_uart", "w13_can_send_frames", "w13_can_receive_frames", "w13_can_receive_beside_uart",
+                "w13_jtag_registers", "w13_jtag_beside_uart", "w13_ps2_command", "w13_ps2_beside_uart", "w13_usb_stuffing", "w13_usb_beside_uart"]
 
 
 @pytest.mark.parametrize("simulator", ["icarus", "verilator"])

@@ -91,6 +91,11 @@ def check_commits(repo: Path, base: str, head: str, *, linear: bool = False) -> 
                 touched = [f"a merge of {len(parents)} commits at once, which git cannot redo for comparison"]
             else:
                 changed = _changed(repo, commit, parents)
+                after = [p for p in parents if p in frozen_at]
+                if not frozen and len(after) == 1 and len(parents) == 2:
+                    # The other side is older than the freeze, so its commits were not checked for it.
+                    names = git(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", *after, commit)
+                    changed |= {p for p in names.split("\0") if p and freeze.locked(p)}
                 if freeze.GATES in changed and freeze.GATES in tree_paths(repo, commit):
                     locked = locked or freeze.committed(repo, commit)
                 touched = sorted(p for p in changed if (locked and freeze.locked(p))

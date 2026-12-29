@@ -43,11 +43,11 @@ def test_guard_freeze(diff):
 def test_activity(repo):
     base = commit(repo)
     git(repo, "switch", "-qc", "candidate")
-    commit(repo, "test\n\nFactory-Package: P1\nFactory-Run: P1")
+    tip = commit(repo, "test\n\nFactory-Package: P1\nFactory-Run: P1")
     git(repo, "switch", "-q", "main")
     for name, status in [("W0", "needs_human"), ("P1", "accepted"), ("P3", "running")]:
         record = dict(package=name, status=status, role="builder", base=base, attempts=1, cost_usd=1,
-                      branch="candidate", phase="review", reason="waiting: quota")
+                      branch="candidate", commit=tip, phase="review", reason="waiting: quota")
         write(repo, f".factory/runs/{name}/run.json", json.dumps(record))
     project = Project(repo)
     rows = board.dashboard(project)["packages"]
