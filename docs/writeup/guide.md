@@ -222,12 +222,12 @@ next:   WAIT LINE=0, edge           ; no limit: may last for ever
   words of `M`, because all threads share it and the assembler does not check this. For example, `uart.asm` uses `M[0]` to `M[17]` and `spi.asm` `M[1]` to
   `M[4]`, so one of them must be changed before both run together.
 
-The three programs in [programs/](../../programs) go further: `uart.asm` passes bytes between threads through a ring in `M`, `spi.asm` uses `in` in tight loops,
-`i2c.asm` uses open drain with limited waits.
+The programs in [programs/](../../programs) go further: `uart.asm` passes bytes between threads through a ring in `M`, `spi.asm` uses `in` in tight loops,
+`i2c.asm` uses open drain with limited waits. `onewire.asm`, `swd.asm` and `dali.asm` show how to build a result word without the data memory, at the price of a [limit](index.md#limits).
 
 ## 5. Certificate and errors
 
-If a program is accepted, no timed instruction in it is ever late, as long as it is loaded unchanged and started at its entry. The certificate shows how close it is ([section 7.6](../../spec/isa.md#76-certificate)). From
+If a program is accepted, no timed instruction in it should ever be late, as long as it is loaded unchanged, except that the host may change `LDW` values inside their ranges before the thread starts. It must be started at its entry. The method behind this has a machine-checked proof, the assembler's code does not ([what is not checked](index.md#what-is-not-checked)). The certificate shows how close it is ([section 7.6](../../spec/isa.md#76-certificate)). From
 `knock.cert.json`:
 
 ```json

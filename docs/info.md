@@ -28,10 +28,31 @@ into it, not circuits on it.
 
 `ena` is ignored.
 
+Do not share the wire of `HSCK` with another device while `onewire.asm`, `swd.asm`, `dali.asm` or `nec.asm` runs. These programs need it at 0 whenever
+`HCS_N` is 1; otherwise their results can be wrong, late or missing, and no flag shows it.
+
+**Programs and their pins**
+
+| Program | Pins | Words |
+|---|---|---|
+| `uart.asm`, echo | receives on `ui[3]`, sends on `uo[4]` | 85 |
+| `spi.asm`, controller | CS, MOSI, MISO, SCK on `uio[0]` to `uio[3]` | 161 |
+| `i2c.asm`, controller | SCL on `uio[2]`, SDA on `uio[3]` | 72 |
+| `onewire.asm`, host | DQ on `uio[4]` | 95 |
+| `swd.asm`, host | SWCLK on `uio[5]`, SWDIO on `uio[6]` | 143 |
+| `dali.asm`, control device | sends on `uo[6]`, receives on `ui[7]` | 126 |
+| `nec.asm`, infrared receiver | receives on `ui[2]` | 106 |
+| `mdio.asm`, target | MDC on `ui[2]`, MDIO on `uio[6]` | 77 |
+| `mil1553.asm`, remote terminal | receives on `ui[2]` and `ui[7]`, sends on `uo[6]` and `uo[7]`; `uio[7]` is a scratch pin, connect nothing to it | 157 |
+| `can_send.asm`, sender | TX on `uo[6]`, RX on `ui[7]`; `uio[7]` is a scratch pin, connect nothing to it | 113 |
+| `can_receive.asm`, receiver | the same | 124 |
+
 ## How to test
 
 Give the chip a 60 MHz clock, keep `HCS_N` at 1 and `HSCK` at 0, and release `rst_n`. Nothing runs until the
-host starts it.
+host starts it. If a reset comes during a frame, abandon that frame: after the reset, hold `HCS_N` at 1 for at least 8 clock
+cycles before you send anything. Otherwise the chip reads the rest of the frame as a new command, which can overwrite a
+memory or start threads.
 
 **Frames.** Pull `HCS_N` to 0, send a command byte, then 16-bit words, all MSB first, and return `HCS_N` to 1. Bit 7 of the
 command is 1 to read and 0 to write; the other bits are the register. All words of a frame go to the same
@@ -66,7 +87,8 @@ another Tiny Tapeout design is selected. Load them again after a reset too: what
 in progress has not been checked.
 
 **While threads run.** Do not write a different word to the address at which a thread waits in `SET`, `OUT` or `WAIT`;
-what that thread then does is undefined. Access to the data memory waits for a cycle without `LD` or `ST`. If
+what that thread then does is undefined. Change the value of an `LDW` only while its thread is stopped: the two words
+arrive one after the other, and in between the thread would run with a mixed value. Access to the data memory waits for a cycle without `LD` or `ST`. If
 there is none for 32 cycles, it is refused, and `DPTR` does not move, so the later words of the frame land at
 lower addresses. This takes all four threads doing nothing but `LD` and `ST` for that time. Read `HERR` after a
 transfer; if bit 0 is set, repeat it.
@@ -79,3 +101,7 @@ returns to 1.
 
 A host that drives the three inputs of the host link and reads `HMISO`, for example a microcontroller. The
 chip has no pull-up or pull-down resistors: a line that programs release, such as an open-drain bus, needs a resistor on the board.
+NEC needs an infrared receiver module, whose output is 0 during a burst. DALI and MIL-STD-1553 need their bus interface or transceiver; the pins carry logic levels only.
+
+When a `uio` pin starts to drive a 1, or its thread is stopped while it drives a 1, it may show a 0 for a few hundredths of a nanosecond (39 ps in
+our simulation of a layout, without the pads).

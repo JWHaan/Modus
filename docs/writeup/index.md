@@ -1,8 +1,8 @@
 # Modus: protocols as programs, with time as part of the instruction
 
-**Status, 26 December 2026.** Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck.
+**Status, 29 December 2026.** The chip's source is frozen since 28 December. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck.
 Its netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories), given a reset of at
-least 4 cycles. It is a trial layout, and its settings are not on `main` yet. There is no silicon.
+least 4 cycles. It is a trial layout, not the final one. There is no silicon. Eleven programs are on `main`; one of them, `nec.asm`, has a known fault in a rare case, see the [limits](#limits).
 
 ## The problem
 
@@ -30,7 +30,7 @@ that could be late on any path gets no output file, only the line and the number
 ## The machine
 
 - **Four threads in a fixed rotation.** Each has one slot every 4 cycles, also when others are stopped. So the
-  threads cannot disturb each other's timing, and four protocols can run at once.
+  threads cannot disturb each other's timing. How many protocols fit at once depends on the 256 words of program and on the pins; we have run two at once, not more.
 - **Every instruction takes one slot**, taken branches too. There is no stall and no branch penalty, which is what makes it possible to
   count a program's time.
 - **Inputs keep a short history.** `WAIT` does not only see that a level came; it gives the exact cycle in which it came, and the next
@@ -46,13 +46,14 @@ that could be late on any path gets no output file, only the line and the number
 
 The manifest lists 109 proof tasks. For each there is a check that the interesting case can be reached, and each
 planted bug must make its proof fail; there are 299 of these in [formal/manifest.yaml](../../formal/manifest.yaml).
+97 of the tasks have no depth limit. The other 12 are bounded: the last row of the table.
 
 | Property | Result |
 |---|---|
 | An action that starts in time moves its pin in the named cycle, for each pin and thread | Proved for all time in [pins.sby](../../formal/pins.sby) and [core.sby](../../formal/core.sby) |
 | A pin changes only by its owner's action, its owner's stop or reset | Proved for all time in [pins.sby](../../formal/pins.sby) and [core.sby](../../formal/core.sby) |
 | No pin has two owners | Proved for all time in [owners.sby](../../formal/owners.sby) |
-| Each word does what the specification says | Proved for all time, from any state, in [core.sby](../../formal/core.sby) |
+| Each word does what the specification says | Proved for all time, from any state, in [core.sby](../../formal/core.sby). Two cases that the specification leaves open are not checked: the shown state of a lane that was never set up, and the program counter after a halt |
 | Other threads do not change a thread's pins or time | Proved for all time in [twins.sby](../../formal/twins.sby), for a thread that does not load from the shared data memory, reads no pin that the others influence and claims no pin that another thread claims |
 | Nothing from before a reset can be seen after it, in core and pin layer | Proved for all time in [twins.sby](../../formal/twins.sby) |
 | The host link on its own does what the specification says, for each host that keeps to its timing | Proved for all time in [host.sby](../../formal/host.sby), against a reference model and with the rules for the core's side assumed |
@@ -79,22 +80,28 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 
 ### Simulation
 
-- The three programs are tested with tolerance 0 in scenarios such as [this one for UART](../../test/scenarios/w12_uart_115200.yaml): a
+- UART, SPI and I2C are tested with tolerance 0 in scenarios such as [this one for UART](../../test/scenarios/w12_uart_115200.yaml): a
   judge that knows only the protocol compares every edge with the cycle it should be in. The judges are in [oracle](../../oracle/README.md).
-- Each scenario runs on the RTL in Icarus and in Verilator, and on the netlist that synthesis makes.
+- Each scenario runs on the RTL in Icarus and in Verilator, and on the netlist that synthesis makes. The devices on the other side of the bus and the judges are ours, written from the protocol documents; no real device was connected.
 - UART and SPI are tested at the same time in one chip, with tolerance 0 for both, in [w12_uart_and_spi](../../test/scenarios/w12_uart_and_spi.yaml).
   Then [SPI hangs in its first frame](../../test/scenarios/w12_uart_while_spi_hangs.yaml), and then
   [the UART input gets garbage](../../test/scenarios/w12_spi_while_uart_gets_garbage.yaml): the other bus must not move by a cycle.
   We planted twelve faults that let one thread disturb another, seven in the chip and five in the model, and these tests found all twelve.
+  That was one experiment; the faults are not kept in the repository, and neither are the eleven below.
   The two programs share the data memory, so one of them had to be moved to other words. The chip does not check that.
+- UART and I2C are tested in the same way in [w12_uart_and_i2c](../../test/scenarios/w12_uart_and_i2c.yaml), also with a target that
+  [holds the clock low for good](../../test/scenarios/w12_uart_while_i2c_hangs.yaml). Eleven planted faults, all found.
 - Random programs run on the RTL and on a separate Python model, and the two traces must agree in every cycle. See
   [test/random](../../test/random).
 
 ### What is not checked
 
 - There is no silicon, and the chip has not run on an FPGA.
-- The final layout is not built. No timing number of a trial layout is a result of the final chip.
-- No run with delays was made on the netlist of a finished layout.
+- `nec.asm` at the real speed of its protocol: the scenarios of the gates divide its times by up to 50. One [at full speed](../../test/surprise/slow/w13_nec_real_time.yaml)
+  exists, and no gate runs it.
+- 1-Wire, SWD, DALI, NEC, MDIO and MIL-STD-1553 on the netlist of a layout, or with wire delays. They ran on the RTL and on the netlist of synthesis only.
+- The final layout is not chosen. No timing number of a trial layout is a result of the final chip.
+- The run with wire delays, under [The layout](#the-layout), leaves out Tiny Tapeout's multiplexer and the pads.
 - IR drop was done only for the typical corner, and the trial used one RC corner.
 - The assembler's method, section 7 of [spec/isa.md](../../spec/isa.md), has a machine-checked proof in
   [formal/method](../../formal/method/README.md), with its assumptions listed there. Outside it are the search in the assembler,
@@ -105,8 +112,8 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 ## The layout
 
 Trial layout 5 of 26 December 2026 is 8x4 tiles in IHP 130 nm with two SRAM macros. GitHub Actions built it on a trial
-branch, and all jobs were green. It is a trial: its settings (`src/config.json`, `info.yaml`, `src/ram_256x16.v`) are not
-on `main` yet.
+branch, and all jobs were green. It is a trial. Its settings are on `main` (`src/config.json`, `info.yaml`); only the
+file with the empty shell of the memory has another name than in the trial.
 
 ![Trial layout: a wide die with the logic cells in one cluster left of the middle, two memory macros below them at the bottom edge, and no logic in the right part](../images/layout.png)
 
@@ -130,8 +137,8 @@ It is a drawing made from the layout file, not a photo.
 | Magic rule check | 58,587 boxes, all inside the foundry's memory macros |
 | Tiny Tapeout precheck, with the full KLayout rule check | Passed |
 
-The build compares the Magic boxes with a fixed list, and any other box fails it. Afterwards, all 21 test scenarios (UART,
-SPI, I2C, UART and SPI at once, host link, all threads and pins) ran on the finished netlist in Icarus on a Mac and passed the same judges as the
+The build compares the Magic boxes with a fixed list, and any other box fails it. Afterwards, the 24 test scenarios of that day (UART,
+SPI, I2C, UART with SPI and with I2C at once, host link, all threads and pins) ran on the finished netlist in Icarus on a Mac and passed the same judges as the
 RTL.
 
 Yosys also compared the finished netlist with the source, register by register: 2,298 registers and 204 bits that go to pins or
@@ -139,12 +146,57 @@ memories, no difference. This needs a reset of at least 4 cycles, and the 512 bi
 the same values on both sides. We then put one wrong gate into each of eight copies of the netlist. The comparison refused all eight.
 Up to six of the scenarios per copy noticed only four, so a netlist that passes its scenarios can still be wrong.
 
+`main` was laid out on 26 December with the same settings. Tiny Tapeout's precheck did not run on that build. We ran its netlist in Icarus
+with the wire delays of the layout, in the slow, typical and fast corner: 24 scenarios each, so 72 runs.
+
+- 69 of the 72 pass, and no run has a setup, hold or other timing violation. Outputs change between 0.67 and 2.57 ns after the clock edge.
+- The other three are one scenario, `w7_all_uio`, in the three corners. The value and the enable of a `uio` pin come from two registers and arrive up to
+  39 ps apart. A pin with a pull-up can show a 0 for that long, when the host stops a thread that drives 1 or when a released pin starts
+  to drive 1. A bus that only pulls low or releases, such as I2C, cannot show it. We left the check as it is and list this as a [limit](#limits).
+
 What these results do not show:
 
-- They are not results of the final chip, and the logs of these runs are not in this repository.
+- They are not results of the final chip. The logs of the build, of the netlist runs and of the comparison are not in this repository, so a reader cannot repeat them from here.
 - LVS treats the memories as black boxes, so it does not compare their insides.
-- The netlist runs and the comparison had no delays. Their cell models were written by the project from the cells' names, not by the foundry.
+- The netlist runs and the comparison of trial layout 5 had no delays. The cell models of all these runs were written by the project from the cells' names, not by the foundry.
 - Tiny Tapeout's gate-level job is only a smoke test: it looks for defined outputs after reset.
+
+## Protocols that came after the chip
+
+A programmable chip should be able to do a protocol that nobody had in mind when it was designed. So 1-Wire, SWD and DALI were chosen
+late, and later NEC infrared, MDIO, MIL-STD-1553 and CAN. Their programs were written without access to the RTL, the model or the trial programs. The agent had the specification of
+the chip, the programs that were there before, [a sheet for each protocol](../../test/surprise/README.md), written from public documents, a contract with pins, words and times, and the scenarios that would judge it.
+
+**What "without access" does not mean.** Feasibility trials came first and shaped the contracts. For MDIO, MIL-STD-1553 and CAN we wrote
+throwaway programs before the contracts were signed. [The contract for MDIO](../../test/surprise/mdio.md) mentions its trial; the other two trials are not recorded in this repository. We know of none for the other four. The contracts count the instructions between two edges, and the one for MIL-STD-1553 shows how to use a scratch pin. The agent did not
+see the trial programs, but it knew from the contract that the task could be done, and roughly how. We also chose the protocols, and we knew the chip. So this shows that new
+protocols fit without a change of the chip. It does not show that any protocol would.
+
+| Program | State | Words | Record |
+|---|---|---|---|
+| `onewire.asm`, `swd.asm`, `dali.asm` | On `main` | 95, 143, 126 | [W13](../ai-log/2026-12-27-W13-20261227-180202-e746.md) |
+| `nec.asm`, `mdio.asm` | On `main`; a repair of `nec.asm` is open | 106, 77 | [W16](../ai-log/2026-12-28-W16-20261228-235344-53ea.md) |
+| `mil1553.asm` | On `main` | 157 | [W17](../ai-log/2026-12-28-W17-20261228-235344-0539.md) |
+| `can_send.asm`, `can_receive.asm` | On `main` | 113, 124 | [W18](../ai-log/2026-12-29-W18-20261229-015632-d54c.md) |
+
+"Accepted" means that the gates passed and that a second agent, which reads the result, found no open problem. No person had reviewed these programs when their records were written.
+All four runs were accepted at the first attempt, and the chip did not change since it was frozen on 28 December. In each run the gates ran every scenario of the programs on `main` and of the new ones six
+times: on the RTL once in Icarus and four times in Verilator, with different contents of the registers at the start, and once on the netlist of synthesis. Each program uses only thread 2, no data memory and the
+words from 85 on, so it fits beside `uart.asm` without a change, and one scenario of each does that.
+
+| Program | Pins | Scenarios | What it does and does not do |
+|---|---|---|---|
+| `nec.asm` | `ui[2]`, from an infrared receiver module | 11 | Reports frames, repeat codes and signals of a wrong length. Checks that the two command bytes are inverse, not the address bytes. Only receives |
+| `mdio.asm` | MDC `ui[2]`, MDIO `uio[6]` | 11 | Clause 22, one PHY address, MDC up to 2.5 MHz. The host gives the values of reads in advance, without being told the register; a read without a value is reported and not answered |
+| `mil1553.asm` | RXP `ui[2]`, RXN `ui[7]`, TXP `uo[6]`, TXN `uo[7]`, scratch `uio[7]` | 15 | Remote terminal. Receives, transmits, and takes broadcasts. The scenarios receive 1 or 2 and transmit 1 to 4 words. No mode commands, and the status word on the bus never carries a flag |
+| `can_send.asm` | TX `uo[6]`, RX `ui[7]`, scratch `uio[7]` | 7 | Sends one frame with arbitration, stuff bits and CRC, and reports whether it was acknowledged or lost. Does not send again by itself. Not a complete node |
+| `can_receive.asm` | the same | 9 | Checks stuff bits and CRC, acknowledges, and reports the frame. No error frames |
+
+**Attacked after they were accepted.** Random legal traffic on the model of the chip: 1,000 messages each for MDIO, MIL-STD-1553 and the CAN sender, 900 for the CAN receiver, 300 for NEC, without a failure.
+This is a sample, not a proof. A targeted attack then found the fault of `nec.asm` that is in the [limits](#limits). Every gate and the reviewing agent had missed it.
+
+The work also showed a weakness. No instruction of the frozen chip can bring a computed value to the host's queue. 1-Wire, SWD, DALI and NEC work around this by reading
+the levels of the host's own clock and select pins, which has a price: see the limits. MIL-STD-1553 and CAN spend a pin on it. MDIO reports only bits that it received.
 
 ## How it was built
 
@@ -160,7 +212,7 @@ Two examples of why this was worth it:
 - Our check of the power grid reported 20 faults in a trial layout that were allowed crossings. It expected the words of a tool's report in another
   order, and its test had not noticed, because we had written the test's report ourselves. The test now uses a report from the real tool.
 
-Each accepted run is in [docs/ai-log](../ai-log), with its cost and the attempts that were refused.
+Every finished run is in [docs/ai-log](../ai-log/README.md), also the failed ones, with its cost and the attempts that were refused. [Three refusals](refusals.md) are told in full.
 
 ## Prior art
 
@@ -180,5 +232,11 @@ and the assembler itself refuses a program that could be late. In a short search
 | Fastest reaction to an edge | 11 cycles, 183 ns |
 | SPI clock of the supplied program | 3.75 MHz |
 | Program memory for all threads together | 256 words |
+| Host clock `HSCK` for `onewire.asm`, `swd.asm`, `dali.asm` and `nec.asm` | It must rest at 0 while `HCS_N` is 1. With a clock wire shared with another device, `onewire.asm` and `swd.asm` gave wrong results in the model, without a fault flag. With the clock resting at 1, `dali.asm` reported 1 instead of 0 for "no answer", and `nec.asm` reported a frame only after the next one had begun, and lost that one |
+| `nec.asm`, known fault | A good frame can be lost, without a sign, when its leader begins within about 2.5 ms after a frame that broke off, and the host is in one long read at that moment with `HSCK` at 1.875 or 3.75 MHz. A read of a word or two is safe. Package W19 has the test, the repair is open |
+| `nec.asm`, short pulses | Light or dark shorter than 60 cycles (1 us) can go unnoticed at the borders of its time limits |
+| `mdio.asm` on a board | MDC is not in step with the chip, so a controller that holds MDIO for less than one cycle (16.7 ns) after the rising edge cannot be served safely. The answer changes 11 or 12 cycles after that edge, plus the delay of the pads |
+| `mil1553.asm` | `uio[7]` must stay unconnected. After a message with too few data words, a command at the shortest gap may be missed; the contract allows it for the shortest gap; in the model it was reliable from 296 cycles on. Several pulses close together just before a command can hide that command |
+| `uio` pins that drive a 1 | A pulse to 0 of up to 39 ps is possible when driving starts or is stopped, in the simulated layout of 26 December |
 
 10 Mbit Ethernet needs an event every 3 cycles and is out of reach.
