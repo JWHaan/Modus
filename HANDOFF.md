@@ -72,17 +72,13 @@ Rules were read from the [competition page](https://tinytapeout.com/competitions
 
 ---
 
-## 3. The competition we have to beat
+## 3. Other public entries
 
-Two public entries are already far along. The facts below come from their own repositories, read on 22 Dec 2026. We did not re-run their tests.
+Two other entries were public when this was written: [2AMLogic](https://github.com/2AMLogic/sg13cmos5l-protocol-emulator), four small CPUs where every instruction
+has a fixed cycle cost, with very deep verification, and [PRISM](https://github.com/kdp1965/ihp-um-janestreet-prism), a loadable state machine with a helper datapath
+and a RISC-V CPU, with very wide reach. What we learned from them is in [docs/research/rivals.md](docs/research/rivals.md).
 
-| | [2AMLogic](https://github.com/2AMLogic/sg13cmos5l-protocol-emulator) | [PRISM](https://github.com/kdp1965/ihp-um-janestreet-prism) |
-|---|---|---|
-| Idea | Four small CPUs where every instruction has a fixed cycle cost | A loadable 32-state machine with a helper datapath, plus a RISC-V CPU |
-| Strength | Very deep verification: Lean and solver-based proofs, gate-level timing runs, 15 protocols | Very wide reach: 10BASE-T both ways, USB, CAN, SpaceWire, VGA |
-| Gap | Cannot wait for a pin edge. Assembling a received SPI byte takes 10 cycles per bit. USB is transmit only. Inputs have no synchronizer | Reports missing setup timing by 6.2 ns at the slow corner. We found formal files only in its CPU, not the protocol engine |
-
-**Consequence:** we will not win by listing more protocols or more proofs than these two. We need one clear idea that neither has. Read their documents for lessons, but **do not copy their code, tests or text**.
+**Consequence:** we need one clear idea of our own. Read their documents for lessons, but **do not copy their code, tests or text**.
 
 ---
 
