@@ -126,7 +126,12 @@ level:  NOW  8
         JMP  P0, ir
         JMP  P1, cs
         JMP  P2, sck
-        JMP  level                      ; all are 0: look again
+        ; All low. Sampling every 32 cycles can miss every high of a 16- or 32-cycle host clock.
+        ; Watch each cycle instead. If the transfer ends or pauses, retry all pins after r1 cycles.
+        NOW  8
+        WAIT HSCK=1, to=r1
+        JMP  TO, level
+        JMP  sck
 zero:   JMP  P0, zero1
 ir:     IN   IR
         JMP  taken
