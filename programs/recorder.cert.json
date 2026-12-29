@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "source_sha256": "0d0e90613543f02381ee74d4f0014360222afc4ed00835f496e7d4b2b5149fdc",
+  "hex_sha256": "33c24bd077d210d5ef93f4504fe46a3de22acfc81f125a66c13e676858c0edd1",
+  "clock_hz": 60000000,
+  "base": 235,
+  "words": 21,
+  "threads": [
+    {
+      "thread": 2, "entry": 235,
+      "pins": [],
+      "events": [
+        {"line": 39, "address": 247, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 43, "address": 251, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8}
+      ],
+      "patches": [
+        {"register": "B", "address": 241, "value": 65024, "low": 65024, "high": 65024, "least": 0}
+      ]
+    },
+    {
+      "thread": 3, "entry": 238,
+      "pins": [],
+      "events": [
+        {"line": 39, "address": 247, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8},
+        {"line": 43, "address": 251, "instruction": "WAIT", "start_lag_max": 5, "spare_cycles": 8}
+      ],
+      "patches": [
+        {"register": "B", "address": 241, "value": 65024, "low": 65024, "high": 65024, "least": 0}
+      ]
+    }
+  ]
+}
