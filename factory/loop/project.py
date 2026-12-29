@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from factory.env import ToolError, load_yaml
+from factory.loop import freeze
 from factory.loop.checks import REGRESSION, TESTS_RED, TRYOUT
 from factory.loop.workspace import covers, git, tree_paths
 
@@ -44,6 +45,7 @@ class Plan:
 class Project:
     def __init__(self, repo: Path) -> None:
         self.repo = repo
+        self._claims: dict[str, tuple] = {}
         self.policy = load_yaml(repo / "factory" / "policy.yaml")
         self.human_gates = load_yaml(repo / "factory" / "human_gates.yaml")
         entries = load_yaml(repo / "factory" / "packages.yaml").get("packages")
@@ -71,6 +73,10 @@ class Project:
         alone proves nothing either: anybody can write it, so the commit must hold that package's work
         and nothing else. A reverted commit is left out, but only if the change is really undone.
         """
+        # Reuse only resolved, immutable revisions. A branch can move between calls.
+        immutable = re.fullmatch(r"[0-9a-f]{40}", commit)
+        if immutable and commit in self._claims:
+            return [(name, sha, list(stray)) for name, sha, stray in self._claims[commit]]
         if git(self.repo, "rev-parse", "--is-shallow-repository").strip() != "false":
             raise ToolError("this is a shallow clone, so landed packages cannot be seen; fetch the full history")
         log = git(self.repo, "log", "-z", "--topo-order", f"--format=%H%x01%(trailers:key={PACKAGE_TRAILER},valueonly)%x01%B", commit)
@@ -85,6 +91,8 @@ class Project:
             for target in filter(lambda t: self._undoes(sha, t), _REVERT.findall(body)):
                 # For a merge this is everything that it brought in; 128 is a commit that is not here.
                 reverted |= {target, *git(self.repo, "rev-list", f"{target}^1..{target}", ok=(0, 128)).split()}
+        if immutable:
+            self._claims[commit] = tuple((name, sha, tuple(stray)) for name, sha, stray in found)
         return found
 
     def _not_its_work(self, name: str, commit: str) -> list[str]:
@@ -153,6 +161,10 @@ class Project:
         if not writes or not gates:
             raise ToolError(f"{package['id']} has no work for an agent")
         if role == own_role:
+            if freeze.active(self.human_gates):
+                writes = [p for p in writes if not freeze.locked(p)]
+                if not writes:
+                    raise ToolError(f"{package['id']} frozen by G2. Read-only gates remain available.")
             earlier = self._earlier_tests(package, commit)
             allowed = [*writes, *tests] if role == VERIFIER else writes
             if package.get("rebuilds") and any(covers(["programs/**/*.asm"], p) for p in tree_paths(self.repo, commit)):

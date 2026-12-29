@@ -458,3 +458,13 @@ def test_a_deliverable_without_a_check_stops_everything(only_ci: Path) -> None:
     write(only_ci, "factory/goals.yaml", yaml.safe_dump({**listed, "extra": {"title": "x"}}))
     with pytest.raises(env.ToolError, match="different deliverables"):
         goals.main()
+
+
+def test_layout_inputs_and_evidence(here: Path, chip: str, gh: FakeGh) -> None:
+    evidence = []
+    gh.jobs(0, **{**GOOD_JOBS, "precheck": "failure"})
+    assert goals.silicon(here, GOALS["silicon"], evidence) == ["CI job precheck: failure"]
+    assert next(r for r in evidence if r["name"] == "precheck")["state"] == "unknown failure"
+    write(here, ".github/workflows/gds.yaml", "changed")
+    commit(here)
+    assert "no finished chip build" in silicon(here)[0]

@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from factory import env
+from factory import ci_health, env
 from factory.result import verdict
 
 
@@ -23,7 +23,7 @@ def _gh(root: Path, *args: str) -> object:
 
 def _runs(root: Path, workflow: str) -> list[dict]:
     """The latest runs of a workflow on main, newest first. The file name is unique; a display name is not."""
-    fields = "databaseId,headSha,status,conclusion"
+    fields = "databaseId,headSha,status,conclusion,url"
     return _gh(root, "list", "-w", f"{workflow}.yaml", "-b", "main", "-L", "50", "--json", fields)
 
 
@@ -34,7 +34,11 @@ def _uncommitted(root: Path, *paths: str) -> bool:
     return bool(status.stdout.strip())
 
 
-def silicon(root: Path, goal: dict) -> list[str]:
+BUILD_INPUTS = ("src", "info.yaml", ".github/workflows/gds.yaml", "librelane_plugin_modus_power",
+                "factory/gates/gds_check.py", "factory/policy.yaml", "test/Makefile", "test/test.py")
+
+
+def silicon(root: Path, goal: dict, evidence: list | None = None) -> list[str]:
     page = env.load_yaml(root / "info.yaml")
     info = page["project"]
     chip = env.policy()["chip"]
@@ -50,17 +54,21 @@ def silicon(root: Path, goal: dict) -> list[str]:
         unmet.append("the pinout in info.yaml names no pin")
     if old := [name for name in names if re.fullmatch(goal["template_pins"], name)]:
         unmet.append(f"the pinout in info.yaml still has names of the template: {', '.join(old)}")
-    if _uncommitted(root, "src", "info.yaml"):
-        unmet.append("src/ or info.yaml has changes that are not committed, so no build has seen them")
-    # A build counts only if it was made from exactly this src/ and info.yaml.
-    same = [
-        r for r in _runs(root, "gds")
-        if r["status"] == "completed"
-        and _git(root, "diff", "--quiet", r["headSha"], "HEAD", "--", "src", "info.yaml").returncode == 0
-    ]
-    if not same:
+    if _uncommitted(root, *BUILD_INPUTS):
+        unmet.append("The layout or verification inputs have changes that are not committed, so no build has seen them")
+    # A newer matching build in progress supersedes older results.
+    run = next((r for r in _runs(root, "gds")
+                if _git(root, "diff", "--quiet", r["headSha"], "HEAD", "--", *BUILD_INPUTS).returncode == 0), {})
+    if run.get("status") != "completed":
+        ci_health.capture(root, evidence, "gds", run)
         return [*unmet, "no finished chip build matches the current src/ and info.yaml"]
-    jobs = {j["name"]: j["conclusion"] for j in _gh(root, "view", str(same[0]["databaseId"]), "--json", "jobs")["jobs"]}
+    rows = _gh(root, "view", str(run["databaseId"]), "--json", "jobs")["jobs"]
+    by_name = {j["name"]: j for j in rows}
+    jobs = {}
+    for name in goal["ci_jobs"]:
+        job = by_name.get(name, {})
+        ci_health.capture(root, evidence, name, run, job)
+        jobs[name] = job.get("conclusion") if job.get("status", "completed") == "completed" else "pending"
     return unmet + [f"CI job {j}: {jobs.get(j) or 'missing'}" for j in goal["ci_jobs"] if jobs.get(j) != "success"]
 
 
@@ -68,6 +76,18 @@ def assembler(root: Path, goal: dict) -> list[str]:
     if not (root / goal["crate"] / "Cargo.toml").is_file():
         return [f"{goal['crate']}/Cargo.toml does not exist"]
     return _gates(root, ["generated", "acceptance"], {"id": "W3", "tests": [goal["tests"]]})
+
+
+def program_inventory(root: Path) -> dict:
+    """File availability by owner. Presence is never evidence of a successful simulation."""
+    owners = {}
+    for path in sorted((root / "test" / "scenarios").glob("*.yaml")):
+        scenario = env.load_yaml(path)
+        owner = scenario.get("package", "unknown")
+        if program := scenario.get("program"):
+            names = owners.setdefault(owner, {})
+            names[program] = "present" if (root / program).is_file() else "missing"
+    return owners
 
 
 def programs(root: Path, goal: dict) -> list[str]:
@@ -156,14 +176,15 @@ def _in_order(some: list[int], all_: list[int]) -> bool:
     return all(value in rest for value in some)
 
 
-def ci(root: Path, goal: dict) -> list[str]:
+def ci(root: Path, goal: dict, evidence: list | None = None) -> list[str]:
     head = _git(root, "rev-parse", "HEAD").stdout.strip()
     unmet = ["there are changes that are not committed, so CI has not seen them"] if _uncommitted(root) else []
     for workflow in goal["workflows"]:
         run = next((r for r in _runs(root, workflow) if r["headSha"] == head), None)
+        ci_health.capture(root, evidence, workflow, run or {})
         if run is None:
             unmet.append(f"{workflow} has not run on {head[:7]}")
-        elif run["conclusion"] != "success":
+        elif run["status"] != "completed" or run["conclusion"] != "success":
             unmet.append(f"{workflow} on {head[:7]}: {run['conclusion'] or run['status']}")
     return unmet
 
@@ -195,7 +216,7 @@ def _gates(root: Path, names: list[str], package: dict | None) -> list[str]:
 CHECKS = {"silicon": silicon, "assembler": assembler, "programs": programs, "ci": ci, "readme": readme}
 
 
-def check(root: Path) -> dict[str, list[str]]:
+def check(root: Path, evidence: list | None = None, *, health_only: bool = False) -> dict[str, list[str]]:
     """Unmet conditions per deliverable. A check that cannot run counts as unmet."""
     goals = env.load_yaml(env.REPO / "factory" / "goals.yaml")
     if set(goals) != set(CHECKS):
@@ -203,9 +224,14 @@ def check(root: Path) -> dict[str, list[str]]:
     unmet = {}
     for name, goal in goals.items():
         try:
-            unmet[name] = CHECKS[name](root, goal)
+            if name in ("silicon", "ci") and evidence is not None:
+                unmet[name] = CHECKS[name](root, goal, evidence)
+            elif not health_only:
+                unmet[name] = CHECKS[name](root, goal)
         except Exception as exc:  # a crash must not read as done
             unmet[name] = [f"could not check: {exc}"]
+            if evidence is not None:
+                evidence.append({"name": name, "state": "unavailable", "reason": str(exc)})
     return unmet
 
 

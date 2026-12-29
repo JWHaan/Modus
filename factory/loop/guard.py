@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory.env import ToolError, parse_yaml
+from factory.loop import freeze
 from factory.loop.project import AI_LOG
 from factory.loop.workspace import Diff, covers, fold, git, tree_paths
 from factory.result import FAIL, PASS, Finding, GateResult
@@ -16,7 +17,7 @@ PACKAGES = "factory/packages.yaml"
 _SSH_KEYGEN = "/usr/bin/ssh-keygen"
 
 
-def check_diff(diff: Diff, allowed: list[str], protected: list[str], base_paths: list[str], *, verifier: bool) -> GateResult:
+def check_diff(diff: Diff, allowed: list[str], protected: list[str], base_paths: list[str], *, verifier: bool, frozen: bool = False) -> GateResult:
     """Judge an agent's change. A verifier may write protected paths, but only its allowed ones."""
     findings = list(diff.violations)
     spelling: dict[str, str] = {}
@@ -26,7 +27,9 @@ def check_diff(diff: Diff, allowed: list[str], protected: list[str], base_paths:
     for path in diff.paths:
         known = next((spelling[fold(p)] for p in _prefixes(path) if spelling.setdefault(fold(p), p) != p), None)
         is_git = any(part.startswith(".git") for part in fold(path).split("/"))
-        if known:
+        if frozen and freeze.locked(path):
+            findings.append(Finding("RTL_FROZEN", f"G2 freezes {path}. Only Han can authorize a change.", file=path))
+        elif known:
             findings.append(Finding("CASE_COLLISION", f"{path} differs from the existing {known} only by letter case or Unicode form", file=path))
         elif is_git or (covers(protected, path, folded=True) and not (verifier and covers(allowed, path))):
             message = f"{path} is protected: tests, checkers, rules and CI are not yours to change. Undo this edit; if the file is wrong, say so in your final message"
@@ -71,6 +74,8 @@ def check_commits(repo: Path, base: str, head: str, *, linear: bool = False) -> 
         raise ToolError("history was rewritten: the new head does not contain the old one, so earlier commits are lost")
     protected, packages = _rule(repo, base, POLICY, "protected"), _rule(repo, base, PACKAGES, "packages")
     unsigned = [f"{AI_LOG}/**", *(pattern for package in packages.values() for pattern in package.get("writes", []))]
+    frozen = freeze.GATES in tree_paths(repo, base) and freeze.committed(repo, base)
+    frozen_at = set()
     signers = git(repo, "show", f"{base}:{SIGNERS}") if SIGNERS in tree_paths(repo, base) else ""
     commits = git(repo, "rev-list", "--reverse", f"{base}..{head}").split()
     if not commits and base != head:
@@ -81,11 +86,17 @@ def check_commits(repo: Path, base: str, head: str, *, linear: bool = False) -> 
         reports = []
         for commit in commits:
             parents = git(repo, "show", "-s", "--format=%P", commit).split()
+            locked = frozen or any(parent in frozen_at for parent in parents)
             if len(parents) > 2:
                 touched = [f"a merge of {len(parents)} commits at once, which git cannot redo for comparison"]
             else:
                 changed = _changed(repo, commit, parents)
-                touched = sorted(p for p in changed if covers(protected, p, folded=True) or not covers(unsigned, p))
+                if freeze.GATES in changed and freeze.GATES in tree_paths(repo, commit):
+                    locked = locked or freeze.committed(repo, commit)
+                touched = sorted(p for p in changed if (locked and freeze.locked(p))
+                                 or covers(protected, p, folded=True) or not covers(unsigned, p))
+            if locked:
+                frozen_at.add(commit)
             signed = bool(touched) and has_signers(signers) and _is_signed(repo, commit, signers_file)
             subject = git(repo, "show", "-s", "--format=%s", commit).strip()
             reports.append(CommitReport(commit, subject, touched, signed))

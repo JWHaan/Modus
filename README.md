@@ -88,6 +88,8 @@ The last eight were written without access to the RTL, the model or the trial pr
 make them blind in every sense: for MDIO, MIL-STD-1553 and CAN, feasibility trials came first and shaped the contracts. [How, and how they were checked](docs/writeup/index.md#protocols-that-came-after-the-chip).
 1-Wire, SWD, DALI and NEC need a host clock that rests at 0: [limits](docs/writeup/index.md#limits).
 
+Try the [UART and 1-Wire comparison](docs/writeup/guide.md#does-another-program-change-the-uart-echo) to see how a second protocol affects UART timing.
+
 ## Timing guarantees
 
 The guarantee has two halves:

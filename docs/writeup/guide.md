@@ -279,3 +279,30 @@ one from the other device.
 
 Before you trust a program, try answers that are early, late and missing, a full `RX`, two requests at once, and both ends of each `LDW` range. Real inputs are
 not synchronous to the clock, so an edge may be seen one cycle later than it happened.
+
+## Does another program change the UART echo?
+
+Run these commands after setup.
+
+```sh
+./modus capabilities uart onewire
+./modus campaign concurrency --seed 17
+```
+
+The [UART certificate](../../programs/uart.cert.json) assigns words 0–84 to threads 0 and 1.
+The [1-Wire certificate](../../programs/onewire.cert.json) assigns words 85–179 to thread 2.
+They fit without relocation. Their smallest timing margins are zero and two cycles respectively.
+Zero means the instruction meets its deadline with no extra cycles to spare.
+
+The [experiment](../../factory/capabilities.py) takes the eight input bytes and timing from the
+[temperature exchange](../../test/scenarios/w13_onewire_beside_uart.yaml). It gives the same
+stimulus to the [UART-only bench](../../test/scenarios/w12_uart_115200.yaml), then compares
+every transition on the UART input and output after reset. The independent waveform checks
+must accept both runs. In Icarus on the design at `ef97f1c`, all 42 input transitions and all
+42 output transitions matched at the same cycles. This covers one stimulus on RTL. Physical
+pad delays and other possible input sequences are outside this experiment.
+
+To see a failure, run `./modus campaign calibration`. The
+[planted timing fault](../../factory/fixtures/calibration.yaml) shifts an edge from cycle
+1593 to 1594. The check reports the pin and the surrounding waveform. Calibration succeeds
+only if the clean example passes and the altered one fails as expected.

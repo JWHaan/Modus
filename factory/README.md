@@ -231,3 +231,117 @@ on with the same attempt; keep the computer awake. A session can end slightly ab
   `mutation`. Look for the matching report in `docs/ai-log/` before you merge.
 - **Your own computer.** The sandbox confines the factory's agents. It does not confine other assistants that
   you start yourself in this folder.
+
+## Freeze and release reports
+
+Use `./modus dashboard` for local status. It reads main, local branch tips and the last saved
+run of each package. A waiting reason describes the last recorded phase. It cannot establish
+whether the process is still alive. A branch awaiting integration still needs combined checks
+and human review. The JSON report includes the base, branch, run ID and eligibility separately.
+
+After G2, builders cannot write under `src/` or change `info.yaml`. This includes configuration
+and generated includes. The commit guard requires a trusted signature on changes to these paths.
+Read-only checks are still available. The dashboard verifies the G2 signature against the previous
+signer list and reports committed drift from the original inventory. A changed layout workflow or
+power plugin also invalidates matching build evidence.
+
+- `./modus health` checks GitHub Actions for matching layout inputs and HEAD workflows. A quota
+  diagnosis requires a matching annotation. Missing or inaccessible evidence stays open.
+- `./modus readiness` also runs the five strict goals, including every scenario. It lists open
+  human gates, differences between HEAD and main, pending protected changes and freeze issues.
+  A clean report does not sign, merge, publish or submit anything.
+
+All three reports support `--json`. Health and readiness exit with 1 for unmet checks.
+A command error returns 2. Dashboard is informational. Neither dashboard nor health starts an agent.
+
+## Resuming an interrupted review
+
+`./modus resume RUN_ID` can start a paid independent review using only the original remaining
+allowance. It works after the gates passed and before the reviewer started, or while waiting
+for reviewer quota. It refuses a running owner, an ambiguous interruption during a billed call,
+old records without a checkpoint, a changed base, a changed workspace or a different tool fingerprint.
+It rebuilds the review tree from the saved workspace and checks its identity against the gated tree.
+A rejected review never creates a branch. Generation interruptions still require a new run.
+
+## Combining two program branches
+
+`./modus integrate W16 W17 --preflight` checks the local acceptance records, builds an isolated
+combined tree and compares every assembled image and certificate. Omit `--preflight` to run
+the union of both packages' local gates, including simulation of both sets of scenarios and
+regression of earlier acceptance tests. Each rehearsal writes its inputs and results under
+`.factory/integration/<tree>/`. It rechecks main and the candidate tips before reporting success.
+
+This command needs two accepted local builder records on current main with matching branch
+trailers. Earlier records have no independently stored tip hash. Review the exact hashes in
+`inputs.json` before relying on the result. Rehearsals never merge or substitute for review.
+
+Add `--review` to request a separately budgeted independent reviewer after a successful full
+integration rehearsal. A preflight cannot invoke the reviewer. The combined diff, original
+package requirements and gate metrics go to one fresh session. Review failure blocks the
+command. The human landing decision remains separate.
+
+## Local iteration
+
+Run `./modus verify programs` to rebuild the images. The default mode, `shadow`, reruns
+the gate and compares coverage with the last local pass. Use `--mode refresh` to run from
+scratch and `--mode reuse` to read an identical successful result. The command prints whether
+it ran the check. The duration on a hit belongs to the original run. Only this command reads
+`.factory/local-verify`. Delete that directory to discard all local reuse. Keep this local
+store private and trusted.
+
+The key includes working file contents and modes, the selected gate and package scope,
+seed, policy, tool fingerprints and execution environment. Only the program rebuild can reuse
+a result across revisions when just README.md and docs/ change. Other keys include HEAD.
+Changes outside the measured files,
+including system libraries, may require a refresh. Unsupported gates always use their normal
+commands. Simulation requires a fixed seed, as in `./modus verify sim --seed 17`. This uses
+one random start alongside zero and one initialization. Release simulation keeps the full
+start policy and always runs independently.
+
+## Evidence and experiments
+
+| Command | Output |
+|---|---|
+| `./modus evidence` | Rebuilds every program, checks the write-up and records artifact hashes and formal task declarations in `.factory/evidence/index.json` |
+| `./modus capabilities` | Program memory, thread IDs, driven pins and minimum event slack |
+| `./modus capabilities uart onewire --json` | Static pair check with linked scenario names and declared data allocations |
+| `./modus campaign calibration` | One good design and one planted one-cycle fault |
+| `./modus campaign concurrency --seed 17` | Icarus control and concurrent 1-Wire waveform comparison |
+| `./modus campaign isolation` | UART beside stalled SPI and I2C |
+| `./modus campaign host` | All threads, waits and loading beside a running thread |
+| `./modus campaign nec` | W19 long-read regression, including before the repair lands |
+| `./modus campaign timing` | Deadline boundaries and refusals |
+| `./modus campaign random` | Existing fixed-seed model and reference comparisons |
+| `./modus campaign reset` | Top, core and FIFO acceptance suites |
+| `./modus campaign mutation` | The existing mutation gate with a recorded seed |
+
+Campaigns create separate reports under `.factory/campaigns` with the replay command, input
+digest, result and available counterexamples. The seed is used by randomized gates. Fixed
+test fixtures keep their original stimuli. An interrupted campaign leaves an incomplete report.
+A report from another revision may be useful for investigation and cannot clear a release gate.
+The evidence index lists declared proof obligations. Use the formal gate for proof outcomes.
+Static checks use the unrelocated files and their declared data allocations. Read-only inputs
+and board wiring still need review.
+
+## Provider selection and work recommendations
+
+Claude remains the default for both roles. A reviewed change in the protected policy can set
+`loop.providers.builder` or `loop.providers.reviewer` to a mapping containing `type: local-json`,
+`executable` (absolute path) and `sha256` (digest of the executable). The builder setting also
+handles verifier generation. Each invocation starts a new offline process in the existing
+sandbox. The executable must run without network access, authentication or a daemon. A changed
+executable, unavailable sandbox or malformed response stops the attempt without fallback.
+
+The process receives one JSON object with `role`, `prompt`, `timeout_s` and a zero dollar budget
+on stdin. It returns a single JSON object with `status` equal to `done` and a string `summary`.
+A builder writes only in its workspace and private scratch directory. A reviewer has read-only
+candidate access and returns a `verdict` matching the schema in `loop/review.py`.
+
+`./modus improve --json` records ranked recommendations without starting an agent. The report
+uses package eligibility, release gates, recent CI evidence, campaign gaps and prior costs.
+Refresh CI with `./modus health`. Decisions stay under `.factory/decisions`.
+
+**Paid execution is opt-in.** After review, `./modus improve --allow W19 W15 --budget 3`
+authorizes at most one eligible package from that list with up to three dollars of reported
+usage. `--dispatch W19` selects only W19. Both forms require an explicit budget within policy.
+Neither merges nor pushes. Resuming preserves the original ceiling.
