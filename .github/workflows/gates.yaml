@@ -23,7 +23,7 @@ jobs:
       matrix:
         part: ${{ fromJSON(github.event_name == 'push' && '["factory", "gates", "proofs"]' || '["factory", "gates", "proofs", "mutation"]') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 90 }}
+    timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 180 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,10 +79,14 @@ jobs:
         run: ./modus gate --design --without formal
       # The proofs take an hour or more here. They are left out if exactly this chip has passed exactly these proofs
       # and this factory before. A run without proofs, because no landed package asks for them, leaves no mark.
+      # Only files that cannot change a verdict of the gate `formal` are left out of the hash. That gate reads nothing in test/ or oracle/.
       - name: Name the chip and its proofs by their content
         id: chip
         if: matrix.part == 'proofs'
-        run: echo "hash=$(git ls-tree HEAD src formal factory scripts modus .github | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -o pipefail
+          hash=$(git ls-tree -r HEAD src info.yaml formal factory scripts modus .github | awk -F'\t' '$2 !~ /^factory\/(human_gates\.yaml|README\.md|CONTRACTS\.md)$|^factory\/(prompts|tests)\//' | git hash-object --stdin)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - name: Look for a mark that its proofs have passed
         id: proved
         if: matrix.part == 'proofs'

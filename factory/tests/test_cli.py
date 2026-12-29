@@ -1,6 +1,7 @@
 """The command line: exit codes and fail-closed behaviour."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from factory import cli, env
 from factory.loop import doctor, engine
 from factory.loop.workspace import git
 from factory.result import ERROR, FAIL, PASS, Finding, GateResult
+from factory.tests.test_loop_clean import GONE, landed, make_run
 from factory.tests.test_loop_support import commit, repo, write
 
 
@@ -42,6 +44,27 @@ def gates_return(monkeypatch: pytest.MonkeyPatch, *results: GateResult) -> list:
 def test_status(here: Path, capsys: pytest.CaptureFixture) -> None:
     assert cli.main(["status"]) == 0
     assert "Deadline 2027-01-19 11:59 UTC" in capsys.readouterr().out
+
+
+def test_status_starts_with_what_waits_for_han(here: Path, capsys: pytest.CaptureFixture) -> None:
+    assert cli.main(["status"]) == 0
+    assert capsys.readouterr().out.startswith(("Waits for Han:\n", "Nothing waits for Han.\n"))
+
+
+def test_clean_lists_by_default_and_deletes_only_with_yes(here: Path, capsys: pytest.CaptureFixture) -> None:
+    run = make_run(here / ".factory/runs", here.parent)
+    landed(here)
+    assert cli.main(["clean"]) == 0
+    assert "Would delete" in capsys.readouterr().out and all(os.path.lexists(run / rel) for rel in GONE)
+    assert cli.main(["clean", "--yes"]) == 0
+    assert "Deleted" in capsys.readouterr().out and not any(os.path.lexists(run / rel) for rel in GONE)
+
+
+def test_clean_refuses_a_linked_runs_folder(here: Path, capsys: pytest.CaptureFixture) -> None:
+    (here / ".factory").mkdir()
+    (here / ".factory/runs").symlink_to(here.parent / "elsewhere")
+    assert cli.main(["clean", "--yes"]) == 2
+    assert "is a link" in capsys.readouterr().err
 
 
 def test_status_does_not_load_the_gates() -> None:

@@ -19,10 +19,11 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
 
        $command
 
-   Judged in this order: $gates. A check that needs a hidden file cannot pass here; the factory
+   $outside Judged in this order: $gates. A check that needs a hidden file cannot pass here; the factory
    repeats all checks outside with everything in place, and only that result counts. `python`,
    `iverilog`, `verilator`, `yosys`, `sby` and `cargo` are on PATH. There is no network, so use
    `cargo --offline`. It builds in `../tmp/target`; a `target/` folder is never part of your change.
+   $budget
 4. Encoding tables come from `spec/isa.yaml`: write them with `../$kit/modus gen --root .`, never by hand.
    `.hex` and `.cert.json` files beside a program are exactly what our assembler makes of its `.asm`. If your
    change alters them and you may write them, build them again.
@@ -33,12 +34,17 @@ Acceptance tests: $tests. Not in this workspace, on purpose: $hidden. Do not try
    that must occur exactly once: where the quoted text is right, write it that way; where it is not, say
    so and stop.
 6. Remove scratch files. Put temporary output in `../tmp`, not in the workspace.
+7. Before you finish, read the whole diff once. For each sentence in a comment, docstring, header or README that has
+   a number, a cycle, a reference to the spec, or a word such as every, all, only, never or exactly, find the line
+   that makes it true, or correct the sentence. Prefer correcting to deleting, and never delete a stated limit or gap.
+   When you fix one such mistake, look for the same kind of mistake in all your files.
 
 # Rules that never bend
 
 - Solve the general problem. Never special-case a test, a test value, a file name or the test bench.
 - Never weaken, skip, silence or work around a check. No lint pragmas, no swallowed errors.
 - Tests, oracle, proofs, gates and CI are read-only. An edit there rejects the whole attempt.
+- Never write to `/tmp` or `$$TMPDIR`: other agents share those folders. Write only to `../tmp`.
 - The spec decides. If the spec, a test and this task disagree, or the spec is unclear, do not guess:
   stop, leave that part undone, and describe the conflict in your last message with file and line.
 - In `src/`, nothing may be named after, or useful for, only one protocol.

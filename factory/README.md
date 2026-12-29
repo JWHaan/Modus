@@ -87,7 +87,7 @@ never learn the passphrase. That protection is only as good as your habits:
 ## Daily use
 
 ```bash
-./modus status                          # what is ready, blocked or landed
+./modus status                          # what waits for Han, then what is ready, blocked or landed
 ./modus run W1 --dry-run                # look at the prompt first; free
 ./modus run W1                          # start the agent; costs money or plan usage
 ```
@@ -100,6 +100,32 @@ For most packages the tests come first:
 ```
 
 You can run several packages at once, each in its own terminal.
+
+**What waits for you** is the first section of `./modus status`:
+
+- `W16 is working: do not commit on main now` while a run's process lives. `run.json` stores its `pid`. A run
+  whose process is gone shows `stopped, not finished`. A run without a `pid` counts as working.
+- Each branch `factory/*` that `main` does not contain, with its age and the command that finishes it:
+  `git merge --no-ff -S` for a builder, the signing command for a verifier.
+- How many commits `main` has that `origin/main` does not have. This reads local refs only, so it is as
+  current as your last `git fetch`.
+- The days left until the next open gate, or how many days it is overdue.
+
+**Free disk space** with `./modus clean`:
+
+```bash
+./modus clean                           # list what would go, with sizes; deletes nothing
+./modus clean --yes                     # delete it
+```
+
+It touches only runs that ended `accepted` or `needs_human` and whose `Factory-Run:` trailer is on `main`.
+It deletes `kit/` (its links to the real tools are removed, not followed), `attempt-N/root` and `attempt-N/tmp`,
+in a run's `tmp/` only the entries named `gate*`, `cargo` and `target`, and in `attempt-N/out/` the `.vcd` and `.fst`
+files over 1 MB, the simulator builds (`build`, `sim_build`, `obj_dir`) and the pytest scratch folders (`tmp`, `.pytest_cache`).
+It keeps `ws/`, every `*.log` file, and the records: `run.json`, `prompt.md`, `commit-message.txt`, `ESCALATION.md`,
+and per attempt `packet.json`, `session.json`, `review.json`, `review-session.json`, `candidate/`, `candidate.diff`,
+`results.json` and `results.xml`. A record inside a folder that goes stays too. It never touches a run that is still
+running, blocked or rejected. It refuses to run if `.factory/runs` is a link.
 
 **When a run ends** it prints one of these words:
 
@@ -158,6 +184,7 @@ Only `run` without `--dry-run` starts an agent.
 | Command | What it does |
 |---|---|
 | `./modus doctor` | Checks tools, versions, login and signing key |
+| `./modus ci-tests` | Runs the factory's tests as the GitHub job `factory` does, in four parts, in a clean clone of HEAD. Refuses with uncommitted work. It finds files that were not committed and import names that clash, such as `from test.x import` in `oracle/tests`. It shares this computer's packages and system, so it cannot find a missing package or code that works only on macOS |
 | `./modus status` | Shows every package, the gates G1 to G4 and the days left |
 | `./modus goals` | Checks your five deliverables against evidence. `info.yaml`, `README.md` and `docs/info.md` must no longer describe the template |
 | `./modus run W1` | Lets an agent work on a package until it is accepted or a limit is reached |
@@ -169,6 +196,8 @@ Only `run` without `--dry-run` starts an agent.
 | `./modus guard --base main --head BRANCH` | Lists changes outside the packages' own files that are not signed |
 | `./modus gds-check FILE` | Judges the `metrics.csv` of a chip build |
 | `./modus packet RUN` | Shows why the last attempt of a run was rejected |
+
+In the workflow `gates`, every job except the proofs may take 180 minutes; the proofs 240. The proofs run once a week, and again when a file changes in `src/`, `formal/`, `factory/`, `scripts/` or `.github/`, or `info.yaml` or `modus`. Three files in `factory/` and two of its folders do not count: `human_gates.yaml`, `README.md`, `CONTRACTS.md`, `prompts/` and `tests/`. No verdict of a proof depends on them. A new file in `factory/` counts unless it lies in one of those folders.
 
 ## What it costs
 

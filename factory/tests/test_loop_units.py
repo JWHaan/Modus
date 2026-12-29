@@ -165,9 +165,41 @@ def test_signature_ignores_position_and_wording_only() -> None:
 def test_packet_has_the_contract_fields_and_is_bounded() -> None:
     many = [GateResult("sim", FAIL, [Finding("C" * 999, "m" * 9999, window="w" * 99_999, actual="a" * 9999)] * 50)]
     built = packet.build("W5", 2, 6, many, ["attempt 1: lint"])
-    assert set(built) >= {"package", "attempt", "attempts_left", "gate", "findings", "signature", "artifacts", "history"}
-    assert len(built["findings"]) == 5 and len(json.dumps(built)) < 25_000
+    assert set(built) >= {"package", "attempt", "attempts_left", "gate", "findings", "left_out", "signature", "artifacts", "history"}
+    assert len(built["findings"]) == 5 and built["left_out"] == 45 and len(json.dumps(built)) < 25_000
     assert len(packet.next_prompt("task", built)) < 25_000
+
+
+def test_a_sim_packet_keeps_five_findings_and_names_the_rest() -> None:
+    built = packet.build("W5", 1, 1, [GateResult("sim", FAIL, [Finding(f"C{n}", "m") for n in range(8)])], [])
+    assert [f["code"] for f in built["findings"]] == ["C0", "C1", "C2", "C3", "C4"] and built["left_out"] == 3
+    assert "3 more findings were left out" in packet.next_prompt("task", built)
+
+
+def review_problems(count: int, text: str = "x") -> GateResult:
+    return GateResult("review", FAIL, [Finding("REVIEW_PROBLEM", f"{n} {text}", file=f"src/{n}.v") for n in range(count)])
+
+
+def test_all_eight_review_problems_reach_the_next_prompt() -> None:
+    built = packet.build("W1", 1, 7, [review_problems(8)], [])
+    text = packet.next_prompt("task", built)
+    assert len(built["findings"]) == 8 and built["left_out"] == 0
+    assert all(f"{n} x" in text for n in range(8)) and "left out" not in text
+
+
+def test_review_problems_are_bounded_and_the_number_left_out_is_named() -> None:
+    built = packet.build("W1", 1, 7, [review_problems(30, "y" * 5000)], [])
+    shown = built["findings"]
+    assert 0 < len(shown) < 20 and built["left_out"] == 30 - len(shown)
+    assert sum(len(packet._describe(f)) for f in shown) <= packet.MAX_REVIEW_CHARS
+    assert f"{built['left_out']} more findings were left out" in packet.next_prompt("task", built)
+    short = packet.build("W1", 1, 7, [review_problems(30)], [])
+    assert len(short["findings"]) == 20 and short["left_out"] == 10
+
+
+def test_the_reviewer_is_told_to_report_every_problem() -> None:
+    template = (env.REPO / "factory/prompts/reviewer.md").read_text()
+    assert "The list must be complete" in template and "every changed file" in template and "look again" in template
 
 
 def test_a_long_finding_of_the_reviewer_arrives_whole() -> None:

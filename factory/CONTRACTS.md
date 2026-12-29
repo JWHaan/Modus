@@ -85,7 +85,7 @@ def run_gates(names: list[str], ctx: Context, fail_fast: bool = True) -> list[Ga
 | `sim` | Every scenario in `options["scenarios"]`, or else `test/scenarios/*.yaml`, on every simulator in policy, then the oracle verdict. Of `test/scenarios/`, it runs those of the package being judged and of landed packages, and names the others as `left_out`; without a package it runs all, as `./modus goals` does. `mutation` uses the same ones. No scenarios is an `error` |
 | `formal` | Every entry of `formal/manifest.yaml`: proof passes, its cover task is reached, each planted bug makes it fail, claim "unbounded" only with `mode prove`. A planted bug that does not apply is the error `BUG_STALE`, a fault of the manifest and not of the design. One entry, with its cover task and planted bugs, gets 30 minutes in total; after that it is `PROOF_TIMEOUT`. With the engines `abc pdr` and `abc bmc3`, which name no property, the assertions are counted in the design that SBY read |
 | `mutation` | Kill rate below policy. Survivors are checked for equivalence and listed, each with a line in `src/` and with `reached`: whether any scenario gives the changed bit the other value |
-| `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
+| `acceptance` | Trusted pytest paths from `package["tests"]`; missing path, zero tests, a collection error, any skip, xfail or xpass, or a test that never ran blocks. The result is pytest's last line and its exit code, which must agree, never a file. Pytest first collects every test id in one run, then each `test_*.py` file below the paths runs as its own confined part, four at a time, with its own scratch folder; scratch of passed tests is removed (`tmp_path_retention_policy = failed`). Every part needs a result line, a crash or timeout blocks, and the parts together must run exactly the collected test ids, so a test that pytest collects but no part runs blocks too, and so does a file that is skipped while collecting. The time limit covers the whole gate. Only a verifier package is judged by the tests in its own candidate, and its result always waits for Han |
 | `spec` | `spec/isa.yaml` and `spec/budgets.yaml` against the rules below |
 | `generated` | `./modus gen` output differs from what is committed: `tools/asm/src/isa_table.rs`, `model/isa_table.py`, `src/isa_defs.vh`, `docs/isa-table.md`. A target counts once its folder has content (`docs/isa-table.md` once `spec/isa.yaml` exists). Encodings are never typed by hand. W1 may write all four, so that it can change an instruction later: that begins with Han's signed change of `docs/ISA.md` and `docs/SPEC.md`, and then W1 runs again; `isa_defs.vh` is included above a module, never inside it |
 | `programs` | Rebuilds every `programs/*.asm` with the Rust assembler in the candidate root and blocks if the committed `.hex` or `.cert.json` differs by one byte, if one is missing, if a certificate names no thread with an entry and a checked event in `threads` (then nothing is certified), or if there are no programs. Once there are, W1, W3 and W4 also have this gate and may write the `.hex` and `.cert.json` files (`rebuilds` in `packages.yaml`), but no `.asm` |
@@ -369,7 +369,9 @@ export main → workspace (hidden paths removed) → agent edits → collect dif
 ```
 
 Feedback packet (`packet.json`): `package, attempt, attempts_left, gate, findings` (first 5, worst
-first, with cycle and window), `signature`, `artifacts`, `history` (one line per earlier attempt).
+first, with cycle and window; the review gate gets up to the first 20, and at most 30,000 characters of
+them in all), `left_out` (how many findings the list does not show), `signature`, `artifacts`, `history`
+(one line per earlier attempt).
 The signature is a hash of gate, finding codes, files and scenarios, without line or cycle numbers.
 The same signature `same_failure_limit` times in a row stops the run and writes `ESCALATION.md`.
 A session that the Claude plan's usage limit refuses is no attempt: the loop starts it again every 10 minutes, up to
@@ -378,6 +380,9 @@ A session that the Claude plan's usage limit refuses is no attempt: the loop sta
 The reviewer gets the change as text. A PNG file that is sound from its first to its last byte is left out, and a
 line gives its path and size, so that the reviewer can open it. Any other file is shown as text and counts for the
 limit of `MAX_DIFF_CHARS`, also one that only begins like a PNG file.
+
+When the reviewer returns a verdict, its session is saved as `attempt-N/review-session.json`, in the form of
+`session.json`. The verdict does not depend on it.
 
 File names must be plain ASCII without backslash, colon or tilde, and at most 200 characters with their path.
 

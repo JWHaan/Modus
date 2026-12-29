@@ -39,10 +39,13 @@ def _parser() -> argparse.ArgumentParser:
         sub.set_defaults(command=function)
         return sub
 
-    add("status", _status, "show every package, the human gates and the days left")
+    add("status", _status, "show what waits for Han, every package, the human gates and the days left")
     add("goals", _goals, "check the five deliverables against evidence")
     sub = add("doctor", _doctor, "check tools, versions, login and signing key")
     sub.add_argument("--ci", action="store_true", help="only what a CI machine needs")
+    sub = add("clean", _clean, "list, or with --yes delete, the files of finished runs that are on main; keeps every record")
+    sub.add_argument("--yes", action="store_true", help="delete; without it, only list what would go, with sizes")
+    add("ci-tests", _ci_tests, "run the factory's tests as the GitHub job does, in a clean clone of HEAD")
     sub = add("run", _run, "let an agent work on a package until the gates accept it")
     sub.add_argument("package")
     sub.add_argument("--role", choices=["builder", "verifier"], help="verifier writes the package's tests")
@@ -95,11 +98,24 @@ def _status(args: argparse.Namespace) -> int:
     return PASSED
 
 
+def _clean(args: argparse.Namespace) -> int:
+    from factory.loop.clean import clean
+
+    print(clean(env.REPO, delete=args.yes))
+    return PASSED
+
+
 def _goals(args: argparse.Namespace) -> int:
     from factory.goals import main as goals
 
     with _claim(env.STATE / "goals"):
         return goals()
+
+
+def _ci_tests(args: argparse.Namespace) -> int:
+    from factory.ci_tests import run
+
+    return run(env.REPO)
 
 
 def _doctor(args: argparse.Namespace) -> int:
@@ -134,7 +150,7 @@ def _run(args: argparse.Namespace) -> int:
     if outcome.branch:
         print(f"branch: {outcome.branch}\nreview: git show {outcome.branch}")
         if outcome.status == engine.NEEDS_HUMAN:
-            print(f"to accept it, sign it yourself: git switch {outcome.branch} && git commit --amend --no-edit -S")
+            print(f"to accept it, sign it yourself: {engine.sign_command(outcome.branch)}")
         if args.push:
             title = f"{args.package}: {loop.project.package(args.package)['title']}"
             print(engine.push(env.REPO, outcome.branch, title, _pull_request_text(outcome)))

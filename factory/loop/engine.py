@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import secrets
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ REJECTED = "rejected"
 BLOCKED = "blocked"
 
 USAGE_POLL_S = 600  # a session that the plan refuses costs nothing
+OUTSIDE = ("sim", REGRESSION)  # gates that need src/, which an agent with src/ hidden does not have
 Answer = TypeVar("Answer", GeneratorResult, Review)
 
 GateRunner = Callable[[list[str], Path, Path, dict, dict], list[GateResult]]
@@ -66,6 +68,7 @@ class Record:
     attempts: int = 0
     gates: list[dict] = field(default_factory=list)
     branch: str | None = None
+    pid: int | None = None  # the ./modus process that runs it: ./modus status checks that it lives
 
 
 class Engine:
@@ -136,7 +139,16 @@ class Engine:
 
     def _task(self, package: dict, plan: Plan) -> str:
         template = (self.repo / "factory" / "prompts" / f"{plan.role}.md").read_text()
-        command = f'../{KIT}/modus gate {" ".join(plan.gates)} --package {package["id"]} --root . --out ../tmp/gates'
+        outside = [g for g in plan.gates if g in OUTSIDE] if "src/**" in plan.hidden else []
+        names = [g for g in plan.gates if g not in outside]
+        command = f'../{KIT}/modus gate {" ".join(names)} --package {package["id"]} --root . --out ../tmp/gates'
+        skipped = f"Not in that command: {', '.join(outside)}. `src/` is hidden here, and the factory runs them outside." if outside else ""
+        minutes = self.project.policy["loop"]["attempt_timeout_s"] / 60
+        budget = (
+            f"Your session has a time limit of {minutes:g} minutes. A session that hits it is not judged. The full command can take "
+            "20 minutes. While you work, run one gate at a time by naming it in the command, and run the slow ones once near the end. "
+            "Finish with 10 minutes of the limit left."
+        )
         gates = ", ".join(plan.gates)
         if plan.earlier_tests:
             command += f" --earlier {' '.join(plan.earlier_tests)}"
@@ -156,6 +168,8 @@ class Engine:
             hidden=", ".join(f"`{p}`" for p in plan.hidden) or "nothing",
             gates=gates,
             command=command,
+            outside=skipped,
+            budget=budget,
             kit=KIT,
         )
 
@@ -172,7 +186,7 @@ class Engine:
             run_dir, workspace, task = self.prepare(package, plan, base)
         except (ToolError, OSError) as exc:
             return Outcome(BLOCKED, str(exc))
-        record = Record(run_dir.name, name, plan.role, base, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        record = Record(run_dir.name, name, plan.role, base, datetime.now(timezone.utc).isoformat(timespec="seconds"), pid=os.getpid())
         try:
             outcome = self._attempts(package, plan, run_dir, workspace, task, record, max_attempts)
         except (ToolError, OSError, subprocess.SubprocessError) as exc:
@@ -324,6 +338,7 @@ class Engine:
             record.cost_usd += limits.budget_usd
             return GateResult("review", ERROR, [Finding("REVIEW_CRASH", f"{type(exc).__name__}: {exc}")])
         (directory / "review.json").write_text(json.dumps(review.verdict, indent=1, default=str) + "\n")
+        (directory / "review-session.json").write_text(json.dumps(review.session.__dict__, indent=1) + "\n")
         return result
 
     def _diff_text(self, base: str, diff: Diff, directory: Path) -> str:
@@ -419,6 +434,11 @@ def _new_run_dir(runs: Path) -> Path:
             return path
         except FileExistsError:
             continue
+
+
+def sign_command(branch: str) -> str:
+    """How a person signs a verifier's branch. The CLI and the board print this same text."""
+    return f"git switch {branch} && git commit --amend --no-edit -S"
 
 
 def push(repo: Path, branch: str, title: str, body: str) -> str:

@@ -10,11 +10,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from factory.loop.checks import run_checks
+from factory.loop.checks import REGRESSION, run_checks
 from factory.loop.engine import ACCEPTED, BLOCKED, NEEDS_HUMAN, REJECTED, push
 from factory.loop.guard import check_commits
+from factory.loop.project import Plan
 from factory.loop.review import Review
-from factory.loop.runner import ERROR, TIMEOUT, USAGE_LIMIT, GeneratorResult
+from factory.loop.runner import DONE, ERROR, KIT, TIMEOUT, USAGE_LIMIT, GeneratorResult
 from factory.loop.workspace import git
 from factory.env import ToolError
 from factory.result import ERROR as GATE_ERROR, PASS, GateResult
@@ -374,6 +375,37 @@ def test_a_name_with_wildcards_hides_no_other_file(repo: Path) -> None:
     step = put("docs/*.png", png(8))
     _, (prompt,) = docs_run(repo, lambda ws: (step(ws), write(ws, "docs/a.png", "assign answer = 42;\n")))
     assert "+assign answer = 42;" in prompt and "not shown as text: docs/*.png" in prompt
+
+
+def test_the_reviewers_session_is_saved_beside_its_attempt(repo: Path) -> None:
+    session = GeneratorResult(DONE, "reviewed the change", 0.5, 12.0, "reviewer-model")
+    outcome = make_engine(repo, GOOD, reviewer=FakeReviewer(session=session)).run("P1")
+    assert outcome.status == ACCEPTED
+    saved = json.loads((outcome.run_dir / "attempt-1" / "review-session.json").read_text())
+    assert saved == {"status": "done", "summary": "reviewed the change", "cost_usd": 0.5, "duration_s": 12.0, "model": "reviewer-model"}
+
+
+def test_a_rejecting_reviewers_session_is_saved_and_the_verdict_stands(repo: Path) -> None:
+    reviewer = FakeReviewer({"approve": False, "problems": [{"file": "tools/a.py", "problem": "x"}]}, session=GeneratorResult(DONE, "no", 0.1, 1.0, "m"))
+    outcome = make_engine(repo, GOOD, reviewer=reviewer).run("P1", max_attempts=1)
+    assert outcome.status == REJECTED and outcome.branch is None
+    assert json.loads((outcome.run_dir / "attempt-1" / "review-session.json").read_text())["summary"] == "no"
+
+
+@pytest.mark.parametrize("role", ["builder", "verifier"])
+def test_the_agent_hears_its_time_limit_and_the_gates_that_run_outside(repo: Path, role: str) -> None:
+    engine = make_engine(repo, GOOD)
+    package = {"id": "P1", "title": "Adder tool", "done_when": "It adds."}
+    hidden = Plan(role, False, ["tools/**"], ["src/**"], ["lint", "sim", REGRESSION], [], [], [])
+    text = engine._task(package, hidden)
+    command = next(line for line in text.splitlines() if "/modus gate" in line)
+    assert command.split()[:4] == [f"../{KIT}/modus", "gate", "lint", "--package"]
+    assert "lint, sim, regression." in text  # the judged list is unchanged
+    assert "Not in that command: sim, regression." in text and "the factory runs them outside" in text
+    assert "time limit of 60 minutes" in text and "not judged" in text and "20 minutes" in text and "10 minutes" in text
+    assert "read the whole diff once" in text and "$TMPDIR" in text and "/tmp" in text
+    shown = engine._task(package, Plan(role, False, ["tools/**"], [], ["lint", "sim", REGRESSION], [], [], []))
+    assert "gate lint sim regression --package P1" in shown and "not in that command" not in shown
 
 
 def test_reviewer_is_not_asked_about_a_failing_candidate(repo: Path) -> None:

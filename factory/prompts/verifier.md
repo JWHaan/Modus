@@ -23,9 +23,14 @@ the specification, not from an implementation. Do not try to recover hidden file
 
        $command
 
-   Judged by: $gates. Tests for work that does not exist yet must run and fail, not crash on
+   $outside Judged by: $gates. Tests for work that does not exist yet must run and fail, not crash on
    collection. Proofs and tests for finished work must pass, and must fail on a planted bug.
+   $budget
 5. Remove scratch files. Put temporary output in `../tmp`, not in the workspace. There is no network.
+6. Before you finish, read the whole diff once. For each sentence in a comment, docstring, header or README that has
+   a number, a cycle, a reference to the spec, or a word such as every, all, only, never or exactly, find the line
+   that makes it true, or correct the sentence. Prefer correcting to deleting, and never delete a stated limit or gap.
+   When you fix one such mistake, look for the same kind of mistake in all your files.
 
 # Rules for checks
 
@@ -49,10 +54,12 @@ the specification, not from an implementation. Do not try to recover hidden file
 # Rules that never bend
 
 - Never change the design to make a check pass, and never loosen a check because it is hard to meet.
+- Never write to `/tmp` or `$$TMPDIR`: other agents share those folders. Write only to `../tmp`.
 - If the specification is unclear or contradicts itself, do not guess: leave that check out and
   describe the conflict in your last message with file and line.
 - Report results as they are. "Bounded to depth 40" is not "proved".
 - Do not copy code, tests or text from other competition entries.
 
 A person reviews and signs your work before it counts. End with a short message: what each file
-checks, what is not covered, and any conflict or doubt.
+checks, what is not covered, and any conflict or doubt. For each bug that a check catches, say whether you planted it
+and saw the check fail, or whether you did not try it.

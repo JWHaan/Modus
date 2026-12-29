@@ -8,6 +8,8 @@ import re
 from factory.result import Finding, GateResult
 
 MAX_FINDINGS = 5
+MAX_REVIEW_FINDINGS = 20  # the reviewer finds more problems at once, and each one left out costs a round
+MAX_REVIEW_CHARS = 30_000
 _MAX_MESSAGE = 1_800  # a finding of the reviewer often ends with its failing case
 _MAX_WINDOW = 2_000
 
@@ -28,13 +30,15 @@ def signature(results: list[GateResult]) -> str:
 
 def build(package: str, attempt: int, attempts_left: int, results: list[GateResult], history: list[str]) -> dict:
     bad = failing(results)
+    findings, left_out = _select(bad)
     return {
         "package": package,
         "attempt": attempt,
         "attempts_left": attempts_left,
         "gate": bad[0].gate,
         "status": bad[0].status,
-        "findings": [_bounded(f) for r in bad for f in r.findings][:MAX_FINDINGS],
+        "findings": findings,
+        "left_out": left_out,
         "signature": signature(results),
         "artifacts": [a for r in bad for a in r.artifacts][:10],
         "history": list(history),
@@ -67,6 +71,8 @@ def next_prompt(task: str, packet: dict) -> str:
         lines += ["", f"{number}. {_describe(finding)}"]
     if not packet["findings"]:
         lines += ["", "The check recorded no detail."]
+    if packet["left_out"]:
+        lines += ["", f"{packet['left_out']} more findings were left out of this list. The next attempt may show them."]
     if packet["history"]:
         lines += ["", "Earlier attempts:", *(f"- {line}" for line in packet["history"])]
     lines += ["", f"Attempts left: {packet['attempts_left']}. Repeating the same failure stops the run early."]
@@ -90,6 +96,25 @@ def _size(finding: dict) -> tuple:
     """Earliest cycle first, then the shortest evidence."""
     cycle = finding["cycle"]
     return (cycle is None, cycle or 0, len(finding["window"] or finding["message"]))
+
+
+def _select(bad: list[GateResult]) -> tuple[list[dict], int]:
+    """The findings the agent gets, worst first, and how many were left out.
+
+    The reviewer gets up to MAX_REVIEW_FINDINGS, and at most MAX_REVIEW_CHARS of them in all; every other gate gets MAX_FINDINGS.
+    """
+    everything = [f for r in bad for f in r.findings]
+    if bad[0].gate != "review":
+        shown = [_bounded(f) for f in everything[:MAX_FINDINGS]]
+        return shown, len(everything) - len(shown)
+    shown, size = [], 0
+    for finding in everything[:MAX_REVIEW_FINDINGS]:
+        item = _bounded(finding)
+        size += len(_describe(item))
+        if size > MAX_REVIEW_CHARS:
+            break
+        shown.append(item)
+    return shown, len(everything) - len(shown)
 
 
 def _bounded(f: Finding) -> dict:

@@ -12,7 +12,7 @@ import yaml
 
 from factory import env
 from factory.gates import Context, acceptance, run_gates
-from factory.result import FAIL, GateResult
+from factory.result import ERROR, FAIL, PASS, GateResult
 
 CALL = "from factory.testing import candidate_root, run_tool\ndef call(*a): return run_tool(candidate_root(), ['tools/t.py', *a])\n"
 
@@ -117,10 +117,98 @@ def test_no_tool_outlives_the_gate(ctx: Context, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(acceptance, "TIMEOUT_S", 5)
     tool = "import os, time\nwhile True: open(os.environ['TMPDIR'] + '/beat', 'a').write('x'); time.sleep(0.01)\n"
     assert judge(ctx, CALL + "def test_a(): call()", tool).findings[0].code == "TESTS_TIMEOUT"
-    beat = ctx.out / "acceptance" / "beat"
+    beat = next((ctx.out / "acceptance").rglob("beat"))  # each test file has its own scratch folder
     size = beat.stat().st_size
     time.sleep(0.3)
     assert size > 0 and beat.stat().st_size == size
+
+
+# --- files run in parts ---------------------------------------------------------------------------------
+
+
+def run_files(ctx: Context, files: dict[str, str]) -> GateResult:
+    """Every file below test/ is one of the package's tests."""
+    for name, text in files.items():
+        write(env.REPO / "test" / name, text)
+    ctx.package["tests"] = ["test"]
+    (result,) = run_gates(["acceptance"], ctx)
+    return result
+
+
+def test_a_failing_file_blocks_and_the_others_still_count(ctx: Context) -> None:
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "test_b.py": "def test_b(): assert 0"})
+    assert (result.status, [f.code for f in result.findings]) == (FAIL, ["ACCEPTANCE_FAILED"])
+    assert (result.metrics["tests"], result.metrics["failed"]) == (2, 1)
+
+
+def test_a_crashing_file_is_an_error(ctx: Context) -> None:
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "test_b.py": "import os\ndef test_b(): os._exit(0)"})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["TESTS_NO_REPORT"])
+
+
+def test_an_empty_file_is_an_error(ctx: Context) -> None:
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "test_b.py": ""})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["NO_TESTS"])
+
+
+def test_files_with_one_name_in_two_folders(ctx: Context) -> None:
+    result = run_files(ctx, {"a/test_same.py": "def test_a(): pass", "b/test_same.py": "def test_b(): pass"})
+    assert (result.status, result.metrics["tests"]) == (PASS, 2)
+
+
+def test_a_test_that_is_collected_but_not_run_by_a_part_is_a_count_error(ctx: Context) -> None:
+    """pytest also collects *_test.py, which the parts do not name, so the counts differ."""
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "b_test.py": "def test_b(): pass"})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["TESTS_COUNT"])
+
+
+def test_other_tests_do_not_make_up_for_a_lost_one(ctx: Context) -> None:
+    """The numbers agree: no part runs b_test.py, and test_c.py runs although pytest would leave it out."""
+    lost = {"b_test.py": "def test_b(): assert 0", "test_c.py": "def test_c(): pass", "conftest.py": "collect_ignore = ['test_c.py']"}
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", **lost})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["TESTS_COUNT"])
+    assert "test_b" in result.findings[0].message and "test_c" in result.findings[0].message
+
+
+def test_a_file_that_is_skipped_while_collecting_blocks_even_if_no_part_runs_it(ctx: Context) -> None:
+    skipped = "import pytest\npytest.importorskip('no_such_module')\ndef test_b(): pass"
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "b_test.py": skipped})
+    assert (result.status, [f.code for f in result.findings]) == (FAIL, ["ACCEPTANCE_SKIPPED"])
+
+
+@pytest.mark.parametrize("ending", [
+    "def test_b(): atexit.register(os._exit, 3)",
+    "def test_b(): atexit.register(os.kill, os.getpid(), 9)",
+    "def test_b(): pass\nif '--collect-only' in sys.argv: atexit.register(os._exit, 3)",
+])  # fmt: skip
+def test_a_good_last_line_does_not_excuse_a_bad_exit_code(ctx: Context, ending: str) -> None:
+    result = run_files(ctx, {"test_a.py": "def test_a(): pass", "test_b.py": "import atexit, os, sys\n" + ending})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["TESTS_CRASH"])
+    logs = [(ctx.out / "acceptance" / name / "pytest.log").read_text().splitlines()[-1] for name in ("collect", "part1")]
+    assert all(line.startswith("MODUS-RESULT") and '"failed": [], "skipped": []' in line for line in logs)
+
+
+def test_a_test_that_ends_pytest_early_did_not_run(ctx: Context) -> None:
+    """In its own process it is the last test, so no later one shows that the run was cut short."""
+    result = run_files(ctx, {"test_a.py": "import pytest\ndef test_a(): pytest.exit('x', 0)", "test_b.py": "def test_b(): pass"})
+    assert (result.status, [f.code for f in result.findings]) == (FAIL, ["ACCEPTANCE_SKIPPED"])
+
+
+def test_the_time_limit_is_for_all_files_together(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each file alone is in time. One after the other they are not."""
+    monkeypatch.setattr(acceptance, "TIMEOUT_S", 6)
+    monkeypatch.setattr(acceptance, "PARALLEL", 1)
+    result = run_files(ctx, {f"test_{n}.py": "import time\ndef test_a(): time.sleep(4)" for n in "ab"})
+    assert (result.status, [f.code for f in result.findings]) == (ERROR, ["TESTS_TIMEOUT"])
+
+
+def test_scratch_of_passed_tests_goes_and_of_failed_ones_stays(ctx: Context) -> None:
+    test = (
+        "def test_passes(tmp_path):\n    (tmp_path / 'mark').write_text('x')\n"
+        "def test_fails(tmp_path):\n    (tmp_path / 'mark').write_text('x')\n    assert 0\n"
+    )
+    assert run_files(ctx, {"test_scratch.py": test}).status == FAIL
+    assert [p.parent.name for p in (ctx.out / "acceptance").rglob("mark")] == ["test_fails0"]
 
 
 # --- the import path and settings of the judge --------------------------------------------------------
