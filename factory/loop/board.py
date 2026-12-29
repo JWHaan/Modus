@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from datetime import date, datetime, timezone
@@ -10,6 +11,7 @@ from pathlib import Path
 from factory.loop.clean import landed_runs
 from factory.loop.engine import sign_command
 from factory.loop.project import MAIN, VERIFIER, Project
+from factory.loop import freeze
 from factory.loop.workspace import git
 
 DEADLINE = datetime(2027, 1, 19, 11, 59, tzinfo=timezone.utc)
@@ -30,16 +32,56 @@ def state(project: Project, package: dict, commit: str, landed: set[str]) -> str
     return "ready"
 
 
-def last_runs(repo: Path) -> dict[str, str]:
-    """The newest run of each package. Run names begin with their start time."""
-    latest: dict[str, str] = {}
+def records(repo: Path) -> tuple[dict, list[str]]:
+    latest, warnings = {}, []
     for path in sorted((repo / ".factory" / "runs").glob("*/run.json")):
         try:
             record = json.loads(path.read_text())
-            latest[record["package"]] = f"{record['status']} ({record['role']}, {record['attempts']} attempts, ${record['cost_usd']:.2f}) {path.parent.name}"
+            if not all(isinstance(record[key], str) for key in ("package", "status", "role")):
+                raise ValueError()
+            if not isinstance(record["attempts"], int) or not isinstance(record["cost_usd"], (float, int)):
+                raise ValueError()
+            if not math.isfinite(record["cost_usd"]) or record["cost_usd"] < 0:
+                raise ValueError()
+            if any(record.get(k) is not None and not isinstance(record[k], str) for k in ("branch", "base", "phase", "reason")):
+                raise ValueError()
+            if not isinstance(record.get("models", []), list):
+                raise ValueError()
+            latest[record["package"]] = {**record, "run_id": path.parent.name}
         except (OSError, ValueError, KeyError, TypeError):
-            latest[path.parent.name] = "unreadable run.json"
-    return latest
+            warnings.append(path.parent.name)
+    return latest, warnings
+
+
+def summary(record: dict) -> str:
+    return (f"{record['status']} ({record['role']}, {record['attempts']} attempts, "
+            f"${record['cost_usd']:.2f}) {record['run_id']}")
+
+
+def last_runs(repo: Path) -> dict[str, str]:
+    latest, warnings = records(repo)
+    return {**{key: summary(r) for key, r in latest.items()}, **dict.fromkeys(warnings, "unreadable run.json")}
+
+
+def activity(name: str, current: str, r: dict, commit: str, branches: dict) -> str:
+    if current in ("landed", "frozen by G2"):
+        return current
+    if r.get("status") == "running":
+        if not _alive(r.get("pid")):
+            return "stopped, incomplete"
+        phase = r.get("phase") or ("review" if any("reviewer:" in str(m) for m in r.get("models", []) or []) else "run")
+        return f"waiting for {phase}" if str(r.get("reason")).startswith("waiting:") else f"running ({phase})"
+    if r.get("status") == "accepted":
+        if r.get("branch") not in branches:
+            return "accepted branch missing"
+        if r.get("base") != commit:
+            return "recheck on new base"
+        if branches[r["branch"]] != [commit, name, r["run_id"]]:
+            return "accepted branch changed"
+        return "awaiting integration"
+    if r.get("status") == "needs_human":
+        return "needs human review"
+    return current
 
 
 def waiting(project: Project, now: datetime) -> list[str]:
@@ -66,7 +108,7 @@ def _running(repo: Path) -> list[str]:
 
 def _alive(pid: object) -> bool:
     """A run with no usable pid, from before run.json named one, counts as working: the warning is the safe side."""
-    if not isinstance(pid, int) or pid <= 0:
+    if type(pid) is not int or not 0 < pid < 2**31:
         return True
     try:
         os.kill(pid, 0)
@@ -126,24 +168,59 @@ def _read(path: Path) -> dict | None:
     return record if isinstance(record, dict) else None
 
 
-def render(project: Project, now: datetime) -> str:
+def dashboard(project: Project) -> dict:
     commit = project.commit()
     landed = project.landed(commit)
-    runs = last_runs(project.repo)
+    latest, warnings = records(project.repo)
+    fmt = ("%(refname:strip=2)%00%(parent)%00%(trailers:key=Factory-Package,valueonly,separator=%2C)"
+           "%00%(trailers:key=Factory-Run,valueonly,separator=%2C)")
+    branches = {}
+    for line in git(project.repo, "for-each-ref", f"--format={fmt}", "refs/heads").splitlines():
+        branch, *values = line.split("\0")
+        branches[branch] = values
+    rows = {}
+    for n, package in project.packages.items():
+        r = latest.pop(n, {})
+        current = state(project, package, commit, landed)
+        writes = package.get("writes", [])
+        if current != "landed" and freeze.active(project.human_gates) and writes and all(map(freeze.locked, writes)):
+            current = "frozen by G2"
+        status = activity(n, current, r, commit, branches)
+        rows[n] = {"title": package["title"], "state": status, "eligibility": current,
+                   "run": {k: r[k] for k in ("run_id", "branch", "base", "status", "role", "phase", "reason",
+                                              "attempts", "cost_usd") if k in r}}
+    return {"main": commit, "head": project.commit("HEAD"), "packages": rows, "human_gates": project.human_gates,
+            "freeze": freeze.inventory(project.repo, commit), "deadline": DEADLINE.isoformat(),
+            "warnings": [*(f"run {n}: unreadable run.json" for n in warnings), *(f"unknown package {n}" for n in latest)],
+            "protected_changes": project.changed_protected(commit)}
+
+
+def render(project: Project, now: datetime, data: dict | None = None) -> str:
+    data = data or dashboard(project)
+    commit = data["main"]
+    landed = {n for n, p in data["packages"].items() if p["state"] == "landed"}
     waits = waiting(project, now)
     head = ["Waits for Han:", *(f"  {line}" for line in waits)] if waits else ["Nothing waits for Han."]
     rows = [("ID", "PACKAGE", "STATE", "LAST RUN")]
-    rows += [(n, p["title"], state(project, p, commit, landed), runs.pop(n, "-")) for n, p in project.packages.items()]
+    rows += [(n, p["title"], p["state"], summary(p["run"]) if p["run"] else "-") for n, p in data["packages"].items()]
     widths = [max(len(row[i]) for row in rows) for i in range(3)]
     lines = [*head, ""] + ["  ".join([*(cell.ljust(w) for cell, w in zip(row, widths)), row[3]]) for row in rows]
-    lines += ["", *(f"warning: run {name}: {text}" for name, text in runs.items())]
+    lines += ["", *(f"warning: {message}" for message in data["warnings"])]
     for name, gate in project.human_gates.items():
         done = f"accepted {gate['date']}" if gate["accepted"] is True else f"open, due {gate['due']}"
         lines.append(f"{name} {gate['title']}: {done}")
     for name, sha, stray in project.claims(commit):
         if stray and name not in landed:
             lines += ["", f"warning: commit {sha[:12]} says that it is {name}, but it does not count: it changes {', '.join(stray[:3])}"]
-    changed = project.changed_protected(commit)
+    for n, p in data["packages"].items():
+        if p["state"].startswith("waiting"):
+            lines.append(f"{n} {p['run'].get('reason')}")
+    if data["freeze"]["active"]:
+        label = "signature verified" if data["freeze"]["signed"] else "signature unverified"
+        lines.append(f"G2 baseline {data['freeze']['baseline'][:12]} ({label})")
+    if data["freeze"].get("drift"):
+        lines.append("G2 inputs changed: " + ", ".join(data["freeze"]["drift"]))
+    changed = data["protected_changes"]
     if changed:
         lines += ["", f"warning: {len(changed)} protected files differ from main; ./modus run will not start until they are committed"]
     left = DEADLINE - now

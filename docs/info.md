@@ -41,7 +41,7 @@ Do not share the wire of `HSCK` with another device while `onewire.asm`, `swd.as
 | `onewire.asm`, host | DQ on `uio[4]` | 95 |
 | `swd.asm`, host | SWCLK on `uio[5]`, SWDIO on `uio[6]` | 143 |
 | `dali.asm`, control device | sends on `uo[6]`, receives on `ui[7]` | 126 |
-| `nec.asm`, infrared receiver | receives on `ui[2]` | 106 |
+| `nec.asm`, infrared receiver | receives on `ui[2]` | 109 |
 | `mdio.asm`, target | MDC on `ui[2]`, MDIO on `uio[6]` | 77 |
 | `mil1553.asm`, remote terminal | receives on `ui[2]` and `ui[7]`, sends on `uo[6]` and `uo[7]`; `uio[7]` is a scratch pin, connect nothing to it | 157 |
 | `can_send.asm`, sender | TX on `uo[6]`, RX on `ui[7]`; `uio[7]` is a scratch pin, connect nothing to it | 113 |

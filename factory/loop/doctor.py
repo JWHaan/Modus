@@ -64,8 +64,18 @@ def loop_checks(repo: Path) -> list[Check]:
     enrolled = signers.is_file() and has_signers(signers.read_text())
     gh = shutil.which("gh")
     key = "a key is enrolled" if enrolled else f"no key in {SIGNERS}: protected changes cannot pass CI"
+    rules = env.policy()["loop"]
+    selected = rules.get("providers", {})
+    checks = []
+    if any(selected.get(role, {}).get("type", "claude") == "claude" for role in ("builder", "reviewer")):
+        checks.append(_claude())
+    if selected:
+        from factory.loop.providers import select
+        for role in selected:
+            provider = select(rules, role)
+            checks.append(Check(role, True, provider.name))
     return [
-        _claude(),
+        *checks,
         Check("signing key", enrolled, key, required=False),
         Check("gh", gh is not None, gh or "missing: --push will not work", required=False),
     ]

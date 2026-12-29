@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -46,6 +47,37 @@ def _parser() -> argparse.ArgumentParser:
     sub = add("clean", _clean, "list, or with --yes delete, the files of finished runs that are on main; keeps every record")
     sub.add_argument("--yes", action="store_true", help="delete; without it, only list what would go, with sizes")
     add("ci-tests", _ci_tests, "run the factory's tests as the GitHub job does, in a clean clone of HEAD")
+    for name, description in (("dashboard", "show local package activity and frozen inputs"),
+                              ("health", "diagnose CI and layout checks"),
+                              ("readiness", "check strict goals, CI evidence and release blockers")):
+        sub = add(name, _report, description)
+        sub.set_defaults(report=name)
+        sub.add_argument("--json", action="store_true", help="emit structured evidence")
+    from factory import campaigns, capabilities, evidence, local_verify, planner
+    sub = add("improve", planner.command, "recommend work or dispatch one approved package")
+    choice = sub.add_mutually_exclusive_group()
+    choice.add_argument("--dispatch", metavar="PACKAGE")
+    choice.add_argument("--allow", nargs="+", metavar="PACKAGE", help="dispatch the top eligible package on this list")
+    sub.add_argument("--budget", type=_positive, help="maximum whole dollars for this run")
+    sub.add_argument("--json", action="store_true")
+    sub = add("capabilities", capabilities.command, "inspect certified resources and compare unmodified programs")
+    sub.add_argument("names", nargs="*")
+    sub.add_argument("--json", action="store_true")
+    sub = add("campaign", campaigns.command, "run and record a replayable stress campaign")
+    sub.add_argument("campaign", choices=campaigns.CHOICES)
+    sub.add_argument("--seed", type=_positive)
+    add("evidence", evidence.command, "index documentation, current certificates and formal task declarations")
+    sub = add("verify", local_verify.command, "local repeat check with an isolated development cache")
+    sub.add_argument("gate", choices=local_verify.GATES)
+    sub.add_argument("--mode", choices=["refresh", "shadow", "reuse"], default="shadow")
+    sub.add_argument("--seed", type=_positive)
+    sub = add("integrate", _integrate, "rehearse two accepted program branches locally without landing")
+    sub.add_argument("packages", nargs=2)
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--review", action="store_true", help="request a paid independent review after all checks")
+    mode.add_argument("--preflight", action="store_true", help="only rebuild programs and certificates")
+    sub = add("resume", _run, "resume independent review using the original remaining budget")
+    sub.add_argument("resume_id")
     sub = add("run", _run, "let an agent work on a package until the gates accept it")
     sub.add_argument("package")
     sub.add_argument("--role", choices=["builder", "verifier"], help="verifier writes the package's tests")
@@ -105,6 +137,54 @@ def _clean(args: argparse.Namespace) -> int:
     return PASSED
 
 
+def _report(args: argparse.Namespace) -> int:
+    from factory import goals
+    from factory.loop import board
+    from factory.loop.project import Project
+
+    project = Project(env.REPO)
+    data = board.dashboard(project)
+    blockers = []
+    if args.report != "dashboard":
+        data["ci"] = []
+        with _claim(env.STATE / "goals"):
+            data["goals"] = goals.check(env.REPO, data["ci"], health_only=args.report == "health")
+        blockers = [f"{name}: {p}" for name, issues in data["goals"].items() for p in issues]
+        if args.report == "readiness":
+            data["program_images"] = goals.program_inventory(env.REPO)
+            if data["main"] != data["head"]:
+                blockers.append("HEAD differs from main")
+            if not data["freeze"].get("signed") or data["freeze"].get("drift"):
+                blockers.append("G2 baseline missing, unsigned or changed")
+            blockers.extend(f"{name} still open" for name, gate in project.human_gates.items() if not gate["accepted"])
+            if data["protected_changes"]:
+                blockers.append("protected changes pending")
+        data["blockers"] = blockers
+        if args.report == "health":
+            target = env.STATE / "health.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with _claim(target):
+                draft = target.with_suffix(".tmp")
+                draft.write_text(json.dumps({"revision": data["head"], "observed": datetime.now(timezone.utc).isoformat(),
+                                             "blockers": blockers, "ci": data["ci"]}, indent=2))
+                draft.replace(target)
+    if args.json:
+        print(json.dumps(data, indent=2, default=str))
+    else:
+        if args.report != "health":
+            print(board.render(project, datetime.now(timezone.utc), data))
+        for item in data.get("ci", []):
+            print(item["name"], item["state"], (item.get("revision") or "")[:8], item.get("url") or "")
+        for owner, images in data.get("program_images", {}).items():
+            missing = [image for image, state in images.items() if state == "missing"]
+            print(owner, "missing " + ", ".join(missing) if missing else "program images present")
+        for message in blockers:
+            print("open ", message)
+        if args.report != "dashboard" and not blockers:
+            print("All requested checks passed")
+    return REJECTED if blockers else PASSED
+
+
 def _goals(args: argparse.Namespace) -> int:
     from factory.goals import main as goals
 
@@ -127,19 +207,66 @@ def _doctor(args: argparse.Namespace) -> int:
     return PASSED if all(c.ok for c in checks if c.required) else UNDECIDED
 
 
+def _integrate(args: argparse.Namespace) -> int:
+    import tempfile
+    from factory.loop.integration import prepare
+    from factory.loop.project import Project
+    from factory.loop.workspace import export
+
+    project = Project(env.REPO)
+    evidence, names, package = prepare(project, args.packages)
+    if args.preflight:
+        names = ["programs"]
+    folder = env.STATE / "integration" / evidence["tree"]
+    folder.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(dir=folder))
+    (out / "inputs.json").write_text(json.dumps({**evidence, "gates": names, "package": package}, indent=2))
+    print("Combined tree", evidence["tree"], "checks", ", ".join(names), flush=True)
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        root = Path(tmp) / "candidate"
+        export(env.REPO, evidence["tree"], root)
+        status = _judge(names, root, out / "checks", package, {})
+        if not status and args.review:
+            from factory.loop.integration import review_pair
+            from factory.loop.providers import select
+            if prepare(project, args.packages)[0] != evidence:
+                raise env.ToolError("integration inputs changed before review")
+            result = review_pair(project, evidence, names, root, out, select(project.policy["loop"], "reviewer"))
+            _print_result(result)
+            if not result.ok:
+                return REJECTED
+    if project.commit() != evidence["base"] or prepare(project, args.packages)[0] != evidence:
+        raise env.ToolError("main or a candidate changed during integration")
+    if not status:
+        print("Preflight only. Simulation and regression pending." if args.preflight else "Combined checks passed.")
+    print("No branches changed. Human approval required." if args.review and not status else
+          "No branches changed. Independent integration review and human approval remain required.")
+    return status
+
+
 def _run(args: argparse.Namespace) -> int:
     from factory.loop import engine
     from factory.loop.doctor import missing_tools
-    from factory.loop.review import ClaudeReviewer
-    from factory.loop.runner import ClaudeGenerator
+    from factory.loop.providers import select
 
     rules = env.policy()["loop"]
     loop = engine.Engine(
         env.REPO,
-        ClaudeGenerator(rules["model"]),
-        ClaudeReviewer(rules["review_model"]),
+        select(rules, "builder"),
+        select(rules, "reviewer"),
         missing_tools=lambda: missing_tools(env.REPO, env.policy()),
     )
+    if getattr(args, "budget", None):
+        if args.budget > rules["run_budget_usd"] or args.budget <= 0:
+            raise env.ToolError("budget outside policy")
+        loop.project.policy["loop"]["run_budget_usd"] = args.budget
+        rules["run_budget_usd"] = args.budget
+    if hasattr(args, "resume_id"):
+        outcome = loop.resume(args.resume_id)
+        print(f"{outcome.status}: {outcome.reason}")
+        if outcome.branch:
+            print(f"branch: {outcome.branch}")
+        return {engine.ACCEPTED: PASSED, engine.REJECTED: REJECTED}.get(outcome.status, UNDECIDED)
     if args.dry_run:
         return _dry_run(loop, args)
     print(f"Running {args.package}: at most ${rules['run_budget_usd']}, records in .factory/runs/", flush=True)

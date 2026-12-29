@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from string import Template
 from typing import TypeVar
 
 from factory.env import ToolError
+from factory.loop import checkpoint, freeze
 from factory.loop import packet as packets
 from factory.loop.checks import REGRESSION, run_checks, tests_at_fault
 from factory.loop.guard import check_diff
@@ -69,6 +71,9 @@ class Record:
     gates: list[dict] = field(default_factory=list)
     branch: str | None = None
     pid: int | None = None  # the ./modus process that runs it: ./modus status checks that it lives
+    phase: str = "starting"
+    checkpoint: str = ""
+    budget_cap: float | None = None
 
 
 class Engine:
@@ -186,7 +191,13 @@ class Engine:
             run_dir, workspace, task = self.prepare(package, plan, base)
         except (ToolError, OSError) as exc:
             return Outcome(BLOCKED, str(exc))
-        record = Record(run_dir.name, name, plan.role, base, datetime.now(timezone.utc).isoformat(timespec="seconds"), pid=os.getpid())
+        with checkpoint.exclusive(run_dir):
+            return self._owned(package, plan, base, run_dir, workspace, task, max_attempts)
+
+    def _owned(self, package, plan, base, run_dir, workspace, task, max_attempts):
+        name = package["id"]
+        record = Record(run_dir.name, name, plan.role, base, datetime.now(timezone.utc).isoformat(timespec="seconds"), pid=os.getpid(),
+                        budget_cap=self.project.policy["loop"]["run_budget_usd"])
         try:
             outcome = self._attempts(package, plan, run_dir, workspace, task, record, max_attempts)
         except (ToolError, OSError, subprocess.SubprocessError) as exc:
@@ -199,6 +210,72 @@ class Engine:
         _save(run_dir, record)
         return outcome
 
+    def resume(self, run_id: str) -> Outcome:
+        """Recheck the original workspace, then request independent review of the exact checked tree."""
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", run_id):
+            return Outcome(BLOCKED, "invalid run ID")
+        directory = self.repo / ".factory" / "runs" / run_id
+        try:
+            if any(p.is_symlink() for p in (directory.parent.parent, directory.parent, directory, directory / "ws")):
+                return Outcome(BLOCKED, "invalid run directory")
+            with checkpoint.exclusive(directory):
+                record = Record(**json.loads((directory / "run.json").read_text()))
+                if (record.run_id != run_id or not record.checkpoint or record.branch
+                        or record.phase != "review" or record.status not in (BLOCKED, "running")):
+                    return Outcome(BLOCKED, "no reusable review checkpoint", directory)
+                if self.project.commit() != record.base:
+                    return Outcome(BLOCKED, "main changed, rerun the gates", directory)
+                package = self.project.package(record.package)
+                plan = self.project.plan(package, record.role, record.base)
+                problems = self.problems(package, plan, record.base)
+                if problems:
+                    return Outcome(BLOCKED, "; ".join(problems), directory)
+                if not math.isfinite(record.cost_usd) or record.cost_usd < 0 or self._remaining(record) <= 0:
+                    return Outcome(BLOCKED, "no remaining budget", directory)
+                attempt = directory / ("resume-" + secrets.token_hex(6))
+                attempt.mkdir()
+                with tempfile.TemporaryDirectory(dir=attempt) as tmp:
+                    workspace = Workspace(self.repo, record.base, Path(tmp) / "baseline", plan.hidden)
+                workspace.root = directory / "ws"
+                rules = self.project.policy["loop"]
+                diff = workspace.collect(attempt / "candidate", rules["max_changed_files"], rules["max_file_bytes"])
+                guard = check_diff(diff, plan.allowed, self.project.policy["protected"], tree_paths(self.repo, record.base),
+                                   verifier=plan.role == VERIFIER, frozen=freeze.active(self.project.human_gates))
+                if not guard.ok:
+                    return Outcome(BLOCKED, "workspace no longer passes guard", directory)
+                tree = write_tree(self.repo, record.base, diff, attempt / "index")
+                expected = checkpoint.fingerprint(record, tree, self.generator.name, self.reviewer.name, checkpoint.tools())
+                gates = [GateResult.from_dict(row) for row in record.gates]
+                if expected != record.checkpoint or not verdict(gates, plan.gates):
+                    return Outcome(BLOCKED, "checkpoint inputs changed, rerun the gates", directory)
+                root = attempt / "root"
+                export(self.repo, record.base, root)
+                overlay(root, diff)
+                if plan.writes_tests_for_builder and package["id"] in self.project.landed(record.base):
+                    remove(root, package["writes"])
+                record.pid = os.getpid()
+                record.status, record.reason = "running", ""
+                _save(directory, record)
+                try:
+                    review = self._review(package, plan, diff, gates, root, attempt, record)
+                except BaseException:
+                    record.status = BLOCKED
+                    _save(directory, record)
+                    raise
+                record.checkpoint = ""
+                record.gates = [g.to_dict() for g in [guard, *gates, review]]
+                record.phase = "reviewed"
+                _save(directory, record)
+                if review.ok:
+                    outcome = self._finish(package, plan, diff, directory, record)
+                else:
+                    outcome = Outcome(REJECTED if review.status == FAIL else BLOCKED, "review did not pass", directory)
+                record.status, record.reason, record.branch = outcome.status, outcome.reason, outcome.branch
+                _save(directory, record)
+                return outcome
+        except (ToolError, OSError, ValueError, TypeError, KeyError) as exc:
+            return Outcome(BLOCKED, str(exc), directory)
+
     def _attempts(
         self, package: dict, plan: Plan, run_dir: Path, workspace: Workspace, task: str, record: Record, max_attempts: int | None
     ) -> Outcome:
@@ -210,6 +287,8 @@ class Engine:
             if self._remaining(record) <= 0:
                 reason = f"the run budget of ${rules['run_budget_usd']} is spent"
                 break
+            record.checkpoint = ""
+            record.phase = "generation"
             record.attempts = attempt
             _save(run_dir, record)
             directory = run_dir / f"attempt-{attempt}"
@@ -217,6 +296,8 @@ class Engine:
             (directory / "prompt.md").write_text(prompt)
             session = self._patiently(lambda: self._generate(prompt, workspace, record), run_dir, record)
             (directory / "session.json").write_text(json.dumps(session.__dict__, indent=1) + "\n")
+            record.phase = "checks"
+            _save(run_dir, record)
             results, diff = self._evaluate(package, plan, workspace, session, directory, record)
             record.gates = [r.to_dict() for r in results]
             if results and all(r.ok for r in results):
@@ -243,7 +324,10 @@ class Engine:
         return Outcome(BLOCKED if undecided else REJECTED, f"{reason}; see {run_dir / 'ESCALATION.md'}", run_dir)
 
     def _remaining(self, record: Record) -> float:
-        return self.project.policy["loop"]["run_budget_usd"] - record.cost_usd
+        budget = self.project.policy["loop"]["run_budget_usd"]
+        if record.budget_cap is not None:
+            budget = min(record.budget_cap, budget)
+        return budget - record.cost_usd
 
     def _limits(self, record: Record) -> Limits:
         rules = self.project.policy["loop"]
@@ -260,7 +344,8 @@ class Engine:
             record.reason = f"waiting: {session.summary[:200]}"
             _save(run_dir, record)
             self.wait(USAGE_POLL_S)
-        raise UsageLimitError(f"{record.reason}. It did not pass in time; start the run again later")
+        hint = f" or resume review with ./modus resume {record.run_id}" if record.checkpoint else ""
+        raise UsageLimitError(f"{record.reason}. It did not pass in time; start the run again later{hint}")
 
     def _generate(self, prompt: str, workspace: Workspace, record: Record) -> GeneratorResult:
         limits = self._limits(record)
@@ -283,7 +368,8 @@ class Engine:
         rules = self.project.policy["loop"]
         diff = workspace.collect(directory / "candidate", rules["max_changed_files"], rules["max_file_bytes"])
         base_paths = tree_paths(self.repo, record.base)
-        guard = check_diff(diff, plan.allowed, self.project.policy["protected"], base_paths, verifier=plan.role == VERIFIER)
+        guard = check_diff(diff, plan.allowed, self.project.policy["protected"], base_paths, verifier=plan.role == VERIFIER,
+                           frozen=freeze.active(self.project.human_gates))
         if not guard.ok:
             return [guard], diff
         root = directory / "root"
@@ -293,9 +379,15 @@ class Engine:
             # Tests must fail without this package. Until it lands, main is already without it, and
             # what other packages put in the same folder stays.
             remove(root, package["writes"])
+        tool_id = checkpoint.tools()
         gates = self._run_gates(plan.gates, root, directory / "out", plan.judged(package))
         if not verdict(gates, plan.gates):
             return [guard, *gates], diff
+        record.phase = "review"
+        record.gates = [g.to_dict() for g in gates]
+        tree = write_tree(self.repo, record.base, diff, directory / "index")
+        record.checkpoint = checkpoint.fingerprint(record, tree, self.generator.name, self.reviewer.name, tool_id)
+        _save(directory.parent, record)
         return [guard, *gates, self._review(package, plan, diff, gates, root, directory, record)], diff
 
     def _run_gates(self, names: list[str], root: Path, out: Path, package: dict) -> list[GateResult]:
@@ -325,8 +417,13 @@ class Engine:
         def ask() -> Review:
             nonlocal limits
             limits = self._limits(record)
+            # An interruption during a billed call must never restore spent allowance.
+            record.phase = "review in flight"
+            _save(directory.parent, record)
             review = self.reviewer.review(build_prompt(template, package, plan.role, text, gates), root, limits)
             _charge(record, review.session, limits, f"{self.reviewer.name} reviewer")
+            record.phase = "review" if review.session.status == USAGE_LIMIT else "reviewed"
+            _save(directory.parent, record)
             return review
 
         try:

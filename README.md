@@ -18,10 +18,9 @@ The bit time is A cycles, whatever else is in the loop and whatever the other th
 refuses a program if it cannot show that every such instruction, on every path, starts in time.
 
 **Status, 29 December 2026.** The RTL is frozen since 28 December. The model, the assembler, the proofs and eleven
-programs are done. One of them, `nec.asm`, has a [known fault](docs/writeup/index.md#limits) in a rare case. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck. Its
+programs are done. [W19](docs/ai-log/2026-12-29-W19.md) fixes a lost NEC frame during a long host read. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck. Its
 netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories),
-given a reset of at least 4 cycles. It is a trial layout, not the final one. `main` has been laid out once with
-the same settings, but Tiny Tapeout's precheck has not run on that build. There is no FPGA run and no silicon.
+given a reset of at least 4 cycles. It is a trial layout, not the final one. The [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck, GDS checks and the gate-level test. There is no FPGA run and no silicon.
 
 | | |
 |---|---|
@@ -43,8 +42,7 @@ scripts/setup.sh
 ./modus goals
 ```
 
-The second command checks the five deliverables of the competition and says which are open. Expect open ones: the scenario for the
-repair of `nec.asm` is already in `test/scenarios/`, so the one about programs stays open until the repair lands, and the results of GitHub need a login.
+The second command checks the five deliverables of the competition and says which are open. GitHub checks require a login. The [NEC regression](test/scenarios/w19_nec_long_read.yaml) counts toward the programs goal once W19 lands.
 
 To assemble a program and get its timing certificate:
 
@@ -80,7 +78,7 @@ New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a 
 | [onewire.asm](programs/onewire.asm) | 1-Wire host at standard speed, with presence pulse and CRC | 95 |
 | [swd.asm](programs/swd.asm) | Serial Wire Debug host: reads and writes, parity, WAIT and FAULT | 143 |
 | [dali.asm](programs/dali.asm) | DALI control device: sends a forward frame, reports the answer | 126 |
-| [nec.asm](programs/nec.asm) | NEC infrared receiver: frames, repeat codes, wrong lengths | 106 |
+| [nec.asm](programs/nec.asm) | NEC infrared receiver: frames, repeat codes, wrong lengths | 109 |
 | [mdio.asm](programs/mdio.asm) | MDIO target, clause 22, one PHY address, MDC up to 2.5 MHz | 77 |
 | [mil1553.asm](programs/mil1553.asm) | MIL-STD-1553 remote terminal, without mode commands and status flags | 157 |
 | [can_send.asm](programs/can_send.asm) | CAN 2.0A sender, 500 kbit/s, with arbitration, stuff bits and CRC. Does not send again by itself | 113 |
@@ -89,6 +87,8 @@ New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a 
 The last eight were written without access to the RTL, the model or the trial programs. That does not
 make them blind in every sense: for MDIO, MIL-STD-1553 and CAN, feasibility trials came first and shaped the contracts. [How, and how they were checked](docs/writeup/index.md#protocols-that-came-after-the-chip).
 1-Wire, SWD, DALI and NEC need a host clock that rests at 0: [limits](docs/writeup/index.md#limits).
+
+Try the [UART and 1-Wire comparison](docs/writeup/guide.md#does-another-program-change-the-uart-echo) to see how a second protocol affects UART timing.
 
 ## Timing guarantees
 
