@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from factory import ci_health, env
+from factory.loop.project import Project
 from factory.result import verdict
 
 
@@ -94,9 +95,14 @@ def programs(root: Path, goal: dict) -> list[str]:
     """A tag counts only in a scenario that runs its program and has an exact check that shows what the tag says."""
     unmet = [f"{name} does not exist" for name in goal["files"] if not (root / name).is_file()]
     built = {Path(name).stem: str(Path(name).with_suffix(".hex")) for name in goal["files"]}
+    # Match gate --design. A pending scenario must neither block simulation nor earn coverage.
+    project = Project(root)
+    landed = project.landed(project.commit("HEAD"))
     covered: set[str] = set()
     for path in sorted((root / "test" / "scenarios").glob("*.yaml")):
         scenario = env.load_yaml(path)
+        if scenario.get("package") not in landed:
+            continue
         tags = scenario.get("covers", [])
         if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
             raise env.ToolError(f"{path.name}: covers must be a list of tags")
@@ -114,7 +120,7 @@ def programs(root: Path, goal: dict) -> list[str]:
             else:
                 covered.add(tag)
     unmet += [f"no scenario covers {tag}" for tag in goal["covers"] if tag not in covered]
-    return unmet or _gates(root, ["programs", "sim"], None)
+    return unmet or _gates(root, ["programs", "sim"], {"id": "design", "landed": sorted(landed)})
 
 
 def _exact(check: dict, family: str) -> bool:

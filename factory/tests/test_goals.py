@@ -204,7 +204,7 @@ def but(given: dict, **changes: object) -> dict:
 def scenario(repo: Path, name: str, program: str | None, covers: object, checks: list | None = None, peers: list | None = None) -> None:
     checks = list(CHECKS.values()) if checks is None else checks
     peers = [p for some in PEERS.values() for p in some] if peers is None else peers
-    text = {"name": name, "covers": covers, "checks": checks, "peers": peers, **({"program": program} if program else {})}
+    text = {"name": name, "package": "W0", "covers": covers, "checks": checks, "peers": peers, **({"program": program} if program else {})}
     write(repo, f"test/scenarios/{name}.yaml", json.dumps(text))
 
 
@@ -229,6 +229,19 @@ def programs(repo: Path) -> list[str]:
 
 def test_programs_are_done_when_covered_built_and_simulated(here: Path, covered: list) -> None:
     assert programs(here) == [] and [names for names, *_ in covered] == [["programs", "sim"]]
+
+
+def test_programs_simulate_only_landed_packages(here: Path, covered: list) -> None:
+    write(here, "test/scenarios/later.yaml", json.dumps({"package": "P1", "program": "programs/later.hex"}))
+    assert programs(here) == []
+    assert covered[0][2] == {"id": "design", "landed": ["W0"]}
+
+
+def test_unlanded_scenario_cannot_supply_required_coverage(here: Path, covered: list) -> None:
+    path = here / "test/scenarios/fast.yaml"
+    path.write_text(json.dumps(env.load_yaml(path) | {"package": "P1"}))
+    assert programs(here) == ["no scenario covers uart.baud_other"]
+    assert not covered
 
 
 @pytest.mark.parametrize("program", ["programs/spi.hex", "programs/uart.asm", "programs/uart/tx.hex", "test/uart.hex", None])
