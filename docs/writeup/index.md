@@ -1,8 +1,12 @@
 # Modus: protocols as programs, with time as part of the instruction
 
-**Status, 29 December 2026.** The chip's source is frozen since 28 December. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck.
-Its netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories), given a reset of at
-least 4 cycles. It is a trial layout, not the final one. There is no silicon. The eleven protocol programs include an NEC receiver with a [long-read regression test](../../test/scenarios/w19_nec_long_read.yaml).
+The host can replace a protocol by loading new instructions. Each program names the cycles when its pins should change. The assembler checks the deadlines before the program runs.
+
+[Watch three protocols on one simulated chip](../../site/README.md) · [Write a first program](guide.md) · [Review the evidence](#what-was-checked-and-how-far) · [See the limits](#limits)
+
+**Hardware status.** The RTL has been frozen since 28 December 2026. Trial layout 5 reached 72.7 MHz against a 60 MHz target.
+The [layout analysis](#the-layout) covers the 2,502-point comparison, its assumptions and a 39 ps pulse seen in a separate wire-delay simulation.
+The [29 December build](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck. The final build is pending. There is no silicon.
 
 ## The problem
 
@@ -99,7 +103,7 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 - There is no silicon, and the chip has not run on an FPGA.
 - `nec.asm` at the real speed of its protocol: the scenarios of the gates divide its times by up to 50. One [at full speed](../../test/surprise/slow/w13_nec_real_time.yaml)
   exists, and no gate runs it.
-- 1-Wire, SWD, DALI, NEC, MDIO and MIL-STD-1553 on the netlist of a layout, or with wire delays. They ran on the RTL and on the netlist of synthesis only.
+- The 24-scenario layout suite described below excludes 1-Wire, SWD, DALI, NEC, MDIO, MIL-STD-1553, CAN and the recorder. The [design checks](https://github.com/JWHaan/Modus/actions/runs/52801541292) exercise the RTL and synthesized netlist. They do not establish wire-delay behavior.
 - The final layout is not chosen. No timing number of a trial layout is a result of the final chip.
 - The run with wire delays, under [The layout](#the-layout), leaves out Tiny Tapeout's multiplexer and the pads.
 - IR drop was done only for the typical corner, and the trial used one RC corner.
@@ -146,7 +150,7 @@ memories, no difference. This needs a reset of at least 4 cycles, and the 512 bi
 the same values on both sides. We then put one wrong gate into each of eight copies of the netlist. The comparison refused all eight.
 Up to six of the scenarios per copy noticed only four, so a netlist that passes its scenarios can still be wrong.
 
-`main` was laid out on 26 December with the same settings. Tiny Tapeout's precheck did not run on that build; it passed on the later [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528), which has the same chip sources. We ran its netlist in Icarus
+The 26 December build of `main` used the same layout settings. Tiny Tapeout's precheck ran on the later [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528), which has the same chip sources, and passed. We ran the **26 December netlist** in Icarus
 with the wire delays of the layout, in the slow, typical and fast corner: 24 scenarios each, so 72 runs.
 
 - 69 of the 72 pass, and no run has a setup, hold or other timing violation. Outputs change between 0.67 and 2.57 ns after the clock edge.

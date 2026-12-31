@@ -1,74 +1,52 @@
 # Modus
 
-**A chip whose protocols are programs, with exact timing that is checked before a program runs.**
+**A programmable protocol emulator with compile-time timing checks.**
 
-Modus is an open-source protocol emulator for the
-[Jane Street x Tiny Tapeout competition](https://tinytapeout.com/competitions/jane-street-tt-protocol-emulator/).
-Four small threads read pins, drive pins and hit exact clock cycles. UART, SPI and I2C are loaded into
-the chip, not built into it: no block of the hardware knows a protocol.
+Modus is a 60 MHz, four-thread processor for the [Jane Street × Tiny Tapeout competition](https://tinytapeout.com/competitions/jane-street-tt-protocol-emulator/).
+The same hardware can echo UART bytes, send a CAN frame and answer a MIL-STD-1553 command.
+The host loads each program without resetting the chip. Before a program runs, the assembler checks that it can meet its pin deadlines.
 
-A program names the cycle in which a pin must change, and the instruction waits for that cycle by itself:
+[Run the simulator](https://jwhaan.github.io/Modus/play/) · [Browse programs](#programs) · [Read the write-up](docs/writeup/index.md) · [Check the evidence](#verification) · [Open the 3D viewer](https://gds-viewer.tinytapeout.com/?pdk=ihp-sg13cmos5l&model=https%3A%2F%2Fjwhaan.github.io%2FModus%2Ftinytapeout.oas)
 
-```asm
-send:   OUT  TX=d, +A        ; put the next data bit on the pin exactly A cycles after the last event
-        JMP  OSN, send       ; loop while bits are left
+## Try the simulator
+
+1. [Open the simulator](https://jwhaan.github.io/Modus/play/) or [download the offline ZIP](https://jwhaan.github.io/Modus/Modus-offline.zip), extract it and open **`Modus/index.html`**. In a repository clone, open **`site/index.html`**.
+2. Select **Load UART, then CAN, then MIL-STD-1553**. Choose **Skip to the end** to jump to the decoded messages. Select one to see the pin transitions and the instruction that ran in each cycle.
+3. Under **Change the program**, choose **CAN sender: One instruction too slow**. Find the missed deadline in the assembler output. Load the rejected example in the simulator to see the `LATE` flag.
+
+![Program memory and waveforms as MIL-STD-1553 replaces the CAN sender on thread 2 while UART continues on threads 0 and 1](docs/images/simulator.png)
+
+*UART keeps running while MIL-STD-1553 replaces the CAN sender on thread 2. The highlighted instruction corresponds to the waveform cursor.*
+
+The [simulator](site/README.md) runs a JavaScript port of the [reference model](model/chip.py) with simulated devices. The [hardware tests](#verification) run separately.
+
+## How it works
+
+A fixed rotation gives each thread one slot every four cycles. Even when an SPI transfer stalls, another thread can echo UART bytes [without moving a single UART edge](test/scenarios/w12_uart_while_spi_hangs.yaml).
+
+```mermaid
+flowchart LR
+  H[Host link] <--> M[Program and data SRAM]
+  H <--> Q[Eight FIFOs]
+  M <--> C[Four threads]
+  Q <--> C
+  C -->|Timed actions| P[Pin layer]
+  P -->|Samples and history| C
+  P <--> IO[Pins]
 ```
 
-The bit time is A cycles, whatever else is in the loop and whatever the other threads do. The assembler
-refuses a program if it cannot show that every such instruction, on every path, starts in time.
-
-**Status, 29 December 2026.** The RTL is frozen since 28 December. The model, the assembler, the proofs and eleven
-protocol programs are done; a twelfth program, a pin recorder, is a tool. [W19](docs/ai-log/2026-12-29-W19.md) fixes a lost NEC frame during a long host read. Trial layout 5 meets 60 MHz (72.7 MHz in the slow corner) and passes Tiny Tapeout's precheck. Its
-netlist equals the source in all 2,502 compared points (2,298 registers, 204 bits to pins or memories),
-given a reset of at least 4 cycles. It is a trial layout, not the final one. The [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck, GDS checks and the gate-level test. There is no FPGA run and no silicon.
-
-| | |
+| Resource | Specification |
 |---|---|
 | Clock | 60 MHz, one instruction per cycle, each thread every 4 cycles |
 | Threads | 4, none can delay another |
 | Memory | 256 words of program and 256 words of data, 16 bits each |
 | Technology | IHP 130 nm, 8x4 tiles |
 
-## Try it
+[Architecture and memory map](spec/architecture.md) · [Pin mapping](#pin-mapping) · [Host registers](docs/info.md)
 
-You need macOS on Apple silicon or Linux on x86-64, Python 3.11 and Rust. The first command installs the
-pinned tools inside this folder.
+## Programs
 
-```bash
-scripts/setup.sh
-```
-
-```bash
-./modus goals
-```
-
-The second command checks the five deliverables of the competition and says which are open. GitHub checks require a login. The [NEC regression](test/scenarios/w19_nec_long_read.yaml) counts toward the programs goal.
-
-To assemble a program and get its timing certificate:
-
-```bash
-cargo run --release --manifest-path tools/asm/Cargo.toml -- build programs/uart.asm -o uart.hex --cert uart.cert.json
-```
-
-`./modus gate --design` runs every gate of the finished packages on the chip. `./modus calibrate` shows
-that the gates still catch planted bugs.
-
-## Instruction set
-
-37 instructions of 16 bits. All take one slot of 4 cycles, taken branches included. Only `SET`, `OUT` and
-`WAIT` can take longer, because they wait for a point in time.
-
-| Group | Instructions |
-|---|---|
-| Change pins in an exact cycle | `SET`, `OUT` |
-| Find the exact cycle of a level or an edge | `WAIT` |
-| Move the time base | `NOW`, `ADV` |
-| Shift bits | `IN`, `BIT`, `PULL`, `PUSH` |
-| Compute | `LDI`, `LDIH`, `ADDI`, `CMPI`, `ANDI`, `TSTI`, `MOV`, `ADD`, `SUB`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `CRC`, `SWAP`, `CMP`, `LTU` |
-| Data and set-up | `LD`, `ST`, `GET`, `PUT`, `CFG` |
-| Flow | `JMP`, `DJNZ`, `JAL`, `JR`, `HALT` |
-
-New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a first checked program. The full reference is [spec/isa.md](spec/isa.md), the encodings are in [docs/isa-table.md](docs/isa-table.md).
+**Eleven protocol programs cover ten protocol families.** CAN has a separate sender and receiver. A twelfth program records pin changes. The table lists each implementation’s limits and its share of the 256-word program memory.
 
 | Program | What it does | Words |
 |---|---|---|
@@ -92,12 +70,45 @@ make them blind in every sense: for MDIO, MIL-STD-1553 and CAN, feasibility tria
 
 Try the [UART and 1-Wire comparison](docs/writeup/guide.md#does-another-program-change-the-uart-echo) to see how a second protocol affects UART timing.
 
+## Instruction set
+
+37 instructions of 16 bits. All take one slot of 4 cycles, taken branches included. Only `SET`, `OUT` and
+`WAIT` can take longer, because they wait for a point in time.
+
+| Group | Instructions |
+|---|---|
+| Change pins in an exact cycle | `SET`, `OUT` |
+| Find the exact cycle of a level or an edge | `WAIT` |
+| Move the time base | `NOW`, `ADV` |
+| Shift bits | `IN`, `BIT`, `PULL`, `PUSH` |
+| Compute | `LDI`, `LDIH`, `ADDI`, `CMPI`, `ANDI`, `TSTI`, `MOV`, `ADD`, `SUB`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `CRC`, `SWAP`, `CMP`, `LTU` |
+| Data and set-up | `LD`, `ST`, `GET`, `PUT`, `CFG` |
+| Flow | `JMP`, `DJNZ`, `JAL`, `JR`, `HALT` |
+
+New here? [docs/writeup/guide.md](docs/writeup/guide.md) goes from an idea to a first checked program. The full reference is [spec/isa.md](spec/isa.md), the encodings are in [docs/isa-table.md](docs/isa-table.md).
+
 ## Timing guarantees
 
-The guarantee has two halves:
+The [UART transmit loop](programs/uart.asm#L54-L55) schedules each bit relative to the preceding deadline. With `A = 60` at 60 MHz, the bit period is 1 µs.
+
+```asm
+send:   OUT  TX=d, +A
+        JMP  OSN, send
+```
+
+```mermaid
+flowchart LR
+  A[Previous deadline] -->|58 cycles| B[Latest permitted OUT start]
+  B -->|2 cycles| C[TX register updates]
+  C -->|60 cycles| D[Next bit deadline]
+```
+
+The diagram marks the **latest** start. An earlier `OUT` waits for its deadline. The guarantee applies to the digital pin register. [Physical output delays](#layout) are a separate measurement.
+
+Two checks establish the timing guarantee.
 
 1. **Hardware, once.** A `SET` or `OUT` that starts at least 2 cycles before its deadline changes the pin
-   in exactly that cycle, and a pin changes at no other time. Proofs without a depth limit cover this for every thread
+   in exactly that cycle, and the register holds its value between scheduled changes. Proofs without a depth limit cover this for every thread
    and pin: [formal/](formal/manifest.yaml).
 2. **Program, every time.** The assembler follows all paths of a program and refuses it if an instruction could
    start too late. Otherwise it writes a certificate with the spare cycles of each event, such as
@@ -147,6 +158,31 @@ memory: [how](test/programs/README.md). UART and I2C are tested
 in the same way ([scenario](test/scenarios/w12_uart_and_i2c.yaml)). UART, SPI and I2C together do not fit, they have 318 words.
 Each of the last eight programs in the list has a scenario beside the UART. They all use thread 2 and the words from 85 on, so only one of them can be loaded at a time as it is.
 
+## Verification
+
+The model, the assembler, the proofs and eleven protocol programs are done. The RTL was frozen on 28 December 2026.
+[W19](docs/ai-log/2026-12-29-W19.md) fixes a lost NEC frame during a long host read. The [regression scenario](test/scenarios/w19_nec_long_read.yaml) checks the next frame.
+
+```mermaid
+flowchart LR
+  S[Scenarios] --> R[RTL and synthesized netlist]
+  R --> W[Pin waveforms]
+  W --> J[Independent protocol checks]
+  A[Assembly] --> T[Timing checker]
+  T --> R
+  F[Formal properties] --> P[RTL proofs]
+```
+
+| Evidence | What it covers |
+|---|---|
+| [Design checks at a435ad9](https://github.com/JWHaan/Modus/actions/runs/52801541292) | 654 simulation runs across 109 scenarios, including multiple Verilator initial states. [Waveform judges](oracle/README.md) check observable protocol behavior. |
+| [Formal proofs](formal/manifest.yaml) | Hardware properties and their assumptions. See [proof boundaries](docs/writeup/index.md#what-is-not-checked). |
+| [Trial netlist comparison](docs/writeup/index.md#the-layout) | 2,502 compared points agreed under the reset and memory assumptions [below](#layout). |
+| [GDS build at ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) | Tiny Tapeout precheck and physical checks passed. The standard gate-level test checks outputs after reset. |
+
+At `a435ad9`, 30 scenarios for JTAG, PS/2 and USB belong to unfinished packages. They receive no coverage credit.
+The [verification write-up](docs/writeup/index.md#what-was-checked-and-how-far) explains what was measured. [How AI was used](docs/writeup/index.md#how-it-was-built) describes the independent test, implementation and review roles.
+
 ## Layout
 
 8x4 Tiny Tapeout tiles in IHP 130 nm, with two SRAM macros for program and data. These results are from
@@ -170,8 +206,7 @@ trial layout 5 of 26 December 2026. GitHub Actions built it on a trial branch, a
 The build compares the Magic boxes with a fixed list, and any other box fails it. After the build, the 24
 test scenarios of that day (UART, SPI, I2C, UART with SPI and with I2C at once, host link, all threads and pins) ran on the finished netlist in Icarus on a
 Mac and passed the same judges as the RTL. No delays were simulated, and the project wrote the cell models
-from the cells' names; they are not the foundry's. The other eight protocol programs and the recorder came later and
-have not run on the netlist of any layout. The logs of these runs are not in this repository.
+from the cells' names; they are not the foundry's. The other eight protocol programs and the recorder came later, so these 24 scenarios exclude them. The logs of these runs are not in this repository.
 
 With the same cell models, Yosys also compared the finished netlist with the source: all 2,298 registers and all
 204 bits that leave the logic stay equal, given a reset of at least 4 cycles. 512 of the registers hold FIFO data and have no
@@ -184,17 +219,38 @@ their old contents is proved for all time, for core and pin layer, in [formal/tw
 that the word of a waiting instruction does not change. The two memories also have undefined
 contents at power-on, and here nothing protects a program: it must write a data word before it reads it.
 
-Still open:
+### Physical limits and remaining work
 
-- The final layout. The [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed the precheck, but the last build has to follow the last change. On the netlist of the build of 26 December, with the wire
-  delays of the layout, 69 of 72 runs passed; the other three show [a pulse of up to 39 ps](docs/writeup/index.md#the-layout).
+- **Final layout.** A fresh build is still due after the last change.
+- **Bidirectional pins.** With wire delays on the 26 December main build, 69 of 72 runs passed. The [same scenario](test/scenarios/w7_all_uio.yaml) in each corner showed [a low pulse of up to 39 ps](docs/writeup/index.md#the-layout) when switching between release and driving high. The effect on external receivers remains unknown.
 - IR drop is done only for the typical corner, and only one RC corner is used.
 - There is no FPGA run and no silicon.
+
+## Reproduce the checks
+
+Use a full Git clone on Apple silicon macOS or x86-64 Linux with Python 3.11, Rust and an authenticated GitHub CLI. The checker reads commit history to identify completed packages and GitHub Actions results for the current commit. Run it on a clean checkout of `main`.
+
+```bash
+git clone https://github.com/JWHaan/Modus.git
+cd Modus
+scripts/setup.sh
+./modus goals
+```
+
+To build a UART image and its timing certificate, write both files outside the checkout so it stays clean.
+
+```bash
+out=$(mktemp -d)
+cargo run --release --target-dir "$out/target" --manifest-path tools/asm/Cargo.toml -- build programs/uart.asm -o "$out/uart.hex" --cert "$out/uart.cert.json"
+```
+
+`./modus gate --design` runs the checks for completed packages. `./modus calibrate` checks whether the gates catch deliberately planted bugs. See the [simulator test commands](site/README.md#rebuild-and-verify) for the separate browser suite.
 
 ## Where things are
 
 | Path | Contents |
 |---|---|
+| [site/](site/README.md) | Offline simulator and browser tests |
 | [docs/writeup/](docs/writeup/index.md) | Why it is built this way, and the evidence |
 | [spec/](spec/architecture.md) | Architecture and instruction set. They decide when anything disagrees |
 | `src/` | The chip |
@@ -203,7 +259,9 @@ Still open:
 | [factory/](factory/README.md) | The AI agents that wrote most of this, and the gates that judge them |
 | [docs/ai-log/](docs/ai-log/) | Every finished run of the factory, also the failed ones, and a report of each accepted run |
 
+[HANDOFF.md](HANDOFF.md) records the original design brief. Use the [specification](spec/architecture.md) for current behavior and the [write-up](docs/writeup/index.md) for results and limits.
+
 ## Licence
 
-Apache-2.0. The build setup comes from the
+[Apache-2.0](LICENSE) · [Third-party sources and notices](THIRD_PARTY.md). The build setup comes from the
 [Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template).

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Reprogram a simulated Modus protocol emulator or inspect its Tiny Tapeout layout in 3D.">
+<title>Modus · Programmable protocol emulator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f8f6;color:#172623;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:0 5% 32px}
+nav,footer,.brand{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+nav,footer{padding:22px 0;font-size:.9rem}
+nav{border-bottom:1px solid #c9d3cf}
+.brand{gap:10px;margin-right:auto;font-size:1.22rem;letter-spacing:-.04em;font-weight:750}
+a{color:inherit;text-underline-offset:4px}
+a:hover{color:#006557}
+a:focus-visible{outline:3px solid #266ae0;outline-offset:4px}
+header{padding:clamp(32px,6vw,64px) 0 34px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(2.2rem,5vw,3.8rem);line-height:1.07;letter-spacing:-.035em;text-wrap:balance}
+header p{margin-top:16px;max-width:660px;font-size:1.1rem;color:#435451}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.tool{display:flex;flex-direction:column;background:white;border:1px solid #ccd6d2;border-radius:14px;padding:24px;text-decoration:none}
+.tool:hover{border-color:#117c64;box-shadow:0 4px 18px #153e3410}
+figure{margin:0 0 22px;aspect-ratio:2;overflow:hidden;background:#0c1513;border-radius:6px}
+img{width:100%;height:100%;display:block;object-fit:contain}
+.tool:first-child img{object-fit:cover;object-position:50% 88%}
+h2{font-size:1.45rem;letter-spacing:-.02em}
+.tool p{color:#435451;margin:7px 0 22px}
+.action{margin-top:auto;align-self:flex-start;background:#123f37;color:white;padding:10px 17px;border-radius:7px;font-weight:600}
+.tool:hover .action{background:#006553}
+footer{color:#435451}
+footer span{margin-right:auto}
+@media(max-width:720px){section{grid-template-columns:1fr;gap:16px}.tool{padding:16px}nav,footer{gap:12px}footer span{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Project">
+  <span class="brand"><svg width="38" height="24" viewBox="0 0 38 24" aria-hidden="true"><path d="M1 19H9V5H19V19H29V5H37" stroke="#00745e" stroke-width="3" fill="none"/></svg>Modus</span>
+  <a href="https://github.com/JWHaan/Modus/blob/main/docs/writeup/index.md">Write-up</a>
+  <a href="https://github.com/JWHaan/Modus">GitHub</a>
+</nav>
+<header>
+  <h1>One chip, ten protocol families.</h1>
+  <p>Modus runs protocols as programs. Watch the pins change as you load new code, or explore the layout of the four-thread processor that runs it.</p>
+</header>
+<section aria-label="Explore Modus">
+  <a class="tool" href="play/index.html">
+    <figure><img src="simulator.png" alt="Simulated pin waveforms beside the active assembly instruction"></figure>
+    <h2>Protocol simulator</h2>
+    <p>Keep UART running as you replace CAN with MIL-STD-1553. Step through the reference model one clock cycle at a time.</p>
+    <span class="action">Run the simulator →</span>
+  </a>
+  <a class="tool" href="https://gds-viewer.tinytapeout.com/?pdk=ihp-sg13cmos5l&amp;model=https%3A%2F%2Fjwhaan.github.io%2FModus%2Ftinytapeout.oas">
+    <figure><img src="layout.png" alt="Trial layout with two SRAM blocks along the lower edge"></figure>
+    <h2>3D layout viewer</h2>
+    <p>Explore the routing and two SRAM blocks in Tiny Tapeout’s viewer. This is a trial layout for the IHP 130 nm process.</p>
+    <span class="action">Open the 3D viewer ↗</span>
+  </a>
+</section>
+<footer>
+  <span>60 MHz target · 4 threads · 8 × 4 tiles</span>
+  <a href="Modus-offline.zip" download>Offline simulator</a>
+  <a href="{{BUILD_URL}}">Layout build</a>
+  <a href="play/LICENSE">Licence</a>
+</footer>
+</main>
+</body>
+</html>
