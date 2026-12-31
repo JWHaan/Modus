@@ -4,9 +4,9 @@ The host can replace a protocol by loading new instructions. Each program names 
 
 [Watch three protocols on one simulated chip](../../site/README.md) · [Write a first program](guide.md) · [Review the evidence](#what-was-checked-and-how-far) · [See the limits](#limits)
 
-**Hardware status.** The RTL has been frozen since 28 December 2026. Trial layout 5 reached 72.7 MHz against a 60 MHz target.
-The [verification report](verification.md) separates the 738 RTL and synthesis runs from the 327 wire-delay runs and explains the three pin failures.
-The [29 December build](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck. The final build is pending. There is no silicon.
+**Final layout, 31 December 2026.** The [final GDS build](https://github.com/JWHaan/Modus/actions/runs/52926801492) at [c8112b7](https://github.com/JWHaan/Modus/commit/c8112b743209dc257a1eb381e924adae776f1123) passed all 10 Tiny Tapeout prechecks, the gate-level reset test and the project's physical checks. Static timing met the 60 MHz target across all three corners. There are no silicon measurements yet.
+
+The [verification report](verification.md) distinguishes the final build from the 738 RTL and synthesis simulations and the 327 archived wire-delay runs. Three wire-delay runs exposed the same [bidirectional pin limitation](#limits).
 
 ## The problem
 
@@ -105,9 +105,8 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 - There is no silicon, and the chip has not run on an FPGA.
 - The regular gates shorten NEC and DALI timing. The optional full-speed [NEC](../../test/surprise/slow/w13_nec_real_time.yaml) and [DALI](../../test/surprise/slow/w13_dali_real_time.yaml) cases are separate.
 - Layout simulations check the other pins while the recorder runs. They do not check the recorded data words or cover the 14 additional whole-chip scenarios.
-- The final layout is not chosen. No timing number of a trial layout is a result of the final chip.
 - The run with wire delays, under [The layout](#the-layout), leaves out Tiny Tapeout's multiplexer and the pads.
-- IR drop was done only for the typical corner, and the trial used one RC corner.
+- IR drop was done only for the typical corner, and the final build used one RC corner.
 - The assembler's method, section 7 of [spec/isa.md](../../spec/isa.md), has a machine-checked proof in
   [formal/method](../../formal/method/README.md), with its assumptions listed there. Outside it are the search in the assembler,
   whose results are checked for our programs and for random ones only, and the induction over the length of a run, which is argued
@@ -116,13 +115,11 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 
 ## The layout
 
-Trial layout 5 of 26 December 2026 is 8x4 tiles in IHP 130 nm with two SRAM macros. GitHub Actions built it on a trial
-branch, and all jobs were green. It is a trial. Its settings are on `main` (`src/config.json`, `info.yaml`); only the
-file with the empty shell of the memory has another name than in the trial.
+The [final layout](https://github.com/JWHaan/Modus/actions/runs/52926801492) occupies 8×4 tiles in IHP 130 nm CMOS5L. Two SRAM macros hold programs and data. The [3D viewer](https://gds-viewer.tinytapeout.com/?pdk=ihp-sg13cmos5l&model=https%3A%2F%2Fjwhaan.github.io%2FModus%2Ftinytapeout.oas) loads the final OAS file. The image below illustrates the earlier placement from trial 5.
 
 ![Trial layout: a wide die with the logic cells in one cluster left of the middle, two memory macros below them at the bottom edge, and no logic in the right part](../images/layout.png)
 
-It is a drawing made from the layout file, not a photo.
+The table gives the final build results from 31 December.
 
 | What one sees | What it is |
 |---|---|
@@ -132,27 +129,28 @@ It is a drawing made from the layout file, not a photo.
 | The grey area, mostly on the right | Filler cells that compute nothing |
 | The thin frame | The edge of the 8x4 tiles, about 1.72 mm x 0.71 mm |
 
-| Item | Result of the trial |
+| Item | Final build |
 |---|---|
 | Area used | 33.1 %, with 19,770 logic cells (fillers not counted) and 2,296 flip-flops |
-| Speed, slow corner | 72.7 MHz for a target of 60 MHz (setup slack +2.84 ns at a period of 16.6 ns) |
-| Smallest hold slack | 0.27 ns, in the fast corner |
+| Worst setup slack | +2.84 ns at a 16.6 ns clock period (slow corner) |
+| Worst hold slack | +0.266 ns (fast corner) |
 | Layout against netlist (LVS) | Match |
 | Antenna, slew and capacitance | Clean |
 | Magic rule check | 58,587 boxes, all inside the foundry's memory macros |
-| Tiny Tapeout precheck, with the full KLayout rule check | Passed |
+| Tiny Tapeout precheck, including KLayout | 10/10 checks passed |
 
-The build compares the Magic boxes with a fixed list, and any other box fails it. Afterwards, the 24 test scenarios of that day (UART,
-SPI, I2C, UART with SPI and with I2C at once, host link, all threads and pins) ran on the finished netlist in Icarus on a Mac and passed the same judges as the
-RTL.
+The final build matched all 58,587 entries on the fixed list of Magic findings inside the SRAMs. It reported zero new findings and zero LVS errors. LVS treats the SRAMs as black boxes.
+
+### Earlier netlist experiments
+
+On 26 December, 24 scenarios ran on trial layout 5 in Icarus without wire delays. They passed the same checks as the RTL.
 
 Yosys also compared the finished netlist with the source, register by register: 2,298 registers and 204 bits that go to pins or
 memories, no difference. This needs a reset of at least 4 cycles, and the 512 bits of FIFO data, which have no reset, start with
 the same values on both sides. We then put one wrong gate into each of eight copies of the netlist. The comparison refused all eight.
 Up to six of the scenarios per copy noticed only four, so a netlist that passes its scenarios can still be wrong.
 
-The 26 December build of `main` used the same layout settings. Tiny Tapeout's precheck ran on the later [build of ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528), which has the same chip sources, and passed. We ran the **26 December netlist** in Icarus
-with the wire delays of the layout, in the slow, typical and fast corner: 24 scenarios each, so 72 runs.
+For the wire-delay experiments we ran the 26 December main-branch netlist in Icarus at the slow, typical and fast corners. Its netlist matches the final build byte for byte. The three delay files differ only in their date headers. The first 24 scenarios produced 72 runs.
 
 - 69 of the 72 pass, and no run has a setup, hold or other timing violation. Outputs change between 0.67 and 2.57 ns after the clock edge.
 - The other three are one scenario, `w7_all_uio`, in the three corners. The value and the enable of a `uio` pin come from two registers and arrive up to
@@ -163,7 +161,7 @@ The later eight protocol programs and the recorder contributed 85 more scenarios
 
 What these results do not show:
 
-- They are not results of the final chip. The logs of the build, of the netlist runs and of the comparison are not in this repository, so a reader cannot repeat them from here.
+- The wire-delay scenarios were run on the archived files. The final workflow ran its own reset smoke test. The earlier simulation logs and comparison scripts are outside this repository.
 - LVS treats the memories as black boxes, so it does not compare their insides.
 - The netlist runs and the comparison of trial layout 5 had no delays. The cell models of all these runs were written by the project from the cells' names, not by the foundry.
 - Tiny Tapeout's gate-level job is only a smoke test: it looks for defined outputs after reset.

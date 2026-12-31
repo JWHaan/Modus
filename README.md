@@ -178,35 +178,34 @@ flowchart LR
 | [Simulation and mutation tests](https://github.com/JWHaan/Modus/actions/runs/52786944884) | 123 scenarios × 6 runs each across Icarus, Verilator and the synthesized netlist. [Waveform judges](oracle/README.md) check the pins. See the [report by protocol and revision](docs/writeup/verification.md) for coverage and failures. |
 | [Formal proofs](formal/manifest.yaml) | Hardware properties and their assumptions. See [proof boundaries](docs/writeup/index.md#what-is-not-checked). |
 | [Trial netlist comparison](docs/writeup/index.md#the-layout) | 2,502 compared points agreed under the reset and memory assumptions [below](#layout). |
-| [GDS build at ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) | Tiny Tapeout precheck and physical checks passed. The standard gate-level test checks outputs after reset. |
+| [Final GDS at c8112b7](https://github.com/JWHaan/Modus/actions/runs/52926801492) | All 10 Tiny Tapeout prechecks passed. The gate-level smoke test confirmed defined outputs after reset. |
 
 The totals exclude 30 scenarios for JTAG, PS/2 and USB because their programs are unfinished.
 The [verification write-up](docs/writeup/index.md#what-was-checked-and-how-far) explains what was measured. [How AI was used](docs/writeup/index.md#how-it-was-built) describes the independent test, implementation and review roles.
 
 ## Layout
 
-8x4 Tiny Tapeout tiles in IHP 130 nm, with two SRAM macros for program and data. These results are from
-trial layout 5 of 26 December 2026. GitHub Actions built it on a trial branch, and all jobs were green.
-**It is a trial, not the final layout.**
+The [final GDS build](https://github.com/JWHaan/Modus/actions/runs/52926801492) for commit [c8112b7](https://github.com/JWHaan/Modus/commit/c8112b743209dc257a1eb381e924adae776f1123) passed on 31 December 2026. Modus uses 8×4 Tiny Tapeout tiles in IHP 130 nm CMOS5L, with separate program and data SRAMs. Static timing met the 60 MHz target at all three corners.
+
+[Final 3D layout](https://gds-viewer.tinytapeout.com/?pdk=ihp-sg13cmos5l&model=https%3A%2F%2Fjwhaan.github.io%2FModus%2Ftinytapeout.oas) · [Timing, artifacts and checksums](docs/writeup/verification.md)
 
 ![Trial layout: a wide die with the logic cells in one cluster left of the middle, two memory macros below them at the bottom edge, and no logic in the right part](docs/images/layout.png)
 
-| Item | Result of the trial |
+| Item | Final build |
 |---|---|
 | Area used | 33.1 % |
 | Size | 19,770 logic cells (fillers not counted), 2,296 flip-flops |
-| Speed, slow corner | 72.7 MHz for a target of 60 MHz (setup slack +2.84 ns at a period of 16.6 ns) |
-| Smallest hold slack | 0.27 ns, in the fast corner |
+| Worst setup slack | +2.84 ns at a 16.6 ns clock period (slow corner) |
+| Worst hold slack | +0.266 ns (fast corner) |
 | Layout against netlist (LVS) | Match, with the memories as black boxes |
 | Antenna, slew and capacitance | Clean |
 | Magic rule check | 58,587 boxes, all inside the foundry's memory macros; nothing reported outside them |
-| Tiny Tapeout precheck, with the full KLayout rule check | Passed |
+| Tiny Tapeout precheck, including KLayout | 10/10 checks passed |
 | Tiny Tapeout gate-level job | Passed, but it is only a smoke test: outputs are defined after reset |
 
-The build compares the Magic boxes with a fixed list, and any other box fails it. After the build, the 24
-test scenarios of that day (UART, SPI, I2C, UART with SPI and with I2C at once, host link, all threads and pins) ran on the finished netlist in Icarus on a
-Mac and passed the same judges as the RTL. No delays were simulated, and the project wrote the cell models
-from the cells' names; they are not the foundry's. The other eight protocol programs and the recorder came later, so these 24 scenarios exclude them. The logs of these runs are not in this repository.
+The build checks the Magic reports against a fixed list of memory-macro findings. The final run found zero new or missing entries.
+
+**Earlier verification.** On 26 December, 24 scenarios passed on the trial netlist in Icarus without wire delays. These tests used project-written cell models. The final netlist matches the archived simulation netlist byte for byte. The [verification report](docs/writeup/verification.md) separates those experiments from the final build.
 
 With the same cell models, Yosys also compared the finished netlist with the source: all 2,298 registers and all
 204 bits that leave the logic stay equal, given a reset of at least 4 cycles. 512 of the registers hold FIFO data and have no
@@ -219,9 +218,8 @@ their old contents is proved for all time, for core and pin layer, in [formal/tw
 that the word of a waiting instruction does not change. The two memories also have undefined
 contents at power-on, and here nothing protects a program: it must write a data word before it reads it.
 
-### Physical limits and remaining work
+### Physical limits
 
-- **Final layout.** A fresh build is still due after the last change.
 - **Bidirectional pins.** On the 26 December netlist, [324 of 327 wire-delay runs](docs/writeup/verification.md#what-the-wire-delay-runs-show) passed across 109 scenarios and three corners. The [same scenario](test/scenarios/w7_all_uio.yaml) in each corner showed [a low pulse of up to 39 ps](docs/writeup/index.md#the-layout) when switching between release and driving high. The effect on external receivers remains unknown.
 - IR drop is done only for the typical corner, and only one RC corner is used.
 - There is no FPGA run and no silicon.

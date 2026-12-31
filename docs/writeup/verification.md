@@ -1,6 +1,8 @@
 # What was checked, on which version
 
-**31 December 2026.** The [whole-chip run](https://github.com/JWHaan/Modus/actions/runs/52786944884) passed all 738 RTL and synthesized-netlist simulations. The archived [wire-delay results](wire-delays.csv) cover a smaller set of scenarios. Of 327 runs, 324 passed. The same bidirectional pin test failed at all three timing corners.
+**31 December 2026.** The [final GDS build](https://github.com/JWHaan/Modus/actions/runs/52926801492) at [c8112b7](https://github.com/JWHaan/Modus/commit/c8112b743209dc257a1eb381e924adae776f1123) passed all 10 prechecks, gate-level simulation and the project's physical checks. The [engineering gates](https://github.com/JWHaan/Modus/actions/runs/52926800987) and [cocotb tests](https://github.com/JWHaan/Modus/actions/runs/52926800850) passed on the same commit.
+
+The earlier [whole-chip run](https://github.com/JWHaan/Modus/actions/runs/52786944884) passed all 738 RTL and synthesized-netlist simulations. The archived [wire-delay results](wire-delays.csv) cover a smaller set of scenarios. Of 327 runs, 324 passed. The same bidirectional pin test failed at all three timing corners.
 
 These are simulations, proofs and tool reports. There is no FPGA run and no silicon.
 
@@ -12,11 +14,12 @@ These are simulations, proofs and tool reports. There is no FPGA run and no sili
 | Chip source, git tree of `src/` | `07ff95aa8f226df3e8cf41a2e18b4ec19829e1b4` |
 | Chip source, SHA-256 of its six own Verilog files | `06611d3ce2c144f14b6d08cff504952fa37132f9f586c1d6a2bca46212daa1d7` ([command](#7-how-to-repeat-it)) |
 | Verification candidate `b77ef9c` | 14 whole-chip scenarios, a stricter mutation test and the browser pin display fix. `src/` is unchanged |
-| Layout build described in section 2 | Commit `ef97f1c`, 29 December. `src/` and `info.yaml` are identical to `93418d6` |
+| Layout build described in section 2 | Commit `c8112b7`, 31 December. `src/` and `info.yaml` are identical to `93418d6` |
 | Layout used for the simulations in section 3 | Build of 26 December, commit `312e222`. `src/` and `info.yaml` are identical too |
 
 | GitHub run | Commit | Result |
 |---|---|---|
+| [Final layout, precheck, physical checks, gate-level test and viewer](https://github.com/JWHaan/Modus/actions/runs/52926801492) | `c8112b7` | All five jobs passed |
 | [Published simulator and readiness baseline](https://github.com/JWHaan/Modus/actions/runs/52875605536) | `1856b59` | 109 scenarios. Its RTL matches the W22 baseline. |
 | [Additional scenarios, proofs and mutation run](https://github.com/JWHaan/Modus/actions/runs/52786944884) | `b77ef9c` | 123 scenarios, 109 proof tasks and the three-part mutation check at seed 40 passed on the candidate branch. |
 | [Layout, precheck, layout checks, gate-level job](https://github.com/JWHaan/Modus/actions/runs/52463752528) | `ef97f1c` | All jobs passed |
@@ -27,29 +30,30 @@ These are simulations, proofs and tool reports. There is no FPGA run and no sili
 **Tools.** Layout: LibreLane 3.1.0, Yosys 0.72, PDK `ihp-sg13cmos5l` at `e73adb40`, Tiny Tapeout action `ttihp27a`. Gates: OSS CAD Suite of
 21 December 2026 (Yosys 0.72+34, Icarus 14.0 development version, Verilator 5.055 development version, SBY 0.71), cocotb 2.1.0, Python 3.11, Rust 1.100.
 
-**Artifacts** of the layout run, with the SHA-256 that GitHub shows for each zip file. These archive digests come from GitHub. The file hashes below were calculated locally.
+**Final artifacts.** We checked each ZIP against the SHA-256 digest reported by GitHub for the [31 December build](https://github.com/JWHaan/Modus/actions/runs/52926801492). The submission archive identifies commit `c8112b743209dc257a1eb381e924adae776f1123`.
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `tt_submission` | 11,975,904 | `caf0edd68e36355c9cf001f8fbbf1258aa0a07df80439530e2b892b010aa8b75` |
-| `GDS_logs` | 225,102,566 | `1266ec84c64439fe32b33a411792d4145ab05008f65d23a71861315a89671a54` |
-| `precheck_reports` | 7,067 | `59671b6089a7ff6481a123db5228f3e049d73edad761fa3ec20f6cafd986cd22` |
-| `gatelevel_test_results` | 661,449 | `480540ae3586ca9671f73331397adf92a473dd578bb8405082342cc1bbbf2bb8` |
+| `precheck_reports` | 7,068 | `bb47caf46239d1b088306f151a48d0a07c2cf5f391ad8e71e000b19e59c738df` |
+| `tt_submission` | 12,177,204 | `1d41a22c85816db79b329c858d8d4418862716b4f0c6c392a6ba7673b9079c35` |
+| `GDS_logs` | 225,102,275 | `fe93c8fdd19c39ddbfbbd0ea96bf8d3d4a355b4dd799907e30c4027696be65e1` |
+| `gds_render` | 13,576,225 | `6784f6d53fb1de548aa118721e6949cb536355d1868679ca618ce44351310f63` |
+| `gatelevel_test_results` | 661,449 | `8bb10a3aae390351a65402c8618c0a7c9d3adc9498aa8d852455c20268c254f4` |
 
-GitHub lists 29 March 2027 as the expiry date for the build artifacts. The [GDS](https://jwhaan.github.io/Modus/tinytapeout.gds) and [OAS](https://jwhaan.github.io/Modus/tinytapeout.oas) links track the latest published layout. Use the hashes to identify this particular build.
+GitHub lists 31 March 2027 as the expiry date for the build artifacts. The [GDS](https://jwhaan.github.io/Modus/tinytapeout.gds) and [OAS](https://jwhaan.github.io/Modus/tinytapeout.oas) links track the latest published layout. Use the hashes to identify this particular build.
 
-| File from `ef97f1c` | SHA-256 |
+| File from `c8112b7` | SHA-256 |
 |---|---|
-| GDS | `0a34e1f20c5616c75da080a4f07bce43cd92bc0e5b35702d58b78d5cd05e1090` |
+| GDS | `e2405501ea42c94d1ffdb25f5283a23f376fb00dc9455787981dd5d72ccc0fe5` |
 | OAS | `98414fc19fa29cf280d8c303e0237e146044a30459067367df2b6c83f3f67dda` |
 | Netlist | `380a648b6c75efe9d288eeb3c69d6b2408485faf747eb4374031de6735b7a9e0` |
-| SDF nom_fast_1p32V_m40C | `ed3771030580b2bb30d6b33a3e7fdfb632374a516a88174d33684876342f42eb` |
-| SDF nom_slow_1p08V_125C | `bb24910cad9b3b62639e60b9b7c4ec3c1dda48f4e6c31dbeaf2c2c4c4a4cfb42` |
-| SDF nom_typ_1p20V_25C | `f06b555451a8d70663e26570b5a039ee204682e18cf3a6971402ea5684d73a70` |
+| SDF nom_fast_1p32V_m40C | `e30333adcb87057af599b4259257e8f73a88dff2b9ed8126edd03182533cc0bb` |
+| SDF nom_slow_1p08V_125C | `2ad831bac1f2a9e0c8ad95243bf87b0cb8431d4fcd9cf3b8b011615b1a497338` |
+| SDF nom_typ_1p20V_25C | `0e0cbfae40549b111ff66b4e1a20c463ebcaa75c6674574e21410348cf12c2d4` |
 
-The netlist used for the 26 December simulations and the 29 December submission netlist match byte for byte. The fast, typical and slow SDF files differ only in their `DATE` headers. We compared these inputs directly. The archived simulations below used the 26 December files.
+The 26 December simulation netlist matches both the 29 December and final 31 December netlists byte for byte. For each corner, the only difference in the SDF delay file is its `DATE` header. The wire-delay simulations in section 3 used the 26 December files.
 
-## 2. The layout: numbers of the build of `ef97f1c`
+## 2. Final layout at `c8112b7`
 
 The clock period is 16.6 ns, 60.2 MHz. Slack is the time to spare.
 
@@ -57,7 +61,7 @@ The clock period is 16.6 ns, 60.2 MHz. Slack is the time to spare.
 |---|---|---|
 | Slow: 1.08 V, 125 C | +2.84 ns (72.7 MHz) | 0.91 ns |
 | Typical: 1.20 V, 25 C | +7.81 ns | 0.51 ns |
-| Fast: 1.32 V, -40 C | +10.75 ns | 0.27 ns |
+| Fast: 1.32 V, -40 C | +10.75 ns | 0.266 ns |
 
 | Item | Result |
 |---|---|
@@ -70,7 +74,7 @@ The clock period is 16.6 ns, 60.2 MHz. Slack is the time to spare.
 | Voltage drop, typical corner only | At most 0.18 mV |
 | Tiny Tapeout's gate-level job | Passed. One smoke test: outputs are defined after reset |
 
-Only one RC corner was used. This is not the final layout.
+The build used a single RC corner for interconnect delays.
 
 ## 3. Protocols and levels
 
@@ -204,7 +208,7 @@ The proof checks deliberately introduce errors. The separate mutation test chang
 - The scenarios `w7_every_*` on a layout netlist.
 - Combinations of programs that no scenario names. Three protocols at once were never run.
 - A remaining [gap in the NEC receiver](index.md#limits), when a host holds both lines low for more than about 1.6 ms.
-- A separate simulation using the 29 December files. Section 1 compares them with the inputs to the 26 December runs.
+- A repeat of the wire-delay suite using the 29 or 31 December files. Section 1 compares them with the inputs to the 26 December runs.
 
 ## 7. How to repeat it
 
@@ -212,8 +216,8 @@ Start with `scripts/setup.sh` and `./modus doctor`.
 
 | Result | Command |
 |---|---|
-| Checksum of the source | `git archive 93418d6 src/core.v src/fifo.v src/host.v src/isa_defs.vh src/pins.v src/project.v \| tar xO \| shasum -a 256` |
-| Git tree of the source | `git rev-parse 93418d6:src` |
+| Checksum of the source | `git archive c8112b7 src/core.v src/fifo.v src/host.v src/isa_defs.vh src/pins.v src/project.v \| tar xO \| shasum -a 256` |
+| Git tree of the source | `git rev-parse c8112b7:src` |
 | RTL and synthesised netlist, all programs | `./modus gate --design --without formal` |
 | All proofs and their planted faults | `./modus gate --design --only formal` (40 minutes on GitHub) |
 | The scenarios on the golden model | `.venv/bin/python site/tests/run.py` (needs Node.js) |
