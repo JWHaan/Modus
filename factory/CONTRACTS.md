@@ -149,16 +149,34 @@ registers, memories and macros may hold anything, the same in both. A mutant tha
 time, and is replaced by another one (`proven_equal`). One that differs is only *possibly* different.
 
 Then the design runs all scenarios. This also shows which scenarios give the bit that a mutant changes the value
-that it changes, at any clock edge. Only those can notice the mutant, so only those run on it, and those that
-rejected most mutants so far run first. The report calls a survivor that no scenario gives that value not `reached`.
+that it changes, at any clock edge. Only those can notice the mutant. Of those, `replay.py` finds the ones in which no
+output pin of the mutant ever changes: it feeds the recorded inputs to all mutants at once, in a program written for this
+netlist. There the waveform is the one that the oracle has accepted already, so these are not run again. All others are judged by
+Icarus and the oracle, first the ones in which a pin surely changes. The replay never judges. Where it is not sure, because
+a bit is unknown, the scenario runs. A design that it has no rules for (`replay` in the metrics says so) runs on
+every scenario that reaches the mutant. That includes a design with a reset without a clock that does not come straight from a register or
+`rst_n`: logic could make a pulse there that has no length. The replay does not see such a pulse, but a register does. A mutant that
+puts logic, or a constant that resets, into such a reset is `unknown` in every scenario, so all of them run on it until one rejects it. A pulse
+of no length that the test bench makes at `clk` or `rst_n` ends all claims about that scenario. Every simulation of a mutant is compared with what the replay said, up to the
+time of the first difference, and a mutant of which it says that nothing changes anywhere still runs once. A contradiction
+(`REPLAY_WRONG`), also a rejection where no pin should have changed, a missing answer or a replay that takes too long is an `error`. The report calls a survivor that no scenario gives that value not `reached`.
 That is information; the rate does not depend on it.
+
+A simulation of a mutant that reaches `sim.timeout_s` says nothing. The other scenarios still run. If one of them rejects the mutant,
+it is killed, because the time-out takes nothing from that. If none does, the mutant survives as `not judged`, whatever the
+comparisons below would say. This holds in any order of the scenarios and in any split into parts. One case differs: a simulation that
+only tests the replay's answer that nothing changes. If it takes too long, the next scenario is the test, and one finished test in any
+part is enough. If none finishes, the mutant survives too. `timed_out` counts the mutants with a time-out, killed ones included.
+Which simulations take too long still depends on the computer.
 
 A mutant that no scenario rejects, and that changes no waveform, is searched for a difference from reset for
 `equivalence_depth` cycles. If there is none, it leaves the rate as `no_difference_within_depth`, which is bounded
 and not proved. If there is one, it survives. If the search takes longer than `equivalence_timeout_s`, the gate
 tries once more, for the same time, to prove the mutant equal for all time after a reset, with the contents of
 memories cut open. Only a proof counts (`proven_equal`); otherwise the mutant survives, and the report says
-why. This proof can miss a harmless mutant on the way to a memory's write port, because it also compares what a
+why. `./modus mutate` judges the finished chip more strictly (option `strict`): there a search that finds nothing excuses
+no mutant either, only the proof does. Loading a program takes thousands of cycles, so such a search finds nothing for almost any
+change. `excluded_unproven` counts the mutants that left the rate without a proof. This proof can miss a harmless mutant on the way to a memory's write port, because it also compares what a
 memory receives during reset. At least `min_mutants` must remain in the rate. The gate first compares the design with itself; if that fails,
 the result is an `error`.
 
@@ -171,6 +189,13 @@ differs. The search holds reset until nothing changes any more in this calculati
 pin: one cycle in most designs, more if a value or a strap pin passes through several registers.
 
 A bit that the source leaves undefined, such as one past the end of a register, is 0 in both copies.
+
+The run can be split: `./modus mutate --part K/N` judges all mutants on every Nth scenario and writes `part-K.json`, which is
+no verdict. `--parts DIR` gives the verdict from all N files. It chooses the mutants again and runs the comparisons itself.
+A part that is missing, incomplete, or about other files, mutants or another seed is an `error` (`PARTS_INCOMPLETE`).
+`mutation.timeout_s` holds for a whole run, for each part and for the verdict from parts, from its start to its last answer. After the
+limit no simulation and no comparison starts. One that is running may end, but then the result is an `error` (`MUTATION_TIMEOUT`),
+even if every answer is there. A part that takes longer writes no file.
 
 A mutant that Yosys cannot make is an `error` (`MUTANT_UNREADABLE`): neither the tests nor the design can cure it.
 

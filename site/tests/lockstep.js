@@ -67,10 +67,18 @@ function openLoop(given) {
   return { chip, lines: records.lines };
 }
 
-function compare({ chip, lines }, expected, trace) {
+function compare({ chip, lines, pins }, expected, trace) {
   for (let c = 0; c < expected.length / 6; c++) {
     const inputs = chip.levels.data[c], outs = chip.outs.data[c];
     const got = [inputs & 255, inputs >> 8, outs & 255, (outs >> 8) & 255, (outs >> 16) & 255];
+    // Check the displayed trace too. A host stop can change next cycle's outputs
+    // after this cycle has been recorded. Only the serial link supplies HMISO.
+    if (pins) {
+      const uo = pins[5 * c + 1], oe = pins[5 * c + 3];
+      const wantUo = expected[6 * c + 2], wantOe = expected[6 * c + 4];
+      if (((uo ^ wantUo) & 0xdf) || oe !== wantOe)
+        return `cycle ${c}: displayed uo (except HMISO) and uio_oe are ${uo & 0xdf},${oe}, expected ${wantUo & 0xdf},${wantOe}`;
+    }
     // The model writes uo[5] as 1 always, and so does the chip of this page; HMISO comes from the link.
     for (let i = 0; i < 5; i++) if (got[i] !== expected[6 * c + i]) return `cycle ${c}: ui uio uo uio_out uio_oe are ${got}, the model has ${[...expected.subarray(6 * c, 6 * c + 5)]}`;
   }

@@ -14,14 +14,14 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }} # main is judged at every push
 
 jobs:
-  # Four jobs side by side: the tests and the calibration of the factory, the gates on the chip, its proofs, and the weekly mutation run.
+  # Side by side: the tests and the calibration of the factory, the gates on the chip, its proofs, and once a week the mutation run in three parts.
   # Together they would not fit in the time: on 26 December the first two took 59 of their 60 minutes in one job.
   gates:
     name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'push' && '["factory", "gates", "proofs"]' || '["factory", "gates", "proofs", "mutation"]') }}
+        part: ${{ fromJSON(github.event_name == 'push' && '["factory", "gates", "proofs"]' || '["factory", "gates", "proofs", "mutation-1", "mutation-2", "mutation-3"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ matrix.part == 'proofs' && 240 || 180 }}
     steps:
@@ -107,9 +107,20 @@ jobs:
         with:
           path: .factory/proved
           key: proved-${{ runner.os }}-${{ steps.chip.outputs.hash }}
-      - name: Mutation run
-        if: matrix.part == 'mutation'
-        run: ./modus mutate --design --seed "${{ github.run_number }}"
+      # One third of the scenarios, with every planted bug. This job says only whether its part is complete. The job `mutation` has the verdict.
+      - name: One part of the mutation run
+        if: startsWith(matrix.part, 'mutation-')
+        env:
+          PART: ${{ matrix.part }}
+        run: ./modus mutate --design --seed "${{ github.run_number }}" --part "${PART#mutation-}/3"
+      - name: Hand over the part
+        if: startsWith(matrix.part, 'mutation-')
+        uses: actions/upload-artifact@v7
+        with:
+          name: part-of-${{ matrix.part }}
+          path: .factory/mutate/part-*.json
+          include-hidden-files: true
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -118,5 +129,53 @@ jobs:
             .factory/**/*.json
             .factory/**/*.xml
             .factory/**/*.vcd
+            !.factory/mutate/mutation/**
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Runs even if a part has failed or is missing, and then fails itself: without all parts there is no verdict.
+  mutation:
+    needs: gates
+    if: always() && github.event_name != 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # landed packages are read from commit trailers
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Pin the Rust compiler
+        run: |
+          v=$(sed -n 's/^  rust: "\(.*\)".*/\1/p' factory/policy.yaml)
+          rustup toolchain install "$v" --profile minimal && rustup default "$v"
+      - name: Cache the pinned toolchain
+        uses: actions/cache@v6
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('factory/policy.yaml', 'scripts/setup.sh') }}
+      - name: Install the sandbox for candidate code
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          # Ubuntu lets only listed programs make user namespaces. If bwrap is not listed, allow them all.
+          bwrap --unshare-all --ro-bind / / true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: scripts/setup.sh
+      - name: Give main its name, which a branch checkout lacks
+        run: git show-ref --verify --quiet refs/heads/main || git branch main origin/main
+      - run: ./modus doctor --ci
+      - name: Collect the parts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: part-of-mutation-*
+          path: .factory/parts
+      - name: Verdict of the mutation run
+        run: mkdir -p .factory/parts && ./modus mutate --design --seed "${{ github.run_number }}" --parts .factory/parts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutation-results
+          path: .factory/mutate/results.*
           include-hidden-files: true
           if-no-files-found: ignore

@@ -49,6 +49,10 @@ class Mutants:
         return mutation._difference(self.ctx, self.design, folder, command)
 
 
+def plan_for(loaded: common.Design, work: Path, mutants: list[str] | None = None) -> mutation.Plan:
+    return mutation.Plan(loaded, work, mutants or [], 0, float("inf"), 0)
+
+
 LOADER = """
   reg [15:0] mem [0:63]; reg [14:0] shift; reg [3:0] count; reg [5:0] addr; reg [7:0] q;
   always @(posedge clk) if (ui_in[1] && count == 4'd15) mem[addr] <= {shift, ui_in[0]};
@@ -73,7 +77,7 @@ def test_a_change_that_no_input_can_show_is_proven_equal(tmp_path: Path) -> None
     inverted = mutants.find(r"-mode inv .*:11\$add\S* -port Y -portbit 3 ")
     if_bit_2 = inverted.replace("-mode inv", "-mode cnot1").replace("-portbit 3", "-portbit 3 -ctrlbit 2")
     mutants.ctx.policy["mutation"]["equivalence_timeout_s"] = 5  # the search needs more than 60
-    outcome = mutation._judge_mutant(mutants.ctx, mutants.design, [], mutants.work / "m000", 0, if_bit_2, Counter())
+    outcome = mutation._conclude(mutants.ctx, mutants.design, mutants.work / "m000", 0, if_bit_2, mutation.Seen())
     assert outcome.state == mutation.PROVEN
     for real in (inverted, mutants.find("-mode inv .* -port WR_DATA ")):
         assert not mutants.proven(real), real
@@ -182,7 +186,7 @@ def test_no_mutant_asks_yosys_for_a_memory_that_it_cannot_write(tmp_path: Path) 
     address = mutants.find("-mode const1 .* -port RD_ADDR ")
     for broken in (address.replace("RD_ADDR", "RD_ARST"), address.replace("-cell ", "-cell no_")):
         with pytest.raises(GateError, match="cannot make mutant 7") as caught:
-            mutation._judge_mutant(mutants.ctx, mutants.design, [], mutants.folder(), 7, broken, Counter())
+            mutation._look(mutants.ctx, plan_for(mutants.design, mutants.work), [], mutants.folder(), 7, broken, Counter(), False)
         assert caught.value.code == "MUTANT_UNREADABLE"  # an error of the gate: no test and no design can cure it
 
 
@@ -240,13 +244,15 @@ def test_a_survivor_says_whether_a_scenario_reaches_it(serial: Context) -> None:
     modes = {"inv": True, "const0": False, "const1": True, "cnot0 -ctrlbit 5": True, "cnot1 -ctrlbit 5": False}
     mutants = [step.replace("-mode inv", f"-mode {mode}") for mode in modes]
     scenarios = sim.load_scenarios(serial, common.Report())
-    reached = mutation._run_unmutated(serial, loaded, scenarios, work / "unmutated", mutants)
-    assert set(reached) == {i for i, expected in enumerate(modes.values()) if expected}
+    plan = plan_for(loaded, work, mutants)
+    waiting, reached = mutation._run_unmutated(serial, plan, list(enumerate(scenarios)), common.Report())
+    assert reached == {i for i, expected in enumerate(modes.values()) if expected}
+    assert all(len(runs) == (i in reached) for i, runs in enumerate(waiting))
 
 
 def test_the_scenarios_that_kill_most_go_first(serial: Context, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """The verdict is the same in any order, but each scenario that notices nothing costs a whole simulation."""
-    scenarios = [sim.Scenario(serial.root / f"{name}.yaml", name, "", []) for name in "abc"]
+    runs = [mutation.Run(i, sim.Scenario(serial.root / f"{name}.yaml", name, "", [])) for i, name in enumerate("abc")]
     ran: list[str] = []
 
     def simulate(ctx: Context, bench: object, scenario: sim.Scenario, work: Path) -> list[Finding]:
@@ -255,22 +261,41 @@ def test_the_scenarios_that_kill_most_go_first(serial: Context, monkeypatch: pyt
 
     monkeypatch.setattr(sim, "simulate_and_judge", simulate)
     monkeypatch.setattr(mutation, "_build", lambda *a: None)
+    monkeypatch.setattr(mutation, "yosys", lambda *a: "")
+    monkeypatch.setattr(mutation, "_compare", lambda *a, **k: True)
     kills: Counter[int] = Counter()
-    for _ in range(2):
-        assert mutation._rejected_by(serial, None, list(enumerate(scenarios)), Path(), Path(), kills) == "c"
+    for i in range(2):
+        assert mutation._look(serial, plan_for(None, serial.root), runs, serial.root / f"m{i}", i, "", kills, True).killed == "c"
     assert ran == ["a", "b", "c", "c"] and kills == {2: 2}
 
 
-def test_the_weekly_run_has_a_ci_job_for_itself() -> None:
-    """With the calibration and all tests in the same 60 minutes, it might not fit."""
-    job = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]["gates"]
-    for command, part in {"mutate": "mutation", "calibrate": "factory", "pytest": "factory", "gate --design --without formal": "gates", "gate --design --only formal": "proofs"}.items():
+def test_the_weekly_run_has_ci_jobs_for_itself() -> None:
+    """With the calibration and all tests in the same 60 minutes, it might not fit. The verdict needs all parts, whatever happened to them."""
+    jobs = yaml.safe_load((env.REPO / ".github/workflows/gates.yaml").read_text())["jobs"]
+    job = jobs["gates"]
+    for command, part in {"calibrate": "factory", "pytest": "factory", "gate --design --without formal": "gates", "gate --design --only formal": "proofs"}.items():
         (step,) = [s for s in job["steps"] if command in s.get("run", "")]
         assert step["if"].split(" && ")[0] == f"matrix.part == '{part}'"
     proofs, others = map(int, re.fullmatch(r"\$\{\{ matrix\.part == 'proofs' && (\d+) \|\| (\d+) \}\}", job["timeout-minutes"]).groups())
-    assert proofs > others and others * 60 >= 1.5 * env.policy()["mutation"]["timeout_s"]
-    parts = job["strategy"]["matrix"]["part"]
-    assert parts.count('"factory", "gates", "proofs"') == 2 and parts.count('"mutation"') == 1  # the first three run at every push
+    limit = env.policy()["mutation"]["timeout_s"]
+    assert proofs > others and others * 60 >= 1.5 * limit
+    pushed, weekly = (yaml.safe_load(text) for text in re.findall(r"'(\[.*?\])'", job["strategy"]["matrix"]["part"]))
+    assert pushed == ["factory", "gates", "proofs"] and job["strategy"]["fail-fast"] is False
+
+    parts = [p for p in weekly if p not in pushed]
+    assert parts == [f"mutation-{n + 1}" for n in range(len(parts))] and len(parts) > 1
+    (step,) = [s for s in job["steps"] if "mutate" in s.get("run", "")]
+    assert step["if"] == "startsWith(matrix.part, 'mutation-')" and f'--part "${{PART#mutation-}}/{len(parts)}"' in step["run"]
+    (upload,) = [s for s in job["steps"] if s.get("name") == "Hand over the part"]
+    assert upload["if"] == step["if"] and upload["with"]["if-no-files-found"] == "error"
+
+    verdict = jobs["mutation"]
+    assert verdict["needs"] == "gates" and verdict["if"].startswith("always() && ") and verdict["timeout-minutes"] * 60 >= 1.5 * limit
+    (judge,) = [s for s in verdict["steps"] if "mutate" in s.get("run", "")]
+    assert "if" not in judge and "continue-on-error" not in judge and "--parts .factory/parts" in judge["run"]
+    assert re.search(r"--seed \S+ \S+ \S+", step["run"])[0] == re.search(r"--seed \S+ \S+ \S+", judge["run"])[0]
+    setup = job["steps"][: next(i for i, s in enumerate(job["steps"]) if "doctor" in s.get("run", "")) + 1]
+    assert verdict["steps"][: len(setup)] == setup
 
 
 def test_ci_leaves_out_the_proofs_only_for_a_chip_that_passed_them(tmp_path: Path) -> None:

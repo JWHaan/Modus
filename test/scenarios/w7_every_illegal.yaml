@@ -1,0 +1,45 @@
+# 120 illegal words: each instruction with one wrong bit, if that is no other instruction, and what isa.md section 5 does not name. Each halts its thread.
+# Made by test/top/w7_coverage.py, which also says how. The program is w7_every_illegal.asm.
+name: w7_every_illegal
+package: W7
+testbench: test.tb.loader
+max_cycles: 106640
+plusargs:
+  tap: 1
+  host: "load test/scenarios/w7_every_illegal.hex @0; write 6 0; write 7 0 2 4 6 0 0 0 0; write 0x14 0; write 0x15 0; write 0x16 0; write 0x17 0; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; write 1 0 15; wait 80; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 6 0; read 7 8"
+checks:
+  - id: host_reads  # each word: 8 dummy bits, then 16 bits. HMISO moves 4 cycles after the falling edge (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0x2004
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0x2002
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x2001
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0x6d00
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0x7f00
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0xfd00
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x3d00
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0x7d80
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0x7d40
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0x7d20
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x7d10
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0x7d08
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0x7d04
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0x7d02
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x7d01
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0xe800
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0xe000
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0x6002
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x6001
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0xe100
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT0: ILL, halted, by 0x7404
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT1: ILL, halted, by 0x7405
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT2: ILL, halted, by 0x7406
+        - {miso: [0xFF, 0xFF, 0x00, 0x62]}  # STAT3: ILL, halted, by 0x7407
+        - {miso: [0xFF, 0xFF, 0x00, 0xF0, 0xFF, 0x00, 0xF2, 0xFF, 0x00, 0xF4, 0xFF, 0x00, 0xF6, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # the address of the last word of each thread; nobody went on after an illegal word
+  - id: others  # architecture.md section 5.2: uo rests at 1; a released uio pin shows the pull-up
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

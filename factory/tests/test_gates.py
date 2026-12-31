@@ -366,7 +366,9 @@ def test_time_out_of_one_mutant_is_a_survivor(serial: Context, monkeypatch: pyte
     marks = {"miter": "miter.ys", "search": "read_aiger", "sim": "test.json"}
     monkeypatch.setattr(env, "run", run)
     if slow == "sim":
-        outcome = mutation._judge_mutant(serial, loaded, [(0, scenario)], work / "m000", 0, command, Counter())
+        plan = mutation.Plan(loaded, work, [command], 0, float("inf"), 0)
+        seen = mutation._look(serial, plan, [mutation.Run(0, scenario)], work / "m000", 0, command, Counter(), True)
+        outcome = mutation._conclude(serial, loaded, work / "m000", 0, command, seen)
         assert (outcome.state, "did not finish in time" in outcome.reason) == (mutation.SURVIVED, True)
     else:
         (work / "m").mkdir()

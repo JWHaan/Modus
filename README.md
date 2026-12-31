@@ -175,12 +175,12 @@ flowchart LR
 
 | Evidence | What it covers |
 |---|---|
-| [Design checks at a435ad9](https://github.com/JWHaan/Modus/actions/runs/52801541292) | 654 simulation runs across 109 scenarios, including multiple Verilator initial states. [Waveform judges](oracle/README.md) check observable protocol behavior. |
+| [Simulation and mutation tests](https://github.com/JWHaan/Modus/actions/runs/52786944884) | 123 scenarios × 6 runs each across Icarus, Verilator and the synthesized netlist. [Waveform judges](oracle/README.md) check the pins. See the [report by protocol and revision](docs/writeup/verification.md) for coverage and failures. |
 | [Formal proofs](formal/manifest.yaml) | Hardware properties and their assumptions. See [proof boundaries](docs/writeup/index.md#what-is-not-checked). |
 | [Trial netlist comparison](docs/writeup/index.md#the-layout) | 2,502 compared points agreed under the reset and memory assumptions [below](#layout). |
 | [GDS build at ef97f1c](https://github.com/JWHaan/Modus/actions/runs/52463752528) | Tiny Tapeout precheck and physical checks passed. The standard gate-level test checks outputs after reset. |
 
-At `a435ad9`, 30 scenarios for JTAG, PS/2 and USB belong to unfinished packages. They receive no coverage credit.
+The totals exclude 30 scenarios for JTAG, PS/2 and USB because their programs are unfinished.
 The [verification write-up](docs/writeup/index.md#what-was-checked-and-how-far) explains what was measured. [How AI was used](docs/writeup/index.md#how-it-was-built) describes the independent test, implementation and review roles.
 
 ## Layout
@@ -222,7 +222,7 @@ contents at power-on, and here nothing protects a program: it must write a data 
 ### Physical limits and remaining work
 
 - **Final layout.** A fresh build is still due after the last change.
-- **Bidirectional pins.** With wire delays on the 26 December main build, 69 of 72 runs passed. The [same scenario](test/scenarios/w7_all_uio.yaml) in each corner showed [a low pulse of up to 39 ps](docs/writeup/index.md#the-layout) when switching between release and driving high. The effect on external receivers remains unknown.
+- **Bidirectional pins.** On the 26 December netlist, [324 of 327 wire-delay runs](docs/writeup/verification.md#what-the-wire-delay-runs-show) passed across 109 scenarios and three corners. The [same scenario](test/scenarios/w7_all_uio.yaml) in each corner showed [a low pulse of up to 39 ps](docs/writeup/index.md#the-layout) when switching between release and driving high. The effect on external receivers remains unknown.
 - IR drop is done only for the typical corner, and only one RC corner is used.
 - There is no FPGA run and no silicon.
 

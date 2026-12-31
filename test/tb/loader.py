@@ -11,6 +11,9 @@ What the host does stands in `plusargs: {host: "..."}`, commands separated by `;
     write REG WORD ...      one write frame;  tx T WORD ...  is the same for TX of thread T
     read REG COUNT          one read frame of COUNT words
     wait N                  no frame for N cycles;  at C  waits until cycle C, counted as in section 3 of the architecture
+    low N                   from here on HSCK is low for N cycles between two bits, 8 or more, instead of 8. For write frames: checks of read frames want 8
+    rest N                  from here on HSCK rests N cycles longer between the command byte and the first word of a write frame, 0 at the start
+    cut N COMMAND WORD      a frame that ends after N bits, 23 at most, of the command byte (with bit 7 for a read) and the word. `tap` does not copy it
 
 Without `host` the script is "load; start". HSCK is high and low for 8 cycles each, and HCS_N keeps 8 cycles before, after and between frames.
 
@@ -39,6 +42,7 @@ class Host:
     def __init__(self, script: str, root: Path, program: str | None, tap: bool = False):
         self.root, self.program, self.tap = root, program, tap
         self.at = 8
+        self.low, self.rest = HALF, 0
         self.levels: dict[int, dict[int, int]] = {}
         self.edges: list[list[int]] = []
         for command in filter(None, (part.split() for part in script.split(";"))):
@@ -58,6 +62,12 @@ class Host:
                     self.write(TX + numbers[0], numbers[1:])
                 elif name == "read" and len(numbers) == 2:
                     self.read(*numbers)
+                elif name == "cut" and len(numbers) == 3 and 0 < numbers[0] < 24:
+                    self.frame([((numbers[1] << 16 | numbers[2]) >> 24 - numbers[0], numbers[0])], False)
+                elif name == "low" and len(numbers) == 1 and numbers[0] >= HALF:
+                    self.low = numbers[0]
+                elif name == "rest" and len(numbers) == 1 and numbers[0] >= 0:
+                    self.rest = numbers[0]
                 elif name == "wait" and len(numbers) == 1:
                     self.at += numbers[0]
                 elif name == "at" and len(numbers) == 1 and numbers[0] >= self.at:
@@ -76,7 +86,7 @@ class Host:
         self.write(PDATA, [int(line, 16) for line in (self.root / files[0]).read_text().split()])
 
     def write(self, register: int, words: list[int]) -> None:
-        self.frame([(register, 8), *((word, 16) for word in words)], False)
+        self.frame([(register, 8), *((word, 16) for word in words)], False, self.rest)
 
     def read(self, register: int, count: int) -> None:
         self.frame([(0x80 | register, 8), *[(0, 24)] * count], self.tap)
@@ -84,7 +94,7 @@ class Host:
     def level(self, cycle: int, bit: int, value: int) -> None:
         self.levels.setdefault(cycle, {})[bit] = value
 
-    def frame(self, parts: list[tuple[int, int]], tap: bool) -> None:
+    def frame(self, parts: list[tuple[int, int]], tap: bool, rest: int = 0) -> None:
         def both(bit: int, copy: int, value: int) -> None:
             self.level(self.at, bit, value)
             if tap:
@@ -92,10 +102,11 @@ class Host:
 
         both(CS, TAP_CS, 0)
         ends = []
-        for value, count in parts:
+        for n, (value, count) in enumerate(parts):
+            self.at += rest * (n == 1)
             for i in reversed(range(count)):
                 self.level(self.at, MOSI, value >> i & 1)  # with the falling edge, or with HCS_N
-                self.at += HALF
+                self.at += self.low
                 both(SCK, TAP_SCK, 1)
                 rise = self.at
                 self.at += HALF

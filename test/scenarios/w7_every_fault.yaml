@@ -1,0 +1,131 @@
+# Every sticky fault in every thread: all threads set all five, and the host clears them one at a time, in each thread in another order.
+# STAT of all threads after each round shows that a write clears what it names and nothing else (architecture.md section 7).
+# Made by test/top/w7_coverage.py, which also says how. The program is w7_every_fault.asm.
+name: w7_every_fault
+package: W7
+testbench: test.tb.loader
+max_cycles: 130252
+plusargs:
+  tap: 1
+  host: "load test/scenarios/w7_every_fault.hex @0; write 1 15; wait 100; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x1; write 0x11 0x4; write 0x12 0x10; write 0x13 0x2; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x2; write 0x11 0x8; write 0x12 0x1; write 0x13 0x4; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x4; write 0x11 0x10; write 0x12 0x2; write 0x13 0x8; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x8; write 0x11 0x1; write 0x12 0x4; write 0x13 0x10; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x10; write 0x11 0x2; write 0x12 0x8; write 0x13 0x1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; tx 0 0; read 0x1c 1; tx 1 0 1; read 0x1d 2; tx 2 0 1 2; read 0x1e 3; tx 3 0 1 2 3; read 0x1f 4; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 1 15; wait 100; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 0x10 0x7; write 0x11 0x19; write 0x12 0x1a; write 0x13 0x1c; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 1 15; wait 100; write 0x10 0x19; write 0x11 0x1a; write 0x12 0x1c; write 0x13 0x7; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 1 15; wait 100; write 0x10 0x1a; write 0x11 0x1c; write 0x12 0x7; write 0x13 0x19; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 1 15; wait 100; write 0x10 0x1c; write 0x11 0x7; write 0x12 0x19; write 0x13 0x1a; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 1 1; wait 100; read 0x1 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; tx 0 1; read 0x10 1; tx 0 2; read 0x10 1; tx 0 3; read 0x10 1; tx 0 4; read 0x10 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 2; wait 100; read 0x1 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; tx 1 1; read 0x11 1; tx 1 2; read 0x11 1; tx 1 3; read 0x11 1; tx 1 4; read 0x11 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 4; wait 100; read 0x1 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; tx 2 1; read 0x12 1; tx 2 2; read 0x12 1; tx 2 3; read 0x12 1; tx 2 4; read 0x12 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 8; wait 100; read 0x1 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; tx 3 1; read 0x13 1; tx 3 2; read 0x13 1; tx 3 3; read 0x13 1; tx 3 4; read 0x13 1; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; read 0x10 1; read 0x11 1; read 0x12 1; read 0x13 1; write 1 0; write 0x14 10; write 0x15 28; write 0x16 46; write 0x17 64; tx 0 0x44cb 0x204f 0x8298 0x3c5f; tx 1 0xfda9 0xe623 0xf1ca 0xc25c; tx 2 0x6b7f 0x300e 0xf9c8 0xe83; tx 3 0xc795 0xdd93 0x114 0xe409; write 1 15; wait 100; write 6 0; read 7 4; write 1 0; write 0x14 10; write 0x15 28; write 0x16 46; write 0x17 64; tx 0 0xbb34 0xdfb0 0x7d67 0xc3a0; tx 1 0x256 0x19dc 0xe35 0x3da3; tx 2 0x9480 0xcff1 0x637 0xf17c; tx 3 0x386a 0x226c 0xfeeb 0x1bf6; write 1 15; wait 100; write 6 0; read 7 4"
+checks:
+  - id: host_reads  # each word: 8 dummy bits, then 16 bits. HMISO moves 4 cycles after the falling edge (architecture.md section 7)
+    protocol: spi
+    pins: {cs: "ui_in[0]", sck: "ui_in[1]", miso: "uo_out[5]"}
+    config: {mode: 0, half_period_cycles: 8, min_setup_cycles: 4, min_hold_cycles: 8}
+    expect:
+      frames:
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT0: all five faults, halted, four words in RX
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT1: all five faults, halted, four words in RX
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT2: all five faults, halted, four words in RX
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT3: all five faults, halted, four words in RX
+        - {miso: [0xFF, 0xFF, 0x10, 0x7E]}  # STAT0: bit 0, 2, 4, 1 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x7B]}  # STAT1: bit 0, 2, 4, 1 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x6F]}  # STAT2: bit 0, 2, 4, 1 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x7D]}  # STAT3: bit 0, 2, 4, 1 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x7C]}  # STAT0: bit 1, 3, 0, 2 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x73]}  # STAT1: bit 1, 3, 0, 2 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x6E]}  # STAT2: bit 1, 3, 0, 2 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x79]}  # STAT3: bit 1, 3, 0, 2 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x78]}  # STAT0: bit 2, 4, 1, 3 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x63]}  # STAT1: bit 2, 4, 1, 3 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x6C]}  # STAT2: bit 2, 4, 1, 3 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x71]}  # STAT3: bit 2, 4, 1, 3 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x70]}  # STAT0: bit 3, 0, 2, 4 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x62]}  # STAT1: bit 3, 0, 2, 4 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x68]}  # STAT2: bit 3, 0, 2, 4 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x61]}  # STAT3: bit 3, 0, 2, 4 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x60]}  # STAT0: bit 4, 1, 3, 0 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x60]}  # STAT1: bit 4, 1, 3, 0 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x60]}  # STAT2: bit 4, 1, 3, 0 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x10, 0x60]}  # STAT3: bit 4, 1, 3, 0 of threads 0 to 3 cleared
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # RX0: 1 of the four words
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # RX1: 2 of the four words
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # RX2: 3 of the four words
+        - {miso: [0xFF, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00, 0xFF, 0x00, 0x00]}  # RX3: 4 of the four words
+        - {miso: [0xFF, 0xFF, 0x0C, 0xE0]}  # STAT0: another number of words in each TX and RX
+        - {miso: [0xFF, 0xFF, 0x09, 0x60]}  # STAT1: another number of words in each TX and RX
+        - {miso: [0xFF, 0xFF, 0x05, 0xE0]}  # STAT2: another number of words in each TX and RX
+        - {miso: [0xFF, 0xFF, 0x02, 0x60]}  # STAT3: another number of words in each TX and RX
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT0: all five again after a stop and a start
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT1: all five again after a stop and a start
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT2: all five again after a stop and a start
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT3: all five again after a stop and a start
+        - {miso: [0xFF, 0xFF, 0x10, 0x78]}  # STAT0: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x66]}  # STAT1: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x65]}  # STAT2: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x63]}  # STAT3: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x66]}  # STAT0: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x65]}  # STAT1: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x63]}  # STAT2: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x78]}  # STAT3: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x65]}  # STAT0: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x63]}  # STAT1: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x78]}  # STAT2: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x66]}  # STAT3: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x63]}  # STAT0: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x78]}  # STAT1: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x66]}  # STAT2: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x10, 0x65]}  # STAT3: three bits cleared at once
+        - {miso: [0xFF, 0xFF, 0x00, 0x01]}  # RUN: only thread 0 runs
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT0: thread 0 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: thread 0 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: thread 0 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: thread 0 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0xFF]}  # STAT0: 1 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0x7F]}  # STAT0: 2 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0xFF]}  # STAT0: 3 words in TX
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT0: 4 words in TX
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT0: four words in TX and in RX of thread 0, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: four words in TX and in RX of thread 0, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: four words in TX and in RX of thread 0, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: four words in TX and in RX of thread 0, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x02]}  # RUN: only thread 1 runs
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: thread 1 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT1: thread 1 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: thread 1 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: thread 1 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0xFF]}  # STAT1: 1 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0x7F]}  # STAT1: 2 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0xFF]}  # STAT1: 3 words in TX
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT1: 4 words in TX
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: four words in TX and in RX of thread 1, none in the others
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT1: four words in TX and in RX of thread 1, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: four words in TX and in RX of thread 1, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: four words in TX and in RX of thread 1, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x04]}  # RUN: only thread 2 runs
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: thread 2 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: thread 2 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT2: thread 2 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: thread 2 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0xFF]}  # STAT2: 1 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0x7F]}  # STAT2: 2 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0xFF]}  # STAT2: 3 words in TX
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT2: 4 words in TX
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: four words in TX and in RX of thread 2, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: four words in TX and in RX of thread 2, none in the others
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT2: four words in TX and in RX of thread 2, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3: four words in TX and in RX of thread 2, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x08]}  # RUN: only thread 3 runs
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: thread 3 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: thread 3 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: thread 3 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0x7F]}  # STAT3: thread 3 is halted, the others are stopped
+        - {miso: [0xFF, 0xFF, 0x10, 0xFF]}  # STAT3: 1 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0x7F]}  # STAT3: 2 words in TX
+        - {miso: [0xFF, 0xFF, 0x11, 0xFF]}  # STAT3: 3 words in TX
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT3: 4 words in TX
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0: four words in TX and in RX of thread 3, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1: four words in TX and in RX of thread 3, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2: four words in TX and in RX of thread 3, none in the others
+        - {miso: [0xFF, 0xFF, 0x12, 0x7F]}  # STAT3: four words in TX and in RX of thread 3, none in the others
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT0 after the stop
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT1 after the stop
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT2 after the stop
+        - {miso: [0xFF, 0xFF, 0x00, 0x00]}  # STAT3 after the stop
+        - {miso: [0xFF, 0xFF, 0x8A, 0x5A, 0xFF, 0x00, 0x00, 0xFF, 0xA8, 0xCC, 0xFF, 0x67, 0xBB]}  # the first bits of four words, in each thread
+        - {miso: [0xFF, 0xFF, 0xB9, 0x87, 0xFF, 0x33, 0xDD, 0xFF, 0x9B, 0x11, 0xFF, 0x54, 0x66]}  # the first bits of four words, in each thread
+  - id: others  # architecture.md section 5.2: uo rests at 1; a released uio pin shows the pull-up
+    protocol: quiet
+    pins: {all: ["uo_out[0]", "uo_out[1]", "uo_out[2]", "uo_out[3]", "uo_out[4]", "uo_out[6]", "uo_out[7]", "uio[0]", "uio[1]", "uio[2]", "uio[3]", "uio[4]", "uio[5]", "uio[6]", "uio[7]"]}
+    config: {level: 1}

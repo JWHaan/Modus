@@ -179,9 +179,10 @@
       }
       const miso = this.link.cycle(c, ui);
       chip.cycle(ui, outside);
-      const uo = miso ? chip.uo : chip.uo & ~(1 << 5);
+      const { shown } = chip; // the pins in this cycle: after a stop, chip.uo and chip.oe hold those of the next one
+      const uo = shown & (miso ? 0xff : 0xdf);
       const uio = chip.levels.data[c] >> 8;
-      this.trace.push(c, ui, uo, uio, chip.oe);
+      this.trace.push(c, ui, uo, uio, shown >> 16);
       for (const entry of this.devices) {
         for (const { role, port, bit } of entry.pins) entry.levels[role] = ((port === "ui_in" ? ui : port === "uo_out" ? uo : uio) >> bit) & 1;
         entry.out = entry.device.step(entry.levels);

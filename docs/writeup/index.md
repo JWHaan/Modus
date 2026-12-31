@@ -5,7 +5,7 @@ The host can replace a protocol by loading new instructions. Each program names 
 [Watch three protocols on one simulated chip](../../site/README.md) · [Write a first program](guide.md) · [Review the evidence](#what-was-checked-and-how-far) · [See the limits](#limits)
 
 **Hardware status.** The RTL has been frozen since 28 December 2026. Trial layout 5 reached 72.7 MHz against a 60 MHz target.
-The [layout analysis](#the-layout) covers the 2,502-point comparison, its assumptions and a 39 ps pulse seen in a separate wire-delay simulation.
+The [verification report](verification.md) separates the 738 RTL and synthesis runs from the 327 wire-delay runs and explains the three pin failures.
 The [29 December build](https://github.com/JWHaan/Modus/actions/runs/52463752528) passed precheck. The final build is pending. There is no silicon.
 
 ## The problem
@@ -45,6 +45,8 @@ that could be late on any path gets no output file, only the line and the number
 [spec/architecture.md](../../spec/architecture.md) and [spec/isa.md](../../spec/isa.md) define all of it to the cycle.
 
 ## What was checked, and how far
+
+See the [verification report](verification.md) for exact revisions, scenario counts, proof limits and commands.
 
 ### Proofs
 
@@ -101,9 +103,8 @@ checked only in the proofs of the pin layer. The level of `HMISO` while a word i
 ### What is not checked
 
 - There is no silicon, and the chip has not run on an FPGA.
-- `nec.asm` at the real speed of its protocol: the scenarios of the gates divide its times by up to 50. One [at full speed](../../test/surprise/slow/w13_nec_real_time.yaml)
-  exists, and no gate runs it.
-- The 24-scenario layout suite described below excludes 1-Wire, SWD, DALI, NEC, MDIO, MIL-STD-1553, CAN and the recorder. The [design checks](https://github.com/JWHaan/Modus/actions/runs/52801541292) exercise the RTL and synthesized netlist. They do not establish wire-delay behavior.
+- The regular gates shorten NEC and DALI timing. The optional full-speed [NEC](../../test/surprise/slow/w13_nec_real_time.yaml) and [DALI](../../test/surprise/slow/w13_dali_real_time.yaml) cases are separate.
+- Layout simulations check the other pins while the recorder runs. They do not check the recorded data words or cover the 14 additional whole-chip scenarios.
 - The final layout is not chosen. No timing number of a trial layout is a result of the final chip.
 - The run with wire delays, under [The layout](#the-layout), leaves out Tiny Tapeout's multiplexer and the pads.
 - IR drop was done only for the typical corner, and the trial used one RC corner.
@@ -157,6 +158,8 @@ with the wire delays of the layout, in the slow, typical and fast corner: 24 sce
 - The other three are one scenario, `w7_all_uio`, in the three corners. The value and the enable of a `uio` pin come from two registers and arrive up to
   39 ps apart. A pin with a pull-up can show a 0 for that long, when the host stops a thread that drives 1 or when a released pin starts
   to drive 1. A bus that only pulls low or releases, such as I2C, cannot show it. We left the check as it is and list this as a [limit](#limits).
+
+The later eight protocol programs and the recorder contributed 85 more scenarios. All 85 passed without delays and in each timing corner. Across both sets, **324 of 327 wire-delay runs passed**. The [corner results](verification.md#what-the-wire-delay-runs-show) retain all three failures. The [fault experiments](verification.md#5-planted-faults) include a delayed wire that only the UART judge caught.
 
 What these results do not show:
 

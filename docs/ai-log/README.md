@@ -2,7 +2,7 @@
 
 An AI agent writes, automatic gates and a second AI session judge, and a person signs what is protected. This page lists all
 27 runs that had finished when it was made, from 2026-12-23 to 2026-12-29, also those that failed. The other files in this folder are
-the reports of single runs. Three refusals are told in full in [refusals.md](../writeup/refusals.md).
+the reports of single runs. Work that no run did is [below](#work-outside-the-factory-runs). Three refusals are told in full in [refusals.md](../writeup/refusals.md).
 
 - **Results:** 12 accepted, 7 passed and handed to a person, 8 blocked.
 - **Refused attempts:** 27: 25 by the reviewer, 2 by the `budget` gate.
@@ -57,8 +57,28 @@ They are not a bill. The runs used a Claude subscription: the records of the blo
 figure is what Claude Code reports as the equivalent of the usage ([factory/README.md](../../factory/README.md), "What it costs"). The records do
 not say which prices it uses, and no invoice was compared. The figures cover the writing and the reviewing sessions of each run.
 
+## Work outside the factory runs
+
+AI wrote most of this work too, in sessions that Han led. They have no run record, and nobody recorded their number, length or cost, so
+none is given here. This summary comes from the git history. Most of these commits name "Claude Code" or "Claude Opus 5.6" as co-author; two have
+Codex as author. A commit without such a line does not mean that no AI took part.
+
+| Work | When | What happened | Commits, examples |
+|---|---|---|---|
+| W0, repository and CI, and the factory itself | 22 to 23 December | Written in sessions, then attacked in two review rounds whose findings were fixed before the first run | `860e426` to `a61d2cc` |
+| Architecture and instruction set, draft for gate G1 | 23 December | Drafted in sessions; Han accepted the gate | `c862753`, `bb0e60f` |
+| W11, protocol judges and devices | 22 to 30 December | The judges for UART, SPI and I2C came with the factory; those for the later protocols with their scenarios | `8b7d05f`, `a84a7f8`, `8958320`, `a3c8ebb`, `7854420` |
+| W8, layout | 25 to 26 December | Settings, power stripes, margins, and one change of the core for speed. GitHub Actions built the layouts | `418d4fa`, `6320971`, `61cd5fd`, `4b8a3c1` |
+| Tests and proofs by hand | 26 to 27 December | Two protocols at once, the proof of the timing method, the proofs of the host link | `40e3d15`, `c00efdb`, `312e222`, `29d3d40`, `c144bcb` |
+| W15, write-up and this log | from 26 December | Written in sessions from the results | `3ada0a6`, `5bd4c2d`, `ef97f1c`, `811a0f7` |
+| Factory repairs and extensions | 23 to 30 December | Faults that runs had shown, faster checks, recovery, planning | `ad2e815`, `90a0778`, `127ff23`, `7854420` |
+| W19 and W22, one repair and one tool | 29 to 30 December | No separate reviewer. Own entries: [W19](2026-12-29-W19.md), [W22](2026-12-30-W22.md) | `47dc8fa`, `93418d6` |
+| Browser page | 30 December | A simulation of the chip in the browser, with its own tests | `7854420` |
+| Runs on the layout netlist, with and without delays | 26 to 30 December | Scripts, cell models and logs are not in the repository. Part of the scripts that compare netlist and source came from Kiro with Claude Sonnet 5.6 and was then checked by Claude. [Results](../writeup/verification.md) | none |
+| Readiness, publication and review | 30–31 December | Codex aligned the readiness checker with the completed packages, prepared the simulator site, checked the archived layout files and added a regression for the displayed pin timing. Han signed the readiness and publication commits. | `a435ad9`, `1856b59` |
+
 ## What is missing
 
-- Work outside the loop: planning, the factory itself, tests written in other sessions, layout builds and repairs after a run.
+- Details of the work outside the runs: prompts, number of sessions and cost were not recorded.
 - 0 run that was still working, and 22 folders that hold a prompt and a workspace but no run record.
 - The full run records. They are not in the repository, so a reader cannot check this table from the repository alone.

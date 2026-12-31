@@ -15,7 +15,7 @@ The browser runs a JavaScript port of the [reference model](../model/chip.py) an
 
 ## What the checks cover
 
-The [browser checks](tests/browser.js) exercise both a local file and a site served from a subfolder. The [model comparison](tests/run.py) skips scenarios whose programs are absent and prints every omission. The [mutation test](tests/plant.py) introduces faults in temporary copies to check whether the suite detects them.
+The [browser checks](tests/browser.js) exercise both a local file and a site served from a subfolder. The [model comparison](tests/run.py) skips scenarios whose programs are absent and prints every omission. For each device scenario the comparison also checks the displayed output pins and direction bits against the model at every cycle, including the cycle in which a thread stops. The host link supplies HMISO separately. The [mutation test](tests/plant.py) introduces faults in temporary copies to check whether the suite detects them.
 
 ## Rebuild and verify
 

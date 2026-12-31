@@ -216,12 +216,12 @@ and `integrate --review`.
 | `./modus gate --design` | Runs every gate of the packages that have landed, except mutation; names the scenarios that wait for a later package, and fails on RTL that no landed package accounts for. `--only NAME` runs one of them, `--without NAME` all but one: on GitHub the proofs are a job of their own. `--only mutation` is refused: use `./modus mutate` |
 | `./modus gen` | Writes the instruction tables from `spec/isa.yaml`; `--check` only compares |
 | `./modus calibrate` | Feeds the gates designs with known bugs and proves that each one is caught |
-| `./modus mutate --design` | Plants small bugs in the chip and requires the tests to notice |
+| `./modus mutate --design` | Plants small bugs in the chip and requires the scenarios to notice. `--jobs N` limits the simulations at the same time. `--part 1/3` judges a third of the scenarios and gives no verdict; `--parts DIR` gives it from the files of all parts |
 | `./modus guard --base main --head BRANCH` | Lists changes outside the packages' own files that are not signed |
 | `./modus gds-check FILE` | Judges the `metrics.csv` of a chip build |
 | `./modus packet RUN` | Shows why the last attempt of a run was rejected |
 
-In the workflow `gates`, every job except the proofs may take 180 minutes; the proofs 240. The proofs run once a week, and again when a file changes in `src/`, `formal/`, `factory/`, `scripts/` or `.github/`, or `info.yaml` or `modus`. Three files in `factory/` and two of its folders do not count: `human_gates.yaml`, `README.md`, `CONTRACTS.md`, `prompts/` and `tests/`. No verdict of a proof depends on them. A new file in `factory/` counts unless it lies in one of those folders.
+In the workflow `gates`, every job except the proofs may take 180 minutes; the proofs 240. The weekly mutation run is three jobs with a third of the scenarios each, and a job `mutation` that waits for all others and gives the verdict. If a part failed or is missing, that job fails. The proofs run once a week, and again when a file changes in `src/`, `formal/`, `factory/`, `scripts/` or `.github/`, or `info.yaml` or `modus`. Three files in `factory/` and two of its folders do not count: `human_gates.yaml`, `README.md`, `CONTRACTS.md`, `prompts/` and `tests/`. No verdict of a proof depends on them. A new file in `factory/` counts unless it lies in one of those folders.
 
 ## What it costs
 
@@ -239,9 +239,10 @@ on with the same attempt; keep the computer awake. A session can end slightly ab
   something that passed the gates, never yes to something that failed.
 - **Weak tests.** The gates are as good as the tests and proofs behind them. You are the one who accepts
   those, so that is where your reading time counts most.
-- **Bugs that only show late.** The mutation gate calls a planted bug harmless when it finds no difference
+- **Bugs that only show late.** For a package, the mutation gate calls a planted bug harmless when it finds no difference
   within a fixed number of clock cycles (40). That is bounded, not proved for all time. The report lists these
-  bugs; one in the high bits of a long counter is an example. Those it calls `proven_equal` are proved.
+  bugs; one in the high bits of a long counter is an example. Those it calls `proven_equal` are proved. For the
+  finished chip, `./modus mutate` accepts only a proof, so there such a bug counts as one that the scenarios missed.
 - **Bugs that depend on luck at power-up.** Registers start unknown, at 0, at 1 and at a few random values. The
   random ones differ in every run, so a `sim` gate that passed once can fail later. That is a real bug: repeat it
   with the seed from the message, `./modus gate sim --seed N`.

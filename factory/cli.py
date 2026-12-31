@@ -104,6 +104,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = add("mutate", _mutate, "plant bugs in the design and require the tests to catch them")
     sub.add_argument("--seed", type=int, default=1)
     sub.add_argument("--design", action="store_true", help="succeed when no RTL has landed yet")
+    sub.add_argument("--jobs", type=_positive, help="simulations at the same time; otherwise as many as the computer allows")
+    part = sub.add_mutually_exclusive_group()
+    part.add_argument("--part", type=_part, metavar="K/N", help="judge only every Nth scenario, from the Kth, and write part-K.json; no verdict")
+    part.add_argument("--parts", type=Path, metavar="DIR", help="give the verdict from the part files of all N parts in this folder")
     sub = add("guard", _guard, "require a signed commit for every change outside the packages' own files")
     sub.add_argument("--base", required=True)
     sub.add_argument("--head", required=True)
@@ -120,6 +124,13 @@ def _positive(text: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return number
+
+
+def _part(text: str) -> tuple[int, int]:
+    number, _, count = text.partition("/")
+    if not (number.isdecimal() and count.isdecimal() and 1 <= int(number) <= int(count)):
+        raise argparse.ArgumentTypeError("must look like 1/3")
+    return int(number), int(count)
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -363,7 +374,32 @@ def _mutate(args: argparse.Namespace) -> int:
         return PASSED
     tests = list(dict.fromkeys(t for p in packages for t in p.get("tests", [])))
     package = {"id": "design", "title": "All landed packages", "tests": tests, "landed": sorted(landed)}
-    return _judge(["mutation"], env.REPO, env.STATE / "mutate", package, {"seed": args.seed})
+    options = {"seed": args.seed, "strict": True} | ({"jobs": args.jobs} if args.jobs else {})
+    if args.part:
+        return _mutate_part(*args.part, package, options)
+    if args.parts:
+        if not args.parts.is_dir():
+            raise env.ToolError(f"{args.parts} is not a directory, so no part of the mutation run is there")
+        options["parts"] = str(args.parts.resolve())
+    return _judge(["mutation"], env.REPO, env.STATE / "mutate", package, options)
+
+
+def _mutate_part(number: int, count: int, package: dict, options: dict) -> int:
+    """Success here means that the part is complete, not that the tests are good enough."""
+    from factory.gates import Context, mutation
+
+    out = env.STATE / "mutate"
+    path = out / f"part-{number}.json"
+    with _claim(out):
+        out.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)  # a run that breaks off must not leave an old one
+        part = mutation.run_part(Context(env.REPO, out, env.policy(), package, options), number, count)
+        path.write_text(json.dumps(part, indent=2) + "\n")
+    times = ", ".join(f"{k}={v}" for k, v in part["metrics"].items() if isinstance(v, (int, float, str)))
+    print(f"Part {number} of {count} is complete: {len(part['scenarios'])} scenarios, {len(part['mutants'])} mutants, {times}")
+    print(f"No verdict yet. That takes all {count} parts: ./modus mutate --design --seed {options['seed']} --parts DIR")
+    print(f"result: {path}")
+    return PASSED
 
 
 def _gds_check(args: argparse.Namespace) -> int:

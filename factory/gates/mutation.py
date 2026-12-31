@@ -1,8 +1,12 @@
 """mutation: break the design on purpose and count how often the scenarios notice.
 
 Yosys picks the mutants from the flattened RTL with a fixed seed. A mutant is killed when at least
-one scenario is rejected on Icarus. A crash of a tool is an ERROR and a time-out a survivor, never a kill; a
-design that hangs is killed only because the scenario ends at max_cycles and the oracle misses data.
+one scenario is rejected on Icarus. A crash of a tool is an ERROR. A design that hangs is killed only because the
+scenario ends at max_cycles and the oracle misses data.
+
+A simulation that takes too long says nothing. The other scenarios still run, and if one of them rejects the mutant, it is
+killed. If none does, the mutant survives, whatever a comparison might say. So neither the order of the scenarios nor
+splitting them changes what a time-out means.
 
 A change that has no effect must not count, in either direction, so there are three comparisons:
 
@@ -18,19 +22,36 @@ A change that has no effect must not count, in either direction, so there are th
   If it succeeds, the mutant is proven equal and leaves the rate. If not, the mutant survives. That is strict
   but never wrong in the design's favour.
 
+With the option `strict`, which `./modus mutate` sets for the finished chip, only a proof excuses a mutant. One for which
+the search finds nothing survives unless that proof succeeds. A program takes thousands of cycles to load, so 40 cycles
+say little there: of 16 mutants that scenarios had rejected, it found nothing for 15 (30 December 2026).
+
+Most of the time would go into scenarios in which a mutant changes no pin: on 29 December, 1335 of 1365 runs. So a
+replay (replay.py) finds those pairs first, and Icarus and the oracle judge the others, those that surely change a pin
+first. A design that the replay cannot follow is judged as before, on every scenario that reaches the mutant.
+
+A large chip can be judged in parts, on several computers. Each part has all mutants and some of the scenarios
+(`run_part`), and the gate then gives its verdict from all parts. A part that is missing, cut short, or made from other
+files or another seed is an ERROR, because its scenarios have not spoken.
+
+`timeout_s` holds for a whole run, for each part, and for the verdict from parts. Nothing new starts after it, and what is
+finished later, even with all answers, is an ERROR too.
+
 Because of the exclusions, at least `min_mutants` must remain in the rate. The design itself goes
 through the first two comparisons first. If it does not come out equal to itself, no verdict here means anything.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from factory import env
-from factory.gates import sim
+from factory.gates import replay, sim
 from factory.gates.common import (
     CandidateError,
     Context,
@@ -49,6 +70,7 @@ from factory.gates.common import (
 )
 from factory.gates.hygiene import require_clean_rtl
 from factory.gates.netlist import MAPS, OPT, YOSYS_TIMEOUT_S, netlist_script
+from factory.gates.replay import DIFFERS as CHANGES, SAME, Answer
 from factory.gates.reset_state import after_reset
 from factory.result import Finding
 
@@ -60,7 +82,59 @@ DIFFERS = "a search from reset finds inputs and start values that show it"
 KILLED, PROVEN, EXCLUDED, SURVIVED = "killed", "proven_equal", "no_difference_within_depth", "survived"
 
 
-Run = tuple[int, sim.Scenario]  # a scenario and the number of its run folder
+@dataclass(frozen=True)
+class Run:
+    """A scenario that a mutant has to go through."""
+
+    number: int  # of its run folder
+    scenario: sim.Scenario
+    seconds: float = 0.0  # that the design itself took
+    answer: Answer | None = None  # of the replay, if there is one
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What the scenarios say about one mutant."""
+
+    runs: int = 0  # simulations on Icarus
+    reached: bool = False
+    killed: str | None = None  # the scenario that rejects it
+    changed: str | None = None  # a scenario that accepts it although its waveform is another one
+    unjudged: str | None = None  # a simulation that took too long, so that its scenario has not spoken
+    finished: int = 0  # simulations that did not take too long
+    untested: str | None = None  # one that took too long, but was only a test of the answer `same`
+
+    def missing(self) -> str | None:
+        """The time-out that leaves this mutant without a verdict. One finished test of the replay is enough, in any part."""
+        return self.unjudged or (None if self.finished else self.untested)
+
+    @staticmethod
+    def together(parts: Iterable[Seen]) -> Seen:
+        """What several parts say about one mutant."""
+        parts = list(parts)
+
+        def first(name: str) -> str | None:
+            return next((value for value in (getattr(p, name) for p in parts) if value), None)
+
+        return Seen(sum(p.runs for p in parts), any(p.reached for p in parts), first("killed"), first("changed"),
+                    first("unjudged"), sum(p.finished for p in parts), first("untested"))  # fmt: skip
+
+
+@dataclass
+class Plan:
+    """What every part must agree on: the mutants, in this order."""
+
+    design: Design
+    work: Path
+    mutants: list[str]
+    proven_equal: int
+    deadline: float
+    limit: float
+    judged: list[int] = field(default_factory=list)
+
+    def in_time(self, done: str = "") -> None:
+        if time.monotonic() > self.deadline:
+            raise GateError("MUTATION_TIMEOUT", f"mutation testing took longer than {self.limit} s{done}")
 
 
 @dataclass(frozen=True)
@@ -71,7 +145,7 @@ class Outcome:
     reason: str
 
     def describe(self) -> dict:
-        option = _options(self.command)
+        option = replay.options(self.command)
         where = option["port"] + (f"[{option['portbit']}]" if "portbit" in option else "")
         if "wire" in option:
             where += f" of {option['wire']}[{option['wirebit']}]"
@@ -84,57 +158,154 @@ class Outcome:
         }  # fmt: skip
 
 
-def _options(command: str) -> dict[str, str]:
-    return dict(re.findall(r"-(mode|cell|port|portbit|ctrlbit|wire|wirebit) (\S+)", command))
-
-
 @gate
 def run(ctx: Context, report: Report) -> list[Finding]:
+    begun = time.monotonic()
     require_clean_rtl(ctx)
-    rules = ctx.policy["mutation"]
     scenarios = sim.load_scenarios(ctx, report)
+    plan = _plan(ctx, begun)
+    if folder := ctx.options.get("parts"):
+        seen = _read_parts(ctx, plan, scenarios, Path(folder), report)
+    else:
+        seen = _observe(ctx, plan, list(enumerate(scenarios)), report)
+    started = time.monotonic()
+
+    def conclude(item: tuple[int, str]) -> Outcome:
+        plan.in_time("; all scenarios have run, the comparisons with the design have not")
+        return _conclude(ctx, plan.design, plan.work / f"m{item[0]:03d}", item[0], item[1], seen[item[0]])
+
+    outcomes = parallel(conclude, enumerate(plan.mutants), _threads(ctx))
+    report.metrics["comparisons_s"] = round(time.monotonic() - started, 1)
+    findings = _verdict(ctx, plan, outcomes, seen, report)
+    plan.in_time("; everything was judged, but too late")
+    return findings
+
+
+def run_part(ctx: Context, number: int, count: int) -> dict:
+    """What one of `count` equal shares of the scenarios says about all mutants. It is not a verdict."""
+    begun = time.monotonic()
+    require_clean_rtl(ctx)
+    report = Report()
+    scenarios = sim.load_scenarios(ctx, report)
+    plan = _plan(ctx, begun)
+    seen = _observe(ctx, plan, _share(scenarios, number, count), report)
+    part = {
+        "part": number, "parts": count, "inputs": _inputs(ctx), "seed": _seed(ctx), "mutants": plan.mutants,
+        "scenarios": [s.name for _, s in _share(scenarios, number, count)],
+        "seen": [asdict(s) for s in seen], "metrics": report.metrics,
+    }  # fmt: skip
+    plan.in_time("; the part is complete, but too late")
+    return part
+
+
+def _share(scenarios: list[sim.Scenario], number: int, count: int) -> list[tuple[int, sim.Scenario]]:
+    return list(enumerate(scenarios))[number - 1 :: count]
+
+
+def _inputs(ctx: Context) -> str:
+    """A name for the design, the tests and the gate itself, so that parts of different ones are never put together."""
+    from factory.local_verify import digest, inputs
+
+    return digest([inputs(ctx.root), inputs(env.REPO) if ctx.root != env.REPO else None])
+
+
+def _read_parts(ctx: Context, plan: Plan, scenarios: list[sim.Scenario], folder: Path, report: Report) -> list[Seen]:
+    """All parts together. Each must be there once, and complete, for exactly this design, seed and gate."""
+    def wrong(message: str) -> GateError:
+        return GateError("PARTS_INCOMPLETE", f"{message}; without every part there is no verdict")
+
+    parts: dict[int, dict] = {}
+    count = None
+    inputs = _inputs(ctx)
+    for path in sorted(folder.rglob("part-*.json")):
+        try:
+            part = json.loads(path.read_text())
+            number, count = part["part"], count or part["parts"]
+            seen = [Seen(**s) for s in part["seen"]]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise wrong(f"{path.name} cannot be read: {exc!r}") from exc
+        if part["parts"] != count or type(number) is not int or not 1 <= number <= count or number in parts:
+            raise wrong(f"{path.name} does not fit the others")
+        if (part.get("inputs"), part.get("seed"), part.get("mutants")) != (inputs, _seed(ctx), plan.mutants):
+            raise wrong(f"part {number} is about other files, another seed or other mutants")
+        if part.get("scenarios") != [s.name for _, s in _share(scenarios, number, count)] or len(seen) != len(plan.mutants):
+            raise wrong(f"part {number} has not judged what it had to")
+        parts[number] = part | {"seen": seen}
+    if missing := [n for n in range(1, (count or 1) + 1) if n not in parts]:
+        raise wrong(f"no result of part {', '.join(map(str, missing))} of {count or 'an unknown number'}")
+    report.metrics["parts"] = count
+    report.metrics["runs"] = sum(s.runs for part in parts.values() for s in part["seen"])
+    return [Seen.together(one) for one in zip(*(parts[n]["seen"] for n in sorted(parts)))]
+
+
+def _seed(ctx: Context) -> int:
+    return ctx.options.get("seed", sim.SEED)
+
+
+def _threads(ctx: Context) -> int:
+    return ctx.options.get("jobs") or workers()
+
+
+def _plan(ctx: Context, begun: float | None = None) -> Plan:
+    """Choose the mutants: the first `mutants` of Yosys' list that are not proven equal to the design. The time counts from `begun`."""
+    rules = ctx.policy["mutation"]
     design = load_design(ctx)
     work = workdir(ctx, "mutation")
-    deadline = time.monotonic() + rules["timeout_s"]
-
+    plan = Plan(design, work, [], 0, (time.monotonic() if begun is None else begun) + rules["timeout_s"], rules["timeout_s"])
     count = ctx.options.get("mutants") or rules["mutants"]
     candidates = _prepare(ctx, design, work, 3 * count)
     _check_self(ctx, design, work)
 
     def equal(item: tuple[int, str]) -> bool:
+        plan.in_time("; it was still choosing the mutants")
         cut = work / f"cut{item[0]:03d}"
         return _proven_equal(ctx, design, cut, item[1])
 
-    mutants, proven_equal = [], 0
-    while candidates and len(mutants) < count:
-        batch, candidates = candidates[: count - len(mutants)], candidates[count - len(mutants) :]
-        verdicts = parallel(equal, enumerate(batch, len(mutants) + proven_equal), workers())
-        mutants += [command for command, same in zip(batch, verdicts) if not same]
-        proven_equal += sum(verdicts)
+    while candidates and len(plan.mutants) < count:
+        size = count - len(plan.mutants)
+        batch, candidates = candidates[:size], candidates[size:]
+        verdicts = parallel(equal, enumerate(batch, len(plan.mutants) + plan.proven_equal), _threads(ctx))
+        plan.mutants += [command for command, same in zip(batch, verdicts) if not same]
+        plan.proven_equal += sum(verdicts)
+    return plan
 
-    reached = _run_unmutated(ctx, design, scenarios, work / "unmutated", mutants)
+
+def _observe(ctx: Context, plan: Plan, scenarios: list[tuple[int, sim.Scenario]], report: Report) -> list[Seen]:
+    """Run the design itself on the scenarios, and then the mutants on those that may notice them."""
+    started = time.monotonic()
+    waiting, reached = _run_unmutated(ctx, plan, scenarios, report)
+    report.metrics["unmutated_s"] = round(time.monotonic() - started, 1)
+    started = time.monotonic()
     kills: Counter[int] = Counter()
 
-    def judge(item: tuple[int, str]) -> Outcome:
-        if time.monotonic() > deadline:
-            raise GateError("MUTATION_TIMEOUT", f"mutation testing took longer than {rules['timeout_s']} s")
+    def look(item: tuple[int, str]) -> Seen:
         index, command = item
-        return _judge_mutant(ctx, design, reached.get(index, []), work / f"m{index:03d}", index, command, kills)
+        seen = _look(ctx, plan, waiting[index], plan.work / f"m{index:03d}", index, command, kills, index in reached)
+        plan.judged.append(index)
+        return seen
 
-    outcomes = parallel(judge, enumerate(mutants), workers())
+    seen = parallel(look, enumerate(plan.mutants), _threads(ctx))
+    report.metrics["mutants_s"] = round(time.monotonic() - started, 1)
+    report.metrics["runs"] = sum(s.runs for s in seen)
+    return seen
 
+
+def _verdict(ctx: Context, plan: Plan, outcomes: list[Outcome], seen: list[Seen], report: Report) -> list[Finding]:
+    rules = ctx.policy["mutation"]
     groups = {state: [o for o in outcomes if o.state == state] for state in (KILLED, SURVIVED, PROVEN, EXCLUDED)}
     counted = len(groups[KILLED]) + len(groups[SURVIVED])
     rate = len(groups[KILLED]) / counted if counted else 0.0
-    survivors = [o.describe() | {"reached": o.index in reached} for o in groups[SURVIVED]]
+    survivors = [o.describe() | {"reached": seen[o.index].reached} for o in groups[SURVIVED]]
     report.metrics.update(
         mutants=len(outcomes),
-        proven_equal=proven_equal + len(groups[PROVEN]),
+        proven_equal=plan.proven_equal + len(groups[PROVEN]),
         killed=len(groups[KILLED]),
         survived=len(groups[SURVIVED]),
         kill_rate=round(rate, 4),
         equivalence_depth=rules["equivalence_depth"],
         survivors=survivors,
+        timed_out=sum(bool(s.unjudged or s.untested) for s in seen),  # mutants with a simulation that took too long
+        excluded_unproven=len(groups[EXCLUDED]),  # a number, so that the command prints it: nobody noticed these
         no_difference_within_depth=[o.describe() for o in groups[EXCLUDED]],
     )
     findings = []
@@ -160,12 +331,11 @@ def _prepare(ctx: Context, design: Design, work: Path, count: int) -> list[str]:
     Everything with a state gets a public name, because `expose` passes over the others.
     """
     listing = work / "mutants.txt"
-    seed = ctx.options.get("seed", sim.SEED)
     script = netlist_script(design) + (
         f"memory_collect\nsetundef -zero\n{OPT}delete t:$scopeinfo\n"
         "rename -enumerate -pattern state_% t:$dff t:$adff t:$mem*\n"
         f"write_rtlil {work}/base.il\nwrite_verilog -noattr {work}/base.v\n"
-        f"mutate -list {count} -seed {seed} -o {listing}\n"
+        f"mutate -list {count} -seed {_seed(ctx)} -o {listing}\n"
     )
     yosys(ctx, work, script, YOSYS_TIMEOUT_S, "prepare")
     _study_reset(ctx, design, work)
@@ -197,31 +367,67 @@ def _check_self(ctx: Context, design: Design, work: Path) -> None:
 
 
 def _run_unmutated(
-    ctx: Context, design: Design, scenarios: list[sim.Scenario], work: Path, mutants: list[str]
-) -> dict[int, list[Run]]:
-    """All scenarios on the design itself, which each must accept.
+    ctx: Context, plan: Plan, scenarios: list[tuple[int, sim.Scenario]], report: Report
+) -> tuple[list[list[Run]], set[int]]:
+    """These scenarios on the design itself, which each must accept.
 
-    Returns for each mutant the scenarios that reach it: at some clock edge, the bit has a value that the mutant
-    changes. The others cannot notice the mutant, so nobody has to run them on it. If one were missing here by
-    mistake, the mutant could only survive, not die.
+    Returns for each mutant the scenarios that may notice it, and which mutants are reached: at some clock edge, the
+    bit has a value that the mutant changes. A scenario that does not reach a mutant cannot notice it. The replay
+    knows more: a scenario cannot notice a mutant if no pin changes. If one were missing here by mistake, the
+    mutant could only survive, not die. So nothing is left out without an answer of the replay for just this pair.
     """
-    bench = _build(ctx, design, _with_probes(ctx, design, work.parent, mutants), work)
+    work = plan.work / "unmutated"
+    probed, top = _with_probes(ctx, plan.design, plan.work, plan.mutants)
+    bench = _build(ctx, plan.design, probed, work)
+    limit = ctx.policy["sim"]["timeout_s"]
+    programs: list[Path] = []
+    try:
+        for start in range(0, len(plan.mutants), replay.COPIES):
+            replay.usable(plan.design)
+            programs.append(replay.build(limit, top, plan.mutants[start : start + replay.COPIES], plan.work / f"replay{start}"))
+        report.metrics["replay"] = "used"
+    except replay.Unsupported as exc:
+        programs = []
+        report.metrics["replay"] = f"not used: {exc}"
 
-    def one(run: Run) -> list[Finding]:
-        return sim.simulate_and_judge(ctx, bench, run[1], work / f"run{run[0]}")
+    lost: dict[str, str] = {}  # scenarios in which the replay cannot follow the design itself, and why
 
-    for scenario, found in zip(scenarios, parallel(one, enumerate(scenarios), workers())):
+    def one(item: tuple[int, sim.Scenario]) -> tuple[list[Finding], float, list[Answer] | None]:
+        plan.in_time("; it was still running the design itself")
+        folder, started = work / f"run{item[0]}", time.monotonic()
+        found, seconds = sim.simulate_and_judge(ctx, bench, item[1], folder), time.monotonic() - started
+        if found or not programs:
+            return found, seconds, None
+        answers = []
+        for number, binary in enumerate(programs):
+            here = plan.mutants[number * replay.COPIES : (number + 1) * replay.COPIES]
+            itself, *others = replay.replay(binary, len(here), folder, folder / f"replay{number}", limit)
+            if itself.state != SAME:
+                lost[item[1].name] = f"{itself.pin} at {itself.time}"
+                return found, seconds, None
+            answers += others
+        return found, seconds, answers
+
+    results = parallel(one, scenarios, _threads(ctx))
+    if lost:  # then every mutant that a scenario reaches runs on Icarus there: slow, but nothing is left out
+        report.metrics["replay"] += f", but it cannot follow the design in {len(lost)} scenarios: {lost}"
+    waiting: list[list[Run]] = [[] for _ in plan.mutants]
+    reached: set[int] = set()
+    for (number, scenario), (found, seconds, answers) in zip(scenarios, results):
         if found:
             raise GateError("UNMUTATED_REJECTED", f"scenario {scenario.name} rejects the design before any mutation")
-    reached: dict[int, list[Run]] = {}
-    for i, scenario in enumerate(scenarios):
-        for index in re.findall(r"^mutant (\d+) reached$", (work / f"run{i}" / "test.log").read_text(), re.M):
-            reached.setdefault(int(index), []).append((i, scenario))
-    return reached
+        here = set(map(int, re.findall(r"^mutant (\d+) reached$", (work / f"run{number}" / replay.NOTES).read_text(), re.M)))
+        reached |= here
+        if answers is not None and len(answers) != len(plan.mutants):
+            raise GateError("REPLAY_ERROR", f"{len(answers)} answers for {len(plan.mutants)} mutants in {scenario.name}")
+        for index, runs in enumerate(waiting):
+            if index in here or answers and answers[index].state != SAME:
+                runs.append(Run(number, scenario, seconds, answers[index] if answers else None))
+    return waiting, reached
 
 
-def _with_probes(ctx: Context, design: Design, work: Path, mutants: list[str]) -> Path:
-    """The design as Verilog, with lines that report when a mutant is reached."""
+def _with_probes(ctx: Context, design: Design, work: Path, mutants: list[str]) -> tuple[Path, dict]:
+    """The design as Verilog, with lines that report when a mutant is reached, and the same netlist as data."""
     path = work / "probed.v"
     script = f"read_rtlil {work}/base.il\nwrite_json {work}/probed.json\nwrite_verilog -noattr -norename {path}\n"
     yosys(ctx, work, script, YOSYS_TIMEOUT_S, "probes")
@@ -234,7 +440,7 @@ def _with_probes(ctx: Context, design: Design, work: Path, mutants: list[str]) -
 
     def changed(command: str) -> str:
         """Verilog that is 1 when the mutant gives the bit another value."""
-        option = _options(command)
+        option = replay.options(command)
         bits = top["cells"][option["cell"].removeprefix("\\")]["connections"][option["port"]]
         mode = option["mode"]
         bit = names[bits[int(option["ctrlbit" if mode.startswith("cnot") else "portbit"])]]
@@ -243,40 +449,99 @@ def _with_probes(ctx: Context, design: Design, work: Path, mutants: list[str]) -
     probes = [
         f"  reg \\reached.{i} = 0;\n"
         f"  always @(posedge clk) if (!\\reached.{i} && ({changed(command)}) === 1'b1) begin\n"
-        f"    \\reached.{i} = 1; $display(\"mutant {i} reached\");\n  end\n"
+        f"    \\reached.{i} = 1; $fdisplay(\\notes.file , \"mutant {i} reached\");\n  end\n"
         for i, command in enumerate(mutants)
     ]
     body, _, _ = path.read_text().rpartition("endmodule")
-    path.write_text(body + "".join(probes) + "endmodule\n")
-    return path
+    path.write_text(body + replay.SAMPLER + "".join(probes) + "endmodule\n")
+    return path, top
 
 
-def _judge_mutant(
-    ctx: Context, design: Design, runs: list[Run], work: Path, index: int, command: str, kills: Counter[int]
-) -> Outcome:
+def _look(
+    ctx: Context, plan: Plan, runs: list[Run], work: Path, index: int, command: str,
+    kills: Counter[int], reached: bool,
+) -> Seen:  # fmt: skip
+    """Run one mutant until a scenario rejects it. Those with the answer `same` are not run, except one, as a test of the replay.
+
+    If that one takes too long, the next one is the test. If all do, nothing has tested the replay, and that counts as
+    a time-out like any other.
+    """
     work.mkdir()
     script = f"read_rtlil {work.parent}/base.il\n{command}\nwrite_verilog -noattr {work}/mutant.v\n"
     try:
         yosys(ctx, work, script, YOSYS_TIMEOUT_S, "mutate")
     except CandidateError as exc:  # the design itself could be read, so neither it nor its tests are at fault
         raise GateError("MUTANT_UNREADABLE", f"Yosys cannot make mutant {index} ({command}): {exc}") from exc
-    try:
-        killer = _rejected_by(ctx, design, runs, work / "mutant.v", work / "sim", kills)
-    except GateError as exc:
-        if exc.code != "SIM_TIMEOUT":
-            raise
-        return Outcome(index, command, SURVIVED, f"not judged: {exc}")
-    if killer:
-        return Outcome(index, command, KILLED, f"rejected by {killer}")
-    for i, scenario in runs:
-        if _waveform(work / "sim" / f"run{i}") != _waveform(work.parent / "unmutated" / f"run{i}"):
-            return Outcome(index, command, SURVIVED, f"the oracle accepted a changed waveform in {scenario.name}")
+    unmoved = [run for run in runs if run.answer and run.answer.state == SAME]
+    left = [run for run in runs if run not in unmoved]
+    testing = not left
+    left = left or unmoved
+    if not left:
+        return Seen(reached=reached)
+    bench = _build(ctx, plan.design, work / "mutant.v", work / "sim")
+    changed, late, count, finished = None, None, 0, 0
+
+    def seen(killed: str | None = None) -> Seen:
+        return Seen(count, reached, killed, changed, None if testing else late, finished, late if testing else None)
+
+    def cost(run: Run) -> tuple[bool, float]:
+        """First those that surely change a pin, then those that are quick and have rejected many mutants. For a test, the quickest."""
+        if testing:
+            return False, run.seconds
+        return bool(run.answer) and run.answer.state != CHANGES, (run.seconds + 1) / (1 + kills[run.number])
+
+    while left and not (testing and finished):
+        plan.in_time(f"; {len(plan.judged)} of {len(plan.mutants)} mutants were judged")
+        run = min(left, key=cost)
+        left.remove(run)
+        count += 1
+        folder = work / "sim" / f"run{run.number}"
+        try:
+            found = sim.simulate_and_judge(ctx, bench, run.scenario, folder)
+        except GateError as exc:
+            if exc.code != "SIM_TIMEOUT":
+                raise
+            late = late or str(exc)
+            continue
+        finished += 1
+        same = _compare(run, index, folder, work.parent / "unmutated" / f"run{run.number}", rejected=bool(found))
+        if found:
+            kills[run.number] += 1
+            return seen(run.scenario.name)
+        if not same:
+            changed = changed or run.scenario.name
+    return seen()
+
+
+def _compare(run: Run, index: int, mutant: Path, design: Path, rejected: bool) -> bool:
+    """Whether the waveforms are the same. What the replay said about this pair must have come true."""
+    if rejected and run.answer and run.answer.state == SAME:  # it saw the same pins as the design, which it accepts
+        raise GateError("REPLAY_WRONG", f"{run.scenario.name} rejects mutant {index}, of which the replay says that no pin changes")
+    if rejected and not (mutant / "dump.vcd").is_file():  # the test itself has failed, before there was anything to compare
+        return False
+    parted = replay.first_difference(_waveform(design), _waveform(mutant))
+    if run.answer and (problem := replay.check(run.answer, parted)):
+        raise GateError("REPLAY_WRONG", f"mutant {index} in {run.scenario.name} on Icarus contradicts the replay: {problem}")
+    return parted is None
+
+
+def _conclude(ctx: Context, design: Design, work: Path, index: int, command: str, seen: Seen) -> Outcome:
+    """The verdict on one mutant, from what all scenarios say. Only one that nobody noticed is compared with the design."""
+    if seen.killed:
+        return Outcome(index, command, KILLED, f"rejected by {seen.killed}")
+    if missing := seen.missing():
+        return Outcome(index, command, SURVIVED, f"not judged: {missing}")
+    if seen.changed:
+        return Outcome(index, command, SURVIVED, f"the oracle accepted a changed waveform in {seen.changed}")
+    work.mkdir(exist_ok=True)
     problem = _difference(ctx, design, work, command)
-    if problem is None:
+    if problem is None and not ctx.options.get("strict"):
         return Outcome(index, command, EXCLUDED, "same waveforms, and no difference exists within the depth")
     if problem != DIFFERS and _proven_after_reset(ctx, design, work.parent / f"proof{index:03d}", command):
         return Outcome(index, command, PROVEN, "same waveforms, and proven equal for all time after a reset")
-    return Outcome(index, command, SURVIVED, problem)
+    depth = ctx.policy["mutation"]["equivalence_depth"]
+    nothing = f"no waveform changes; it is not proven equal, although a search of {depth} cycles after reset finds no difference"
+    return Outcome(index, command, SURVIVED, problem or nothing)
 
 
 def _waveform(run: Path) -> str:
@@ -286,20 +551,6 @@ def _waveform(run: Path) -> str:
 
 def _build(ctx: Context, design: Design, netlist: Path, work: Path) -> sim.Bench:
     return sim.build(ctx, "icarus", design.top, [*(macro_file("model", m) for m in design.macros), netlist], work)
-
-
-def _rejected_by(
-    ctx: Context, design: Design, runs: list[Run], netlist: Path, work: Path, kills: Counter[int]
-) -> str | None:
-    """Name of a scenario that rejects the netlist. Those that rejected most mutants so far go first, to save time."""
-    if not runs:
-        return None
-    bench = _build(ctx, design, netlist, work)
-    for i, scenario in sorted(runs, key=lambda run: -kills[run[0]]):
-        if sim.simulate_and_judge(ctx, bench, scenario, work / f"run{i}"):
-            kills[i] += 1
-            return scenario.name
-    return None
 
 
 def _proven_equal(ctx: Context, design: Design, work: Path, command: str) -> bool:
